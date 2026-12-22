@@ -414,16 +414,13 @@ async function watchChecked(control: Step): Promise<{ readonly reported: () => b
   const objectGroup = newObjectGroup();
   try {
     await ensureCheckedBinding(session);
-    const executionContextId = await page.ensureIsolatedWorld(frameId);
-    const backendNodeId = await page.backendNodeOf(frameId, await page.resolveRegistryId(frameId, control.registryId, objectGroup));
-    const { object } = await session.send('DOM.resolveNode', { backendNodeId, executionContextId, objectGroup });
-    if (object.objectId === undefined) throw stale(`node ${control.registryId} is no longer in the page`);
+    const objectId = await page.resolveRegistryId(frameId, control.registryId, objectGroup);
     control.budget.check();
     const cleanup = await page.callFunction(
       frameId,
       reportChecked.toString(),
-      [{ objectId: object.objectId }, { value: CHECKED_BINDING }, { value: id }, { value: Math.max(1, control.budget.deadline.remaining()) }],
-      { world: 'isolated', returnByValue: false },
+      [{ objectId }, { value: CHECKED_BINDING }, { value: id }, { value: Math.max(1, control.budget.deadline.remaining()) }],
+      { returnByValue: false },
     );
     if (stopped && cleanup.objectId !== undefined) tearDown(cleanup.objectId);
     else cleanupId = cleanup.objectId;
@@ -645,6 +642,13 @@ async function setInputFiles(step: Step, upload: Upload): Promise<void> {
   await withHandle(target, (objectId) => attach(step.budget, { page: target.page, frameId: target.frameId, objectId }, upload, true));
 }
 
+const SET_RELATIVE_PATHS = `function (paths) {
+  const { files } = this;
+  for (let i = 0; i < paths.length; i += 1) {
+    globalThis.Reflect.defineProperty(files[i], 'webkitRelativePath', { __proto__: null, value: paths[i], enumerable: true, configurable: true });
+  }
+}`;
+
 async function attach(budget: CallBudget, input: { page: CdpPage; frameId: string; objectId: string }, upload: Upload, inDocument: boolean): Promise<void> {
   const count = upload.kind === 'paths' ? upload.paths.length : upload.files.length;
   if (count === 0) {
@@ -663,7 +667,12 @@ async function attach(budget: CallBudget, input: { page: CdpPage; frameId: strin
   if (!upload.directory && takesDirectory) throw new TestError('INVALID_ARGUMENT', 'setInputFiles: [webkitdirectory] input requires passing a path to a directory');
   const { carried } = upload;
   if (carried !== undefined) {
-    await sendOp(budget, input, 'setFiles', carried, inDocument);
+    const inDirectory = carried.some((file) => file.relativePath !== undefined);
+    await sendOp(budget, input, 'setFiles', carried, inDocument, !inDirectory);
+    if (!inDirectory) return;
+    const relativePaths = carried.map((file) => file.relativePath ?? '');
+    await input.page.callOnMainWorldNode(input.frameId, input.objectId, SET_RELATIVE_PATHS, [relativePaths], (send) => budget.send(send));
+    await sendOp(budget, input, 'fireInputEvents', inDocument);
     return;
   }
   const frame = input.page.frame(input.frameId);
@@ -1124,7 +1133,7 @@ async function swipeAt(page: CdpPage, budget: CallBudget, point: ViewportPoint, 
   if (!(action.continuation === true && page.mouse.isAt(point.x, point.y) && page.mouse.pressed().length === 0)) {
     await budget.send(() => page.mouse.move(point.x, point.y));
   }
-  const { extent } = await page.evaluateMainWorld<ReturnType<typeof scrollExtent>>(page.mainFrame, scrollExtent, [{ direction: action.direction, at: point, closedRootsKey: CLOSED_SHADOW_ROOTS_KEY }]);
+  const { extent } = await page.evaluateEngineWorld<ReturnType<typeof scrollExtent>>(page.mainFrame, scrollExtent, [{ direction: action.direction, at: point, closedRootsKey: CLOSED_SHADOW_ROOTS_KEY }]);
   budget.check();
   await wheel(page, budget, extent, action, point);
 }
@@ -1134,7 +1143,7 @@ async function wheel(page: CdpPage, budget: CallBudget, extent: number, action: 
   const distance = Math.max(1, Math.round(extent * action.distance));
   const [deltaX, deltaY] = scrollDelta(direction, distance);
   await budget.send(() => page.mouse.wheelAt(point.x, point.y, deltaX, deltaY));
-  await page.evaluateMainWorld<void>(page.mainFrame, nextFrame).catch(() => undefined);
+  await page.evaluateEngineWorld<void>(page.mainFrame, nextFrame).catch(() => undefined);
 }
 
 async function waitTouchFrame(page: CdpPage, budget: CallBudget, frameId: string): Promise<void> {
@@ -1377,7 +1386,7 @@ async function touchSwipePage(page: CdpPage, budget: CallBudget, action: SwipeAc
   const slop = TOUCH_SLOP_PX / zoom;
   const measure = { direction: action.direction, at: centre, closedRootsKey: CLOSED_SHADOW_ROOTS_KEY };
   const touch = at === undefined ? { touch: { share: action.distance / drags, slop } } : {};
-  const { extent, box, start, inFrame } = await page.evaluateMainWorld<ReturnType<typeof scrollExtent>>(page.mainFrame, scrollExtent, [{ ...measure, ...touch }]);
+  const { extent, box, start, inFrame } = await page.evaluateEngineWorld<ReturnType<typeof scrollExtent>>(page.mainFrame, scrollExtent, [{ ...measure, ...touch }]);
   budget.check();
   const total = extent * action.distance;
   const from = start ?? centre;
@@ -1389,7 +1398,7 @@ async function touchSwipePage(page: CdpPage, budget: CallBudget, action: SwipeAc
     const again = box === undefined
       ? { ...(inFrame === true ? {} : { page: true }), touch: { share: action.distance / split.drags, slop } }
       : {};
-    const now = await page.evaluateMainWorld<ReturnType<typeof scrollExtent>>(page.mainFrame, scrollExtent, [{ ...measure, ...again }]).catch((cause: unknown) => {
+    const now = await page.evaluateEngineWorld<ReturnType<typeof scrollExtent>>(page.mainFrame, scrollExtent, [{ ...measure, ...again }]).catch((cause: unknown) => {
       if (isStaleProtocolError(cause)) return undefined;
       throw cause;
     });

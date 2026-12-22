@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import type { Protocol } from 'devtools-protocol';
 import { callAborted, EngineError, raceAbort, sleep, TestError, withTimeout } from '@e2e-dev/core/engine';
-import { READER_INIT_SCRIPTS, readSemanticsFunction, REGISTRY_KEY, SECURE_FIELD_SELECTOR, unreachableReason } from '@e2e-dev/dom';
+import { isolatedReaderScripts, readSemanticsFunction, REGISTRY_KEY, SECURE_FIELD_SELECTOR, unreachableReason } from '@e2e-dev/dom';
 import type { ClockCall } from '../clock.ts';
 import { drawnRatio, readFrame, type FrameRead } from '../frame-transform.ts';
 import type { WebMedia } from '../media.ts';
@@ -9,10 +10,13 @@ import { ProtocolError, type Connection, type Session } from './cdp/connection.t
 import { HeldInput, Keyboard, Mouse, Touchscreen, type DragProbe } from './cdp/input.ts';
 import { downloadCancelSignal } from './downloads.ts';
 import { closedWhileAttaching, isDisconnectedError, isNavigationRaceError, pageCrashed, PageScriptError, PRE_MUTATION_DETACHED, stale } from './errors.ts';
-import { CLOCK_INIT_SCRIPT, clockControl } from './in-page/clock.ts';
+import { clockControl } from './in-page/clock.ts';
 import { mayAffectGeometry, nodeOp, type NodeOps, type Readiness, type ScrollAlign } from './in-page/node-ops.ts';
 
 export const WORLD_NAME = '__e2e_web__';
+
+const READER_CHANNEL = `e2e:${randomUUID()}`;
+const FRAME_CHANNEL = `e2e:${randomUUID()}`;
 
 export type WaitUntil = 'commit' | 'domcontentloaded' | 'load' | 'networkidle';
 
@@ -71,9 +75,9 @@ function settleScripts(): Promise<void> | undefined {
 
 const CALL_SELF = 'function (...args) { return this(...args); }';
 
-const GESTURE_OPS: ReadonlySet<keyof NodeOps> = new Set(['focus', 'fillValue', 'commitSetValue', 'selectOption', 'setFiles', 'clearFiles']);
+const GESTURE_OPS: ReadonlySet<keyof NodeOps> = new Set(['focus', 'fillValue', 'commitSetValue', 'selectOption', 'setFiles', 'fireInputEvents', 'clearFiles']);
 
-const NODE_OP_SOURCE = `((mayAffectGeometry, readSemanticsFunction, SECURE_FIELD_SELECTOR) => (${nodeOp.toString()}))(${mayAffectGeometry.toString()}, ${readSemanticsFunction.toString()}, ${JSON.stringify(SECURE_FIELD_SELECTOR)})`;
+const NODE_OP_SOURCE = `((mayAffectGeometry, readSemanticsFunction, SECURE_FIELD_SELECTOR, FRAME_CHANNEL) => (${nodeOp.toString()}))(${mayAffectGeometry.toString()}, ${readSemanticsFunction.toString()}, ${JSON.stringify(SECURE_FIELD_SELECTOR)}, ${JSON.stringify(FRAME_CHANNEL)})`;
 const CALL_REGISTRY_OP = `function (id, op, args) {
   const element = globalThis[Symbol.for(${JSON.stringify(REGISTRY_KEY)})]?.get(id)?.deref();
   if (!element?.isConnected) throw new Error(${JSON.stringify(PRE_MUTATION_DETACHED)});
@@ -303,6 +307,7 @@ export interface CdpPageOptions extends PageEmulation {
   readonly held?: HeldInput;
   readonly initScripts?: readonly string[];
   readonly runInitScriptsNow?: boolean;
+  readonly recovered?: boolean;
   readonly onDialog?: (dialog: CdpDialog) => void;
   readonly routes?: { heldDocument(frameId: string): string | undefined };
   readonly onSession?: ChildSessionHook;
@@ -394,7 +399,7 @@ export function newObjectGroup(): string {
   return `${WORLD_NAME}${objectGroups}`;
 }
 
-const CLOCK_INSTALL = `if (!('__pwClock' in globalThis)) ${CLOCK_INIT_SCRIPT}`;
+const CLOCK_INSTALL = `if (!('__pwClock' in globalThis)) (${clockControl.toString()})(undefined, ${JSON.stringify(FRAME_CHANNEL)});`;
 
 const CLOCK_REPLAY_KEY = 'e2e.clockReplay';
 
@@ -512,6 +517,7 @@ export class CdpPage {
   private chooserTurn: Promise<unknown> = Promise.resolve();
   private readonly initScripts: string[];
   private readonly runInitScriptsNow: boolean;
+  private recovering: boolean;
   private emulation: PageEmulation;
   private readonly onDialog: ((dialog: CdpDialog) => void) | undefined;
   private readonly routes: { heldDocument(frameId: string): string | undefined } | undefined;
@@ -548,6 +554,7 @@ export class CdpPage {
     this.mainFrameId = options.targetId;
     this.initScripts = (options.initScripts ?? []).map(initScript);
     this.runInitScriptsNow = options.runInitScriptsNow === true;
+    this.recovering = options.recovered === true;
     this.emulation = {
       ...(options.viewport === undefined ? {} : { viewport: options.viewport }),
       ...(options.deviceScaleFactor === undefined ? {} : { deviceScaleFactor: options.deviceScaleFactor }),
@@ -573,7 +580,7 @@ export class CdpPage {
     const page = new CdpPage(options, connection.session(sessionId), isMac);
     page.watchRoot();
     try {
-      await page.setUpSession(page.session, { targetId: options.targetId, type: 'page', url: '' }, true);
+      await page.setUpSession(page.session, { targetId: options.targetId, type: 'page', url: '' }, true, page.recovering);
       const settleDeadline = options.childSettleDeadline ?? (Date.now() + 2_000);
       const settleSignal = options.childSettleSignal;
       while (page.pendingChildren.size > 0) {
@@ -596,6 +603,7 @@ export class CdpPage {
         if (onAbort !== undefined) settleSignal?.removeEventListener('abort', onAbort);
         if (!settled) break;
       }
+      page.recovering = false;
       if (page.isClosed()) {
         throw closedWhileAttaching();
       }
@@ -867,6 +875,11 @@ export class CdpPage {
     return frame.isolated;
   }
 
+  private async engineWorld(frameId: string): Promise<number> {
+    await this.mainWorld(frameId);
+    return this.ensureIsolatedWorld(frameId);
+  }
+
   private async evaluateIn<T>(frame: FrameState, contextId: number, fn: string | ((...args: never[]) => unknown), args: readonly unknown[], userGesture = false): Promise<T> {
     const source = typeof fn === 'string' ? fn : fn.toString();
     const gesture = userGesture ? { userGesture } : {};
@@ -880,6 +893,11 @@ export class CdpPage {
   async evaluateMainWorld<T>(frameId: string, fn: string | ((...args: never[]) => unknown), args: readonly unknown[] = [], userGesture = false): Promise<T> {
     const frame = this.live(frameId);
     return this.evaluateIn<T>(frame, await this.mainWorld(frameId), fn, args, userGesture);
+  }
+
+  async evaluateEngineWorld<T>(frameId: string, fn: (...args: never[]) => unknown, args: readonly unknown[] = []): Promise<T> {
+    const frame = this.live(frameId);
+    return this.evaluateIn<T>(frame, await this.engineWorld(frameId), fn, args);
   }
 
   async evaluateIsolated<T>(frameId: string, fn: string | ((...args: never[]) => unknown), args: readonly unknown[] = []): Promise<T> {
@@ -957,7 +975,7 @@ export class CdpPage {
     dispatch: <T>(input: () => Promise<T>) => Promise<T> = (input) => input(),
   ): Promise<Awaited<ReturnType<NodeOps[K]>>> {
     const frame = this.live(frameId);
-    const contextId = await this.mainWorld(frameId);
+    const contextId = await this.engineWorld(frameId);
     const objectId = await this.installed(frame, contextId, NODE_OP_SOURCE);
     const { result, exceptionDetails } = await dispatch(() => frame.session.send('Runtime.callFunctionOn', {
       objectId,
@@ -973,7 +991,7 @@ export class CdpPage {
 
   async checkPressable(frameId: string, registryId: string, x: number, y: number, enabled = true): Promise<Readiness> {
     const frame = this.live(frameId);
-    const contextId = await this.mainWorld(frameId);
+    const contextId = await this.engineWorld(frameId);
     const { result, exceptionDetails } = await frame.session.send('Runtime.callFunctionOn', {
       objectId: await this.installed(frame, contextId, NODE_OP_SOURCE),
       functionDeclaration: CALL_PRESSABLE,
@@ -986,7 +1004,7 @@ export class CdpPage {
 
   async followLabel(frameId: string, registryId: string): Promise<string | null> {
     const frame = this.live(frameId);
-    const contextId = await this.mainWorld(frameId);
+    const contextId = await this.engineWorld(frameId);
     const { result, exceptionDetails } = await frame.session.send('Runtime.callFunctionOn', {
       objectId: await this.installed(frame, contextId, NODE_OP_SOURCE),
       functionDeclaration: CALL_FOLLOW_LABEL,
@@ -1005,7 +1023,7 @@ export class CdpPage {
     args: readonly unknown[] = [],
   ): Promise<string | null> {
     const frame = this.live(frameId);
-    const contextId = await this.mainWorld(frameId);
+    const contextId = await this.engineWorld(frameId);
     const { result, exceptionDetails } = await frame.session.send('Runtime.callFunctionOn', {
       objectId: await this.installed(frame, contextId, NODE_OP_SOURCE),
       functionDeclaration: typeof node === 'string' ? CALL_SELF : CALL_REGISTRY_OP,
@@ -1020,10 +1038,10 @@ export class CdpPage {
     frameId: string,
     source: string,
     args: readonly Protocol.Runtime.CallArgument[],
-    options: { readonly world?: 'main' | 'isolated'; readonly returnByValue?: boolean; readonly objectGroup?: string } = {},
+    options: { readonly returnByValue?: boolean; readonly objectGroup?: string } = {},
   ): Promise<Protocol.Runtime.RemoteObject> {
     const frame = this.live(frameId);
-    const contextId = options.world === 'isolated' ? await this.ensureIsolatedWorld(frameId) : await this.mainWorld(frameId);
+    const contextId = await this.engineWorld(frameId);
     const { result, exceptionDetails } = await frame.session.send('Runtime.callFunctionOn', {
       objectId: await this.installed(frame, contextId, source),
       functionDeclaration: CALL_SELF,
@@ -1045,15 +1063,40 @@ export class CdpPage {
 
   async resolveBackendNode(frameId: string, backendNodeId: number, objectGroup?: string): Promise<string> {
     const frame = this.live(frameId);
-    const executionContextId = await this.mainWorld(frameId);
+    const executionContextId = await this.engineWorld(frameId);
     const { object } = await frame.session.send('DOM.resolveNode', { backendNodeId, executionContextId, ...(objectGroup === undefined ? {} : { objectGroup }) });
     if (object.objectId === undefined) throw stale(`node ${backendNodeId} is no longer in the page`);
     return object.objectId;
   }
 
+  async callOnMainWorldNode(
+    frameId: string,
+    nodeId: string,
+    functionDeclaration: string,
+    args: readonly unknown[],
+    dispatch: <T>(input: () => Promise<T>) => Promise<T>,
+  ): Promise<void> {
+    const { session } = this.live(frameId);
+    const objectGroup = newObjectGroup();
+    try {
+      const { node: { backendNodeId } } = await session.send('DOM.describeNode', { objectId: nodeId });
+      const { object: { objectId } } = await session.send('DOM.resolveNode', { backendNodeId, executionContextId: await this.mainWorld(frameId), objectGroup });
+      if (objectId === undefined) throw stale(`node ${backendNodeId} is no longer in the page`);
+      const { exceptionDetails } = await dispatch(() => session.send('Runtime.callFunctionOn', {
+        objectId,
+        functionDeclaration,
+        arguments: args.map((value) => ({ value })),
+        returnByValue: true,
+      }));
+      if (exceptionDetails !== undefined) throw new PageScriptError(thrown(exceptionDetails));
+    } finally {
+      this.releaseGroup(frameId, objectGroup);
+    }
+  }
+
   async resolveRegistryId(frameId: string, registryId: string, objectGroup?: string): Promise<string> {
     const frame = this.live(frameId);
-    const contextId = await this.mainWorld(frameId);
+    const contextId = await this.engineWorld(frameId);
     const { result, exceptionDetails } = await frame.session.send('Runtime.evaluate', {
       expression: `(() => { const el = globalThis[Symbol.for(${JSON.stringify(REGISTRY_KEY)})]?.get(${JSON.stringify(registryId)})?.deref(); return el !== undefined && el.isConnected ? el : undefined; })()`,
       contextId,
@@ -1062,11 +1105,6 @@ export class CdpPage {
     if (exceptionDetails !== undefined) throw new PageScriptError(thrown(exceptionDetails));
     if (result.objectId === undefined) throw stale(`node ${registryId} is no longer in the page`);
     return result.objectId;
-  }
-
-  async backendNodeOf(frameId: string, objectId: string): Promise<number> {
-    const frame = this.live(frameId);
-    return (await frame.session.send('DOM.describeNode', { objectId })).node.backendNodeId;
   }
 
   releaseObject(session: Session, objectId: string): void {
@@ -1627,7 +1665,7 @@ export class CdpPage {
     const failures: unknown[] = [];
     await Promise.all(this.frames().map(async ({ frameId }) => {
       try {
-        await this.evaluateMainWorld(frameId, clockControl, [call]);
+        await this.evaluateMainWorld(frameId, clockControl, [call, FRAME_CHANNEL]);
       } catch (cause) {
         if (this.frameStates.get(frameId) === undefined || isNavigationRaceError(cause) || (cause instanceof EngineError && cause.code === 'NODE_STALE')) return;
         failures.push(cause);
@@ -1843,11 +1881,16 @@ export class CdpPage {
     }
   }
 
-  private async setUpSession(session: Session, info: ChildSessionInfo, main: boolean): Promise<void> {
+  private async setUpSession(session: Session, info: ChildSessionInfo, main: boolean, recovered: boolean): Promise<void> {
     const offs = this.listen(session);
     this.sessions.set(session.sessionId, { session, info, offs });
     const { fonts } = await browserInfoFor(this.connection);
-    const readerScripts = READER_INIT_SCRIPTS.map((source) => session.send('Page.addScriptToEvaluateOnNewDocument', { source, runImmediately: true }));
+    const { receiver, hook, replay } = isolatedReaderScripts(READER_CHANNEL);
+    const world = session.send('Page.createIsolatedWorld', { frameId: info.targetId, worldName: WORLD_NAME, grantUniveralAccess: true });
+    const readerScripts = [
+      session.send('Page.addScriptToEvaluateOnNewDocument', { source: receiver, worldName: WORLD_NAME, runImmediately: true }),
+      session.send('Page.addScriptToEvaluateOnNewDocument', { source: hook, ...(recovered ? {} : { runImmediately: true }) }),
+    ];
     const runImmediately = main && this.runInitScriptsNow;
     const tree = session.send('Page.getFrameTree');
     const commands: Promise<unknown>[] = [
@@ -1867,13 +1910,14 @@ export class CdpPage {
     ];
     const hooked = this.runHooks(session, info);
     const running = session.send('Runtime.runIfWaitingForDebugger').catch(() => undefined);
+    const replayed = Promise.all([world, running]).then(([{ executionContextId }]) => session.send('Runtime.evaluate', { contextId: executionContextId, expression: replay })).catch(() => undefined);
     try {
       const settled = await Promise.allSettled([...commands, hooked]);
       const failed = settled.find((result) => result.status === 'rejected');
       if (failed !== undefined) throw failed.reason;
       this.claimTree((await tree).frameTree, session);
     } finally {
-      await running;
+      await Promise.all([running, replayed]);
     }
   }
 
@@ -2076,10 +2120,10 @@ export class CdpPage {
       session.on('Runtime.executionContextDestroyed', ({ executionContextId }) => {
         const frame = this.frameOfContext(session, executionContextId);
         if (frame === undefined) return;
+        for (const [source, { contextId }] of frame.functions) if (contextId === executionContextId) frame.functions.delete(source);
         if (frame.mainWorldId === executionContextId) {
           this.frameChangeCount += 1;
           frame.mainWorldId = undefined;
-          frame.functions.clear();
           this.changed();
         }
         if (frame.isolatedWorldId === executionContextId) {
@@ -2134,7 +2178,7 @@ export class CdpPage {
     void work.finally(() => this.pendingChildren.delete(work));
   }
 
-  private async childAttached({ sessionId, targetInfo }: Protocol.Target.AttachedToTargetEvent, parent: Session): Promise<void> {
+  private async childAttached({ sessionId, targetInfo, waitingForDebugger }: Protocol.Target.AttachedToTargetEvent, parent: Session): Promise<void> {
     const child = this.connection.session(sessionId);
     this.childParents.set(sessionId, parent.sessionId);
     const info: ChildSessionInfo = { targetId: targetInfo.targetId, type: targetInfo.type, url: targetInfo.url };
@@ -2163,7 +2207,7 @@ export class CdpPage {
     }
     const existing = this.frameStates.get(targetInfo.targetId);
     this.upsertFrame(targetInfo.targetId, existing?.parentId, child);
-    await this.setUpSession(child, info, false).catch(() => {
+    await this.setUpSession(child, info, false, this.recovering && !waitingForDebugger).catch(() => {
       this.failedSessions.add(child);
       this.frameChangeCount += 1;
       this.changed();

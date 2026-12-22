@@ -300,12 +300,7 @@ describe('nested frame locators', () => {
     expect(previous).toHaveLength(cached ? 1 : 0);
     await page.evaluate((kind) => new Promise<void>((resolve) => {
       const frame = document.querySelector('iframe')!;
-      const html = `<button>Save</button><script>
-        onmessage = () => {
-          const button = document.querySelector('button');
-          parent.postMessage(Symbol.for('e2e.locate.reads') in button || Symbol.for('e2e.observation.ref') in button, '*');
-        };
-      </script>`;
+      const html = '<button>Save</button>';
       frame.addEventListener('load', () => resolve(), { once: true });
       if (kind === 'srcdoc') frame.srcdoc = html;
       else {
@@ -313,10 +308,11 @@ describe('nested frame locators', () => {
         frame.removeAttribute('srcdoc');
       }
     }), destination);
-    const wasRead = () => page.evaluate(() => new Promise<boolean>((resolve) => {
-      window.addEventListener('message', (event) => resolve(event.data), { once: true });
-      document.querySelector('iframe')!.contentWindow!.postMessage('check', '*');
-    }));
+    const cdp = chromiumOf(handle).target(undefined).page;
+    const wasRead = () => cdp.evaluateIsolated<boolean>(cdp.childFrames(cdp.mainFrame)[0]!.frameId, `{
+      const button = document.querySelector('button');
+      Symbol.for('e2e.locate.reads') in button || Symbol.for('e2e.observation.ref') in button;
+    }`);
     expect(await handle.locate(probe, operation)).toEqual([]);
     expect(await wasRead()).toBe(false);
     expect(await handle.locate(withinFrames(['iframe'], buttonNamed('Save')), operation)).toHaveLength(1);

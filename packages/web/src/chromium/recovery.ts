@@ -6,6 +6,7 @@ import { withConnectionBudget, type ConnectionBudget } from '../operation-budget
 import type { Connection, Session } from './cdp/connection.ts';
 import { isDisconnectedError } from './errors.ts';
 import { connectChromium, type LaunchedChromium } from './launch.ts';
+import { WORLD_NAME } from './page.ts';
 
 export type CdpEndpointResolver = (signal: AbortSignal) => string | CdpTarget | Promise<string | CdpTarget>;
 
@@ -52,8 +53,8 @@ async function verifyFrames(connection: Connection, session: Session): Promise<v
     if (targetInfo.type === 'iframe') children.push(connection.session(sessionId));
   });
   session.on('Runtime.executionContextCreated', ({ context }) => {
-    const data = context.auxData as { isDefault?: boolean; frameId?: string } | undefined;
-    if (data?.isDefault && data.frameId !== undefined) worlds.set(data.frameId, context.uniqueId);
+    const data = context.auxData as { frameId?: string } | undefined;
+    if (context.name === WORLD_NAME && data?.frameId !== undefined) worlds.set(data.frameId, context.uniqueId);
   });
   await Promise.all([
     session.send('Runtime.enable'),

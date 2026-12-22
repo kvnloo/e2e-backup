@@ -1462,13 +1462,17 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   const lineTextOf = memoized((el: Element): string =>
     ownsLine(el) ? lineRunOf(el).replace(/\s+/g, ' ').trim() : '');
 
-  const ownsLine = (el: Element): boolean => directTextOf(el) !== '' || (offersAction(el) && isReadInLine(el));
+  const ownsLine = (el: Element): boolean => directTextOf(el) !== '' || (isReadInLine(el) && offersAction(el));
+
+  const hasMainOnclick = (globalThis as Record<symbol, ((el: Element) => boolean) | undefined>)[
+    Symbol.for('e2e.hasOnclick')
+  ];
 
   const offersAction = memoized((el: Element): boolean => {
     const tabindex = getAttr(el, 'tabindex');
     if (tabindex !== null && /^\s*[-+]?\d/.test(tabindex)) return true;
     if (tagOf(el).toLowerCase() === 'a' || hasAttribute.call(el, 'onclick')) return true;
-    return el instanceof HTMLElement && el.onclick !== null;
+    return el instanceof HTMLElement && (el.onclick !== null || hasMainOnclick?.(el) === true);
   });
 
   const isReadInLine = memoized((el: Element): boolean => {
@@ -2726,7 +2730,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (implicitRole(el) !== null && !isPresentational(el)) return true;
     const name = accessibleName(el);
     if (name !== null && name !== svgTitleOf(el)) return true;
-    if (offersAction(el) && isReadInLine(el)) return lineTextOf(el) !== '';
+    if (isReadInLine(el) && offersAction(el)) return lineTextOf(el) !== '';
     return directTextOf(el) !== '' && !isReadInLine(el);
   };
 

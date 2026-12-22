@@ -3,6 +3,7 @@ import type { ClockHost } from '../../clock.ts';
 
 declare const readSemanticsFunction: typeof Dom.readSemanticsFunction;
 declare const SECURE_FIELD_SELECTOR: typeof Dom.SECURE_FIELD_SELECTOR;
+declare const FRAME_CHANNEL: string;
 
 export type Readiness = { readonly ok: true } | { readonly ok: false; readonly reason: string; readonly final?: true };
 
@@ -65,7 +66,8 @@ export interface NodeOps {
   checkControlEnabled(): Readiness;
   readCheckedAsLeft(): boolean | null;
   fileInputKind(): { readonly directory: boolean; readonly multiple: boolean };
-  setFiles(files: readonly { readonly name: string; readonly mimeType: string; readonly base64: string; readonly lastModified?: number; readonly relativePath?: string }[], inDocument?: boolean): void;
+  setFiles(files: readonly { readonly name: string; readonly mimeType: string; readonly base64: string; readonly lastModified?: number }[], inDocument?: boolean, fireEvents?: boolean): void;
+  fireInputEvents(inDocument?: boolean): void;
   checkVisible(): Readiness;
   checkConnected(): Readiness;
   checkEnabled(enabled: boolean): Readiness;
@@ -1117,7 +1119,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       input.files = new globalThis.DataTransfer().files;
       fire(input);
     },
-    setFiles(files, inDocument = true) {
+    setFiles(files, inDocument = true, fireEvents = true) {
       const input = fileInput(inDocument);
       if (files.length > 1 && !input.multiple && !input.webkitdirectory) throw new Error('Non-multiple file input can only accept single file');
       const transfer = new globalThis.DataTransfer();
@@ -1127,13 +1129,13 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
           file.name,
           { type: file.mimeType, ...(file.lastModified === undefined ? {} : { lastModified: file.lastModified }) },
         );
-        if (file.relativePath !== undefined) {
-          Object.defineProperty(entry, 'webkitRelativePath', { value: file.relativePath, enumerable: true, configurable: true });
-        }
         transfer.items.add(entry);
       }
       input.files = transfer.files;
-      fire(input);
+      if (fireEvents) fire(input);
+    },
+    fireInputEvents(inDocument = true) {
+      fire(fileInput(inDocument));
     },
     isNativeRadio() {
       const target = live();
@@ -1368,16 +1370,23 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
             resolve(true);
           });
         });
-        if (clock?.controller.running?.() !== true) return rendered;
+        if (performance.dispatchEvent(new Event(`${FRAME_CHANNEL}:frame`, { cancelable: true }))) return rendered;
         await new Promise<void>((resolve) => {
-          const timer = native.setTimeout(() => {
-            window.cancelAnimationFrame(request);
+          const framed = `${FRAME_CHANNEL}:framed`;
+          const waiting = Symbol.for('e2e.frameWaits');
+          const world = globalThis as Record<symbol, number | undefined>;
+          world[waiting] = (world[waiting] ?? 0) + 1;
+          const finish = (): void => {
+            clearTimeout(timer);
+            performance.removeEventListener(framed, finish);
+            world[waiting]! -= 1;
             resolve();
+          };
+          const timer = setTimeout(() => {
+            finish();
+            if (world[waiting] === 0) performance.dispatchEvent(new Event(`${FRAME_CHANNEL}:cancel`));
           }, 100);
-          const request = window.requestAnimationFrame(() => {
-            native.clearTimeout(timer);
-            resolve();
-          });
+          performance.addEventListener(framed, finish);
         });
         return rendered;
       };

@@ -28,11 +28,6 @@ interface FrameMasks extends MaskState {
   readonly disturbed?: Disturbance;
 }
 
-interface FrameLayers {
-  readonly own: FrameMasks | undefined;
-  readonly guard: FrameMasks | undefined;
-}
-
 const VIEWPORT_WATCH_KEY = 'e2e.captureViewportWatch';
 
 const ROOT_WAITS_KEY = 'e2e.captureRootWaits';
@@ -63,6 +58,7 @@ const WATCH = `async function (selector) {
   globalThis[key]?.off();
   delete globalThis[key];
   const where = () => [innerWidth, innerHeight, scrollX, scrollY, visualViewport?.pageLeft, visualViewport?.pageTop].join();
+  const closed = globalThis[Symbol.for(${JSON.stringify(CLOSED_SHADOW_ROOTS_KEY)})];
   const fields = () => {
     const boxes = [];
     const visit = (root) => {
@@ -70,12 +66,21 @@ const WATCH = `async function (selector) {
         const { x, y, width, height } = element.getBoundingClientRect();
         boxes.push([x, y, width, height].map(Math.round).join());
       }
-      for (const element of root.querySelectorAll('*')) if (element.shadowRoot) visit(element.shadowRoot);
+      for (const element of root.querySelectorAll('*')) {
+        const shadow = element.shadowRoot ?? closed?.get(element);
+        if (shadow) visit(shadow);
+      }
     };
     visit(document);
-    return boxes.join(';');
+    return boxes;
   };
-  const state = { fired: false, resized: false, reflowed: false, at: where(), where, fields, masked: undefined };
+  const state = { fired: false, resized: false, reflowed: false, at: where(), where, masked: undefined, unwatched: false };
+  // Reflow is judged by the secure fields alone, so a mask over anything else goes unwatched through a resize.
+  state.cover = (count) => {
+    const boxes = fields();
+    state.masked = boxes.join(';');
+    state.unwatched = count > boxes.length;
+  };
   const onePixel = () => innerWidth === 1 && innerHeight === 1;
   // A scroll made before placement can still dispatch its event under the capture: only one that finds the page elsewhere counts.
   const note = () => { if (!onePixel() && where() !== state.at) state.fired = true; };
@@ -97,7 +102,7 @@ const WATCH = `async function (selector) {
     if ((now.width === placed.width && now.height === placed.height) || onePixel()) return;
     state.resized = true;
     // Before the masks are in, nothing says where they will be.
-    if (state.masked === undefined || fields() !== state.masked) state.reflowed = true;
+    if (state.masked === undefined || fields().join(';') !== state.masked) state.reflowed = true;
   });
   observer.observe(probe);
   return true;
@@ -106,23 +111,13 @@ const WATCH = `async function (selector) {
 const PLACE = `async function (selector) {
   if (!(await (${PARSED})())) return undefined;
   const tracked = Symbol.for(${JSON.stringify(CLOSED_SHADOW_ROOTS_KEY)}) in globalThis;
-  return { ...(${placeMasks.toString()})(selector), tracked };
-}`;
-
-const GUARD = `function (selector) {
   const masks = (${placeMasks.toString()})(selector);
-  const watch = globalThis[Symbol.for(${JSON.stringify(VIEWPORT_WATCH_KEY)})];
-  if (watch !== undefined) watch.masked = watch.fields();
+  globalThis[Symbol.for(${JSON.stringify(VIEWPORT_WATCH_KEY)})]?.cover(masks.count);
   const viewport = { width: innerWidth, height: innerHeight, x: scrollX, y: scrollY, ratio: devicePixelRatio };
-  return { ...masks, viewport };
+  return { ...masks, tracked, viewport };
 }`;
 
-const REMOVE = `function (selector) {
-  ${ABANDON}
-  return (${removeMasks.toString()})(selector);
-}`;
-
-const UNGUARD = `function (selector, watch) {
+const REMOVE = `function (selector, watch) {
   ${ABANDON}
   const key = Symbol.for(${JSON.stringify(VIEWPORT_WATCH_KEY)});
   const state = globalThis[key];
@@ -133,7 +128,7 @@ const UNGUARD = `function (selector, watch) {
     else if (state.fired !== false) disturbed = 'scrolled';
     else if (state.where() !== state.at) disturbed = state.where().startsWith(state.at.split(',', 2).join() + ',') ? 'scrolled' : 'sized';
     else if (state.reflowed !== false) disturbed = 'reflowed';
-    else if (state.resized !== false) disturbed = 'resized';
+    else if (state.resized !== false && state.unwatched) disturbed = 'resized';
   }
   try { state?.off(); } catch {}
   return { ...(${removeMasks.toString()})(selector), ...(disturbed === undefined ? {} : { disturbed }) };
@@ -245,9 +240,8 @@ function endsCapture(cause: unknown): boolean {
   return cause instanceof EngineError && (cause.code === 'OPERATION_TIMEOUT' || cause.code === 'CANCELLED');
 }
 
-function inFrame<T>(page: CdpPage, frameId: string, world: 'main' | 'isolated', source: string, args: readonly unknown[], timeoutMs: number, signal?: AbortSignal): Promise<T | undefined> {
-  const run = args.length === 0 ? `(${source})()` : source;
-  const evaluated = world === 'main' ? page.evaluateMainWorld<T>(frameId, run, args) : page.evaluateIsolated<T>(frameId, run, args);
+function inFrame<T>(page: CdpPage, frameId: string, source: string, args: readonly unknown[], timeoutMs: number, signal?: AbortSignal): Promise<T | undefined> {
+  const evaluated = page.evaluateIsolated<T>(frameId, source, args);
   const work = signal === undefined ? evaluated : raceAbort(evaluated, signal, 'screenshot masks');
   return withTimeout(work, Math.max(1, timeoutMs), busy).catch((cause: unknown) => {
     if (page.isClosed() || endsCapture(cause)) throw cause;
@@ -255,58 +249,51 @@ function inFrame<T>(page: CdpPage, frameId: string, world: 'main' | 'isolated', 
   });
 }
 
-async function placeInFrame(page: CdpPage, frameId: string, selector: string, watch: boolean, budget: CallBudget): Promise<FrameLayers> {
-  const step = <T>(world: 'main' | 'isolated', source: string, args: readonly unknown[]): Promise<T | undefined> => {
+async function placeInFrame(page: CdpPage, frameId: string, selector: string, watch: boolean, budget: CallBudget): Promise<FrameMasks | undefined> {
+  const step = <T>(source: string, args: readonly unknown[]): Promise<T | undefined> => {
     if (budget.call.signal.aborted) return Promise.reject(callAborted(budget.call.signal, 'screenshot masks'));
     if (!budget.live()) return Promise.reject(busy());
-    return inFrame<T>(page, frameId, world, source, args, budget.deadline.remaining(), budget.call.signal);
+    return inFrame<T>(page, frameId, source, args, budget.deadline.remaining(), budget.call.signal);
   };
-  const watching = watch ? await step<boolean>('isolated', WATCH, [SECURE_FIELD_SELECTOR]) : true;
-  const own = await step<FrameMasks>('main', PLACE, [selector]);
-  const guard = await step<FrameMasks>('isolated', GUARD, [SECURE_FIELD_SELECTOR]);
-  return { own, guard: watching === true ? guard : undefined };
+  if (watch && await step<boolean>(WATCH, [SECURE_FIELD_SELECTOR]) !== true) return undefined;
+  return step<FrameMasks>(PLACE, [selector]);
 }
 
-async function removeFromFrame(page: CdpPage, frameId: string, selector: string, watch: boolean, budget: CallBudget): Promise<FrameLayers> {
+async function removeFromFrame(page: CdpPage, frameId: string, selector: string, watch: boolean, budget: CallBudget): Promise<FrameMasks | undefined> {
   const { signal } = budget.call;
-  const step = (world: 'main' | 'isolated', source: string, args: readonly unknown[]): Promise<FrameMasks | undefined> => {
-    const work = inFrame<FrameMasks>(page, frameId, world, source, args, budget.live() ? Math.max(FRAME_MASK_TIMEOUT_MS, budget.deadline.remaining()) : FRAME_MASK_TIMEOUT_MS);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let onAbort = (): void => undefined;
-    const cut = new Promise<never>((_resolve, reject) => {
-      onAbort = () => {
-        timer = setTimeout(() => reject(busy()), FRAME_MASK_TIMEOUT_MS);
-      };
-      if (!signal.aborted) signal.addEventListener('abort', onAbort, { once: true });
+  const work = inFrame<FrameMasks>(page, frameId, REMOVE, [selector, watch], budget.live() ? Math.max(FRAME_MASK_TIMEOUT_MS, budget.deadline.remaining()) : FRAME_MASK_TIMEOUT_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort = (): void => undefined;
+  const cut = new Promise<never>((_resolve, reject) => {
+    onAbort = () => {
+      timer = setTimeout(() => reject(busy()), FRAME_MASK_TIMEOUT_MS);
+    };
+    if (!signal.aborted) signal.addEventListener('abort', onAbort, { once: true });
+  });
+  return Promise.race([work, cut])
+    .finally(() => {
+      signal.removeEventListener('abort', onAbort);
+      if (timer !== undefined) clearTimeout(timer);
+    })
+    .catch((cause: unknown) => {
+      if (page.isClosed()) throw cause;
+      return undefined;
     });
-    return Promise.race([work, cut])
-      .finally(() => {
-        signal.removeEventListener('abort', onAbort);
-        if (timer !== undefined) clearTimeout(timer);
-      })
-      .catch((cause: unknown) => {
-        if (page.isClosed()) throw cause;
-        return undefined;
-      });
-  };
-  const guard = await step('isolated', UNGUARD, [SECURE_FIELD_SELECTOR, watch]);
-  const own = await step('main', REMOVE, [selector]);
-  return { own, guard };
 }
 
 function maskSelector(extra: readonly string[]): string {
   return [SECURE_FIELD_SELECTOR, ...extra].join(', ');
 }
 
-function placementFailure(placed: readonly FrameLayers[], main: FrameLayers | undefined): string | undefined {
-  if (main?.guard?.viewport === undefined || main.own === undefined) return 'the main document could not be masked, so the screenshot is withheld';
-  if (placed.some(({ own, guard }) => own === undefined || guard === undefined)) return 'a frame on the page could not be masked, so the screenshot is withheld';
-  if (placed.some(({ own }) => own?.tracked !== true)) return 'a document on the page keeps no record of its closed shadow roots, so no mask is known to reach a secure field inside one, and the screenshot is withheld';
-  if (placed.some(({ own, guard }) => own?.placed !== true || guard?.placed !== true)) return 'a mask did not cover the secure field it was placed over, so the screenshot is withheld';
+function placementFailure(placed: readonly (FrameMasks | undefined)[], main: FrameMasks | undefined): string | undefined {
+  if (main?.viewport === undefined) return 'the main document could not be masked, so the screenshot is withheld';
+  if (placed.some((masks) => masks === undefined)) return 'a frame on the page could not be masked, so the screenshot is withheld';
+  if (placed.some((masks) => masks?.tracked !== true)) return 'a document on the page keeps no record of its closed shadow roots, so no mask is known to reach a secure field inside one, and the screenshot is withheld';
+  if (placed.some((masks) => masks?.placed !== true)) return 'a mask did not cover the secure field it was placed over, so the screenshot is withheld';
   return undefined;
 }
 
-function watchFailure(placed: FrameLayers, saw: Disturbance | undefined): string | undefined {
+function watchFailure(saw: Disturbance | undefined): string | undefined {
   switch (saw) {
     case undefined:
       return undefined;
@@ -319,9 +306,7 @@ function watchFailure(placed: FrameLayers, saw: Disturbance | undefined): string
     case 'reflowed':
       return 'the viewport resized while the screenshot was taken and laid a secure field out away from its mask, so the screenshot is withheld';
     case 'resized':
-      return (placed.own?.count ?? 0) > (placed.guard?.count ?? 0)
-        ? 'the viewport resized while the screenshot was taken, which can move a masked element out from under its mask, so the screenshot is withheld'
-        : undefined;
+      return 'the viewport resized while the screenshot was taken, which can move a masked element out from under its mask, so the screenshot is withheld';
   }
 }
 
@@ -353,13 +338,13 @@ async function captureUnderMasks(page: CdpPage, region: Region, scale: 'css' | '
   const frames = all.filter((frame) => frame.mainWorldId !== undefined).map((frame) => frame.frameId);
   const watch = region.fullPage;
   const placing = await Promise.allSettled(frames.map((frameId) => placeInFrame(page, frameId, selector, watch, budget)));
-  const placed = placing.map((result): FrameLayers => (result.status === 'fulfilled' ? result.value : { own: undefined, guard: undefined }));
+  const placed = placing.map((result) => (result.status === 'fulfilled' ? result.value : undefined));
   const unplaced = placing.find((result) => result.status === 'rejected');
-  const masked = placed.reduce((sum, { own, guard }) => sum + Math.max(own?.count ?? 0, guard?.count ?? 0), 0);
+  const masked = placed.reduce((sum, masks) => sum + (masks?.count ?? 0), 0);
   const main = placed[frames.indexOf(page.mainFrame)];
   let refused = placementFailure(placed, main);
   let shot: Shot | undefined;
-  let after: FrameLayers[] = [];
+  let after: (FrameMasks | undefined)[] = [];
   let removeError: unknown;
   const shotAbort = new AbortController();
   try {
@@ -367,7 +352,7 @@ async function captureUnderMasks(page: CdpPage, region: Region, scale: 'css' | '
     refused ??= await unreachedFields(page, budget);
     if (refused === undefined) {
       budget.check();
-      const taking = takeShot(page, region, scale, main!.guard!.viewport!, shotAbort.signal);
+      const taking = takeShot(page, region, scale, main!.viewport!, shotAbort.signal);
       taking.catch(() => undefined);
       const timeoutMs = Math.max(1, budget.deadline.remaining());
       shot = await withTimeout(raceAbort(taking, budget.call.signal, 'screenshot'), timeoutMs, () => new EngineError('OPERATION_TIMEOUT', `the screenshot timed out after ${timeoutMs}ms`, { retryable: false }));
@@ -386,9 +371,8 @@ async function captureUnderMasks(page: CdpPage, region: Region, scale: 'css' | '
   if (refused !== undefined || shot === undefined) return { masked, withheld: refused ?? 'the screenshot could not be taken' };
   if (page.frameChanges !== changes) return { masked, withheld: 'a frame attached, went away, or loaded another document while the screenshot was taken, so it is withheld' };
   for (let index = 0; index < frames.length; index += 1) {
-    const before = placed[index]!;
-    const now = after[index]!;
-    const failed = heldFailure(before.guard!, now.guard) ?? watchFailure(before, now.guard?.disturbed) ?? heldFailure(before.own!, now.own);
+    const now = after[index];
+    const failed = heldFailure(placed[index]!, now) ?? watchFailure(now?.disturbed);
     if (failed !== undefined) return { masked, withheld: failed };
   }
   return { masked, generation, ...shot };

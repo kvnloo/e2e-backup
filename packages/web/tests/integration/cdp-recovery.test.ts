@@ -743,6 +743,8 @@ describe('CDP session recovery', () => {
       const hiddenField = field.cloneNode(true) as HTMLInputElement;
       hiddenField.style.top = '80px';
       root.append(hiddenField);
+      EventTarget.prototype.dispatchEvent = () => true;
+      Reflect.set(globalThis, 'hooked', Element.prototype.attachShadow);
     });
     for (const reconnect of [false, true]) {
       if (reconnect) connectionOf(handle).close();
@@ -754,6 +756,7 @@ describe('CDP session recovery', () => {
       expect(image.pixelAt(40, 100)).toEqual([0, 0, 0, 255]);
       expect(image.pixelAt(300, 160)).toEqual([0, 0, 255, 255]);
     }
+    expect(await (await testPage(handle)).evaluate(() => Element.prototype.attachShadow === Reflect.get(globalThis, 'hooked'))).toBe(true);
   });
 
   it('refuses recovery when disconnected navigation lost the closed-root tracking hook', async () => {
@@ -764,14 +767,12 @@ describe('CDP session recovery', () => {
     try {
       const page = hostControl.contexts()[0]!.pages().find((candidate) => candidate.url().endsWith('/login'))!;
       await page.goto(`${app.url}/form`);
-      const tracked = await page.evaluate(() => {
+      await page.evaluate(() => {
         const shadowHost = document.createElement('div');
         document.body.append(shadowHost);
         const root = shadowHost.attachShadow({ mode: 'closed' });
         root.innerHTML = '<input type="password" value="private">';
-        return Object.prototype.hasOwnProperty.call(globalThis, Symbol.for('e2e.closedShadowRoots'));
       });
-      expect(tracked).toBe(false);
       expect(await page.locator('body').count()).toBe(1);
     } finally {
       await hostControl.close();

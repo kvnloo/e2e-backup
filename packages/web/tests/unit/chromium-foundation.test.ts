@@ -10,7 +10,7 @@ import { Connection, pipeTransport, ProtocolError, type Transport } from '../../
 import { Keyboard, Mouse } from '../../src/chromium/cdp/input.ts';
 import { openCdpSocket } from '../../src/chromium/cdp/socket.ts';
 import { consoleText, exceptionEvent } from '../../src/chromium/console-text.ts';
-import { CLOCK_INIT_SCRIPT, clockControl } from '../../src/chromium/in-page/clock.ts';
+import { clockControl } from '../../src/chromium/in-page/clock.ts';
 import { connectChromium, launchChromium, type LaunchedChromium } from '../../src/chromium/launch.ts';
 import { ChromiumConnection } from '../../src/chromium/shared-browser.ts';
 import { importStorageState } from '../../src/chromium/storage.ts';
@@ -524,7 +524,7 @@ describe('CDP input', () => {
 function clockPage(now: () => number = () => 0) {
   const context = createContext({ MessageChannel, setTimeout, clearTimeout, requestAnimationFrame: setTimeout, cancelAnimationFrame: clearTimeout, performance: { now } });
   const read = (expression: string): unknown => runInContext(expression, context);
-  read(`globalThis.window = globalThis; ${CLOCK_INIT_SCRIPT}`);
+  read(`globalThis.window = globalThis; (${clockControl.toString()})();`);
   const apply = (method: string, ms: number) => read(`(${clockControl.toString()})(${JSON.stringify({ method, ms })})`);
   return { read, apply };
 }

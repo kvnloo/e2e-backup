@@ -207,11 +207,10 @@ describe('screen.evaluate error boundaries', () => {
     )).resolves.toEqual({ items: [1, 'two'], ok: true });
   });
 
-  it('keeps evaluating, and fails a locate as EVALUATE_FAILED, once the page replaced Map', async () => {
-    await page.setContent('<div>cart</div><script>window.Map = 1;</script>');
+  it('keeps evaluating and locating once the page replaced Map and deleted other built-ins', async () => {
+    await page.setContent('<div>cart</div><script>window.Map = 1; for (const name of ["Set", "WeakMap", "WeakRef", "Symbol", "Array", "JSON", "Element"]) delete window[name];</script>');
     await expect(browser.shown.evaluate('() => typeof window.Map')).resolves.toBe('number');
-    await expect(opened.handle.locate(selectorNode('div'), call({ timeoutMs: 5_000 })))
-      .rejects.toMatchObject({ code: 'EVALUATE_FAILED', category: 'test' });
+    await expect(opened.handle.locate(selectorNode('div'), call({ timeoutMs: 5_000 }))).resolves.toHaveLength(1);
   });
 
   it('returns each object the page returned once the page replaced Map with one that lacks methods or lies', async () => {

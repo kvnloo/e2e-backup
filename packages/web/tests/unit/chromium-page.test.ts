@@ -36,7 +36,75 @@ const MAIN = `<!doctype html><html><head><title>Chromium page</title></head><bod
 
 const REMOTE = `<!doctype html><html><body><label>Remote <input id="r"></label><button onclick="this.textContent='Remote done'">Remote go</button></body></html>`;
 
+const LIBRARY_PAGE = '<label>Note <input id="note"></label><input type="password" value="hunter2"><button onclick="this.textContent = \'Saved\'">Save</button></body>';
+
+const LIBRARIES: Readonly<Record<string, string>> = {
+  '/prototype-1.7.3': `
+    function $A(iterable) { if (!iterable) return []; if (iterable.toArray) return iterable.toArray(); const out = []; for (let i = 0; i < (iterable.length || 0); i++) out[i] = iterable[i]; return out; }
+    Array.from = $A;
+    Object.assign(Array.prototype, {
+      toArray() { return this.slice(0); },
+      entries() { return this.slice(0); },
+      find(match) { for (let i = 0; i < this.length; i++) if (match(this[i], i)) return this[i]; },
+      reduce() { return this.length > 1 ? this : this[0]; },
+      toJSON() { return '[' + this.map((item) => Object.toJSON(item)).join(', ') + ']'; },
+    });
+    Object.toJSON = (value) => JSON.stringify(String(value));
+    String.prototype.toJSON = function () { return '"' + this + '"'; };
+    document.getElementsByClassName = () => [];
+    const NativeElement = window.Element;
+    window.Element = function (tagName) { return document.createElement(tagName); };
+    Object.assign(window.Element, NativeElement);
+    Object.assign(HTMLElement.prototype, {
+      remove() { this.parentNode.removeChild(this); return this; },
+      setStyle() { return this; },
+      select(css) { return $A(this.querySelectorAll(css)); },
+      visible() { return this.style.display !== 'none'; },
+    });`,
+  '/mootools': `
+    Array.from = (item) => item == null ? [] : Array.isArray(item) ? item : [item];
+    Array.prototype.erase = function (item) { for (let i = this.length; i--;) if (this[i] === item) this.splice(i, 1); return this; };
+    Array.prototype.append = function (items) { this.push.apply(this, items); return this; };
+    Function.prototype.bind = function (that, args) { const self = this; return function () { return self.apply(that, args || arguments); }; };
+    window.Element = window.Document = window.Event = function (tag) { return typeof tag === 'string' ? document.createElement(tag) : tag; };
+    window.Element.prototype = HTMLElement.prototype;
+    Object.assign(HTMLElement.prototype, {
+      get(name) { return this.getAttribute(name); },
+      set(name, value) { this.setAttribute(name, value); return this; },
+      contains() { return false; },
+      getComputedStyle() { return null; },
+      match() { return true; },
+    });`,
+};
+
 const PAGES: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(Object.entries(LIBRARIES).map(([pathname, script]) => [pathname, `<!doctype html><body><script>${script}</script>${LIBRARY_PAGE}`])),
+  '/page-classes': `<!doctype html><head><script>
+    const builtins = Object.getOwnPropertyNames(globalThis).filter((name) => /^[A-Z]\\w*$/.test(name) && Object.getOwnPropertyDescriptor(globalThis, name).configurable);
+    const script = document.createElement('script');
+    script.textContent = builtins.map((name) => 'class ' + name + ' {}').join('\\n');
+    document.head.append(script);
+  </script></head><body><button onclick="this.textContent = 'Saved'">Save</button><input type="password" value="hunter2"><div style="height:2000px">Tall</div></body>`,
+  '/closed-button': `<!doctype html><body><div id="host"></div><script>
+    document.querySelector('#host').attachShadow({ mode: 'closed' }).innerHTML = '<button>Pay</button>';
+  </script></body>`,
+  '/slides-in': `<!doctype html><body><button id="apply" style="position:fixed;left:0;top:100px;width:100px;height:40px" onclick="globalThis.appliedAt = this.getBoundingClientRect().left">Apply</button><script>
+    globalThis.slide = () => {
+      const started = performance.now();
+      const step = () => {
+        const progress = Math.min(1, (performance.now() - started) / 600);
+        document.querySelector('#apply').style.left = 300 * progress + 'px';
+        if (progress < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    };
+  </script></body>`,
+  '/nested-modals': `<!doctype html><style>dialog { pointer-events: none } dialog::backdrop { display: none }</style><body><dialog id="inner"><button>Inner</button></dialog><dialog id="outer"><button autofocus>Outer</button></dialog><script>
+    const [inner, outer] = document.querySelectorAll('dialog');
+    outer.querySelector('button').addEventListener('focus', () => { if (!inner.open) inner.showModal(); });
+    outer.showModal();
+    document.activeElement.blur();
+  </script></body>`,
   '/refuses-insert': `<!doctype html><body><input id="f"><input id="cancel"><script>
     globalThis.keys = 0;
     globalThis.events = [];
@@ -47,7 +115,7 @@ const PAGES: Readonly<Record<string, string>> = {
   </script></body>`,
   '/number': '<!doctype html><body><input id="n" type="number"></body>',
   '/to-streamed': '<!doctype html><body><a href="/streamed">Zip Hoodie</a></body>',
-  '/mask-fails': `<!doctype html><body><input type="password" value="hunter2"><iframe srcdoc="<input type=password value=hunter2><script>globalThis.e2eRemoveMasks = () => { frameElement.remove(); throw new Error('no masks here'); };</script>"></iframe></body>`,
+  '/mask-fails': `<!doctype html><body><input type="password" value="hunter2"><iframe srcdoc="<input type=password value=hunter2>"></iframe></body>`,
   '/scrolls': `<!doctype html><body><div style="height:3000px">Tall</div><script>
     new MutationObserver(() => scrollBy(0, 40)).observe(document.documentElement, { childList: true });
   </script></body>`,
@@ -125,7 +193,7 @@ const PAGES: Readonly<Record<string, string>> = {
   </div></body>`,
   '/upload': '<!doctype html><body><input id="u" type="file"></body>',
   '/reuse-upload': `<!doctype html><body><input id="u" type="file" multiple hidden><button id="all" onclick="const input = document.querySelector('#u'); input.click(); input.multiple = false">Import all</button></body>`,
-  '/directory-upload': `<!doctype html><body><input id="d" type="file" webkitdirectory onchange="event.stopImmediatePropagation(); globalThis.imported = this.files[0].name"></body>`,
+  '/directory-upload': `<!doctype html><body><input id="d" type="file" webkitdirectory onchange="event.stopImmediatePropagation(); globalThis.imported = [this.files[0].webkitRelativePath, this.files[0].name]"></body>`,
   '/declared-closed': '<!doctype html><body><div><template shadowrootmode="closed"><input type="password" value="hunter2"></template></div></body>',
   '/attached-closed': `<!doctype html><body><div id="host"></div><script>
     document.querySelector('#host').attachShadow({ mode: 'closed' }).innerHTML = '<input type="password" value="hunter2">';
@@ -159,25 +227,11 @@ const PAGES: Readonly<Record<string, string>> = {
   '/resorts': `<!doctype html><body style="margin:0"><ul id="rows" style="list-style:none;margin:0;padding:0"><li><button style="width:160px;height:40px">Bet Arsenal</button></li><li><button style="width:160px;height:40px">Bet Spurs</button></li></ul><script>
     globalThis.hits = [];
     document.addEventListener('click', (event) => hits.push(event.target.textContent));
-    const hitTest = Document.prototype.elementFromPoint;
-    document.elementFromPoint = function (x, y) {
-      if (globalThis.armed) {
-        globalThis.armed = false;
-        queueMicrotask(() => rows.append(rows.firstElementChild));
-      }
-      return hitTest.call(this, x, y);
-    };
   </script></body>`,
   '/renames-on-hover': `<!doctype html><body><button onclick="globalThis.taps += 1" onpointerenter="this.textContent = 'Delete'">Save</button><script>globalThis.taps = 0;</script></body>`,
-  '/deferred-overlay': `<!doctype html><body><div id="card" style="position:relative;width:200px;height:120px"><button onclick="globalThis.taps += 1" style="width:100%;height:100%">Blue jacket</button></div><script>
-    globalThis.taps = 0;
-    let entered = false;
-    card.addEventListener('mouseenter', () => { entered = true; });
-    const hitTest = Document.prototype.elementFromPoint;
-    document.elementFromPoint = function (x, y) {
-      if (entered && window.event === undefined && card.childElementCount === 1) card.insertAdjacentHTML('beforeend', '<div style="position:absolute;inset:30% 0 0 0;background:#000a">Quick view</div>');
-      return hitTest.call(this, x, y);
-    };
+  '/deferred-overlay': `<!doctype html><body><div id="card" style="position:relative;width:200px;height:120px"><button onclick="globalThis.taps += 1" style="width:100%;height:100%">Blue jacket</button></div><script>globalThis.taps = 0;</script></body>`,
+  '/onclick-property': `<!doctype html><body><p>Or <span id="wired">resend</span> the code</p><script>
+    document.querySelector('#wired').onclick = () => {};
   </script></body>`,
   '/seek-bar': `<!doctype html><body style="margin:0"><div id="track" style="position:absolute;left:10.25px;top:20px;width:200.5px;height:20px"></div>
     <iframe id="f" style="position:absolute;left:5.25px;top:60.5px;width:300px;height:80px;border:0" srcdoc="<body style='margin:0'><div id='track' style='position:absolute;left:10.25px;top:20px;width:200.5px;height:20px' onpointerdown='this.dataset.x = event.clientX'></div></body>"></iframe>
@@ -321,7 +375,7 @@ function remountsLane(trigger: 'mousedown' | 'dragstart', swap = 'lane.replaceWi
 function resizes(width: string, height: string): string {
   return `<script>
     const added = new MutationObserver(() => {
-      if (document.documentElement.childElementCount < 5) return;
+      if (document.documentElement.childElementCount < 4) return;
       added.disconnect();
       Object.assign(frameElement.style, { width: '${width}', height: '${height}' });
       new ResizeObserver((entries, sized) => {
@@ -363,6 +417,10 @@ async function one(expression: LocatorExpression): Promise<SemanticNode> {
 
 function evaluate<T>(expression: string): Promise<T> {
   return page.evaluateMainWorld<T>(page.mainFrame, expression);
+}
+
+function leftovers(on: CdpPage): Promise<unknown> {
+  return on.evaluateIsolated(on.mainFrame, '[typeof globalThis.e2eRemoveMasks, document.adoptedStyleSheets.length, document.querySelectorAll("html > div").length]');
 }
 
 beforeAll(async () => {
@@ -536,7 +594,7 @@ describe('CdpPage on real Chromium', () => {
     const full = await captureScreenshot(page, { fullPage: true }, call());
     expect(full.size).toBeGreaterThan(0);
     await expect(captureScreenshot(page, { clip: { x: 99_999, y: 99_999, width: 10, height: 10 } }, call())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-    expect(await evaluate<unknown>('typeof globalThis.e2eRemoveMasks')).toBe('undefined');
+    expect(await leftovers(page)).toEqual(['undefined', 0, 0]);
   });
 
   it('navigates back and forward', async () => {
@@ -616,6 +674,147 @@ describe('CdpPage regressions on real Chromium', () => {
       } finally {
         await own.close();
       }
+    }
+  });
+
+  it('locates, taps, swipes, captures, and sets the clock on a page that declares a top-level class named after every built-in', async () => {
+    const own = await tab('/page-classes');
+    try {
+      expect(await own.evaluateMainWorld<boolean>(own.mainFrame, 'Map === globalThis.Map || Element === globalThis.Element')).toBe(false);
+      const [save] = await nodesOn(own, role('button', 'Save'));
+      await performOnNode(own, registry, save!.ref, { kind: 'tap' }, call());
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, 'document.querySelector("button").textContent')).toBe('Saved');
+      await performOnNode(own, registry, { id: ROOT_NODE_ID, revision: '' }, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 200 }, call());
+      await expect.poll(() => own.evaluateMainWorld<number>(own.mainFrame, 'window.scrollY')).toBeGreaterThan(0);
+      expect((await captureScreenshot(own, {}, call())).size).toBeGreaterThan(0);
+      await own.applyClock({ method: 'setFixedTime', ms: 86_400_000 });
+      expect(await own.clockNow()).toBe(86_400_000);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it.each(Object.keys(LIBRARIES))('locates, fills, taps, and captures on a page whose library overrides globals and prototypes: %s', async (pathname) => {
+    const own = await tab(pathname);
+    try {
+      const [note] = await nodesOn(own, role('textbox', 'Note'));
+      await performOnNode(own, registry, note!.ref, { kind: 'fill', value: 'ship it', sensitive: false }, call());
+      const [save] = await nodesOn(own, role('button', 'Save'));
+      await performOnNode(own, registry, save!.ref, { kind: 'tap' }, call());
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, 'document.querySelector("#note").value + document.querySelector("button").textContent')).toBe('ship itSaved');
+      expect((await captureScreenshot(own, {}, call())).size).toBeGreaterThan(0);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('reaches a closed shadow root after going back and after document.open(), and leaves the page nothing to read it by', async () => {
+    const own = await tab('/closed-button');
+    try {
+      expect(await nodesOn(own, role('button', 'Pay'))).toHaveLength(1);
+      await own.navigate(`${origin}/number`, { timeoutMs: 10_000, waitUntil: 'load' });
+      await own.back({ timeoutMs: 10_000 });
+      expect(await nodesOn(own, role('button', 'Pay'))).toHaveLength(1);
+      await own.evaluateMainWorld(own.mainFrame, `{
+        document.open();
+        document.write('<div id="host"></div>');
+        document.close();
+        document.querySelector('#host').attachShadow({ mode: 'closed' }).innerHTML = '<button>Rewritten</button>';
+      }`);
+      const [rewritten] = await nodesOn(own, role('button', 'Rewritten'));
+      await performOnNode(own, registry, rewritten!.ref, { kind: 'tap' }, call());
+      expect(await own.evaluateMainWorld<string[]>(own.mainFrame, `[globalThis, document.querySelector('#host')]
+        .flatMap((value) => Object.getOwnPropertySymbols(value)).map((symbol) => String(symbol)).filter((name) => name.includes('e2e'))`)).toEqual([]);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('reaches a closed shadow root an opener attaches in a popup that is still paused at its start', async () => {
+    const own = await tab('/plain');
+    const { root } = browser.connection;
+    const attached = new Promise<{ readonly targetId: string; readonly sessionId: string }>((resolve) => {
+      root.on('Target.attachedToTarget', ({ sessionId, targetInfo }) => {
+        if (targetInfo.openerId === own.targetId) resolve({ targetId: targetInfo.targetId, sessionId });
+      });
+    });
+    try {
+      await root.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+      const opened = own.evaluateMainWorld(own.mainFrame, `{
+        const popup = window.open('about:blank');
+        const host = popup.document.createElement('div');
+        popup.document.body.append(host);
+        host.attachShadow({ mode: 'closed' }).innerHTML = '<button>Pay</button>';
+      }`);
+      const popup = await CdpPage.attach({ connection: browser.connection, ...await attached });
+      await opened;
+      expect(await nodesOn(popup, role('button', 'Pay'))).toHaveLength(1);
+      await popup.close();
+    } finally {
+      await root.send('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false, flatten: true });
+      await own.close();
+    }
+  });
+
+  it.each([
+    ['as it loaded', ''],
+    ['whose library replaced Event', 'window.Event = function () {}'],
+  ])('waits for an element that requestAnimationFrame moves on a clock installed on a page %s', async (_, library) => {
+    const own = await tab('/slides-in');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, library);
+      await own.applyClock({ method: 'install', ms: Date.parse('2024-02-02T08:00:00Z') });
+      const apply = await onlyNode(own, '#apply');
+      await own.evaluateMainWorld(own.mainFrame, 'globalThis.slide()');
+      await performOnNode(own, registry, apply.ref, { kind: 'tap' }, call());
+      expect(await own.evaluateMainWorld<number>(own.mainFrame, 'globalThis.appliedAt')).toBe(300);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('reads the dialog opened from inside another showModal() as the one on top', async () => {
+    const own = await tab('/nested-modals');
+    try {
+      const { root } = await observePage(own, registry, { testIdAttribute: 'data-testid', site: origin, base64Transfer: true }, {}, call());
+      const tree = JSON.stringify(root);
+      expect(tree).toContain('Inner');
+      expect(tree).not.toContain('Outer');
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('reads inline text as an action while the page keeps a handler in its onclick property', async () => {
+    const own = await tab('/onclick-property');
+    const tree = async (): Promise<string> => {
+      const { root } = await observePage(own, registry, { testIdAttribute: 'data-testid', site: origin, base64Transfer: true }, {}, call());
+      return JSON.stringify(root);
+    };
+    try {
+      expect(await tree()).toContain('"resend"');
+      await own.evaluateMainWorld(own.mainFrame, "document.querySelector('#wired').onclick = null");
+      const cleared = await tree();
+      expect(cleared).toContain('Or resend the code');
+      expect(cleared).not.toContain('"resend"');
+      const wired = "document.querySelector('#wired')";
+      await own.evaluateMainWorld(own.mainFrame, `${wired}.setAttribute('onclick', ''); ${wired}.onclick = () => {}; ${wired}.removeAttribute('onclick')`);
+      expect(await tree()).not.toContain('"resend"');
+      await own.evaluateMainWorld(own.mainFrame, `{
+        const handlers = new WeakMap();
+        Object.defineProperty(HTMLElement.prototype, 'onclick', {
+          configurable: true,
+          get() { return handlers.get(this) ?? null; },
+          set(handler) {
+            handlers.set(this, handler);
+            this.addEventListener('click', handler);
+          },
+        });
+        ${wired}.onclick = () => {};
+      }`);
+      expect(await tree()).toContain('"resend"');
+    } finally {
+      await own.close();
     }
   });
 
@@ -719,6 +918,8 @@ describe('CdpPage regressions on real Chromium', () => {
     const own = await tab('/mask-fails');
     try {
       await expect.poll(() => own.frames().filter((frame) => frame.mainWorldId !== undefined).length).toBe(2);
+      const frame = own.frames().find((candidate) => candidate.frameId !== own.mainFrame)!;
+      await own.evaluateIsolated(frame.frameId, "globalThis.e2eRemoveMasks = () => { frameElement.remove(); throw new Error('no masks here'); }");
       await expect(captureScreenshot(own, {}, call())).rejects.toMatchObject({ code: 'POLICY_DENIED' });
       expect(own.frames()).toHaveLength(1);
     } finally {
@@ -751,6 +952,13 @@ describe('CdpPage regressions on real Chromium', () => {
       await expect(captureScreenshot(moved, { fullPage: true }, call())).rejects.toMatchObject({ code: 'POLICY_DENIED', message: expect.stringContaining('away from its mask') });
     } finally {
       await moved.close();
+    }
+    const masked = await tab('/frame-resizes');
+    try {
+      await expect.poll(() => masked.frames().filter((frame) => frame.mainWorldId !== undefined).length).toBe(2);
+      await expect(captureScreenshot(masked, { fullPage: true, masks: ['body'] }, call())).rejects.toMatchObject({ code: 'POLICY_DENIED', message: expect.stringContaining('can move a masked element') });
+    } finally {
+      await masked.close();
     }
   });
 
@@ -1112,9 +1320,20 @@ describe('CdpPage regressions on real Chromium', () => {
     try {
       await performOnNode(own, registry, (await onlyNode(own, 'button >> nth=0')).ref, { kind: 'tap' }, call());
       const [arsenal] = await nodesOn(own, role('button', 'Bet Arsenal'));
-      await own.evaluateMainWorld(own.mainFrame, 'globalThis.armed = true');
+      await own.evaluateIsolated(own.mainFrame, `{
+        const hitTest = Document.prototype.elementFromPoint;
+        const rows = document.querySelector('#rows');
+        globalThis.armed = true;
+        document.elementFromPoint = function (x, y) {
+          if (globalThis.armed) {
+            globalThis.armed = false;
+            queueMicrotask(() => rows.append(rows.firstElementChild));
+          }
+          return hitTest.call(this, x, y);
+        };
+      }`);
       await performOnNode(own, registry, arsenal!.ref, { kind: 'tap' }, call());
-      expect(await own.evaluateMainWorld<boolean>(own.mainFrame, 'globalThis.armed')).toBe(false);
+      expect(await own.evaluateIsolated<boolean>(own.mainFrame, 'globalThis.armed')).toBe(false);
       expect(await hits()).toEqual(['Bet Arsenal', 'Bet Arsenal']);
     } finally {
       await own.close();
@@ -1170,8 +1389,19 @@ describe('CdpPage regressions on real Chromium', () => {
     const own = await tab('/deferred-overlay');
     try {
       const [button] = await nodesOn(own, role('button', 'Blue jacket'));
+      await own.evaluateIsolated(own.mainFrame, `{
+        const card = document.querySelector('#card');
+        const hitTest = Document.prototype.elementFromPoint;
+        let entered = false;
+        card.addEventListener('mouseenter', () => { entered = true; });
+        document.elementFromPoint = function (x, y) {
+          if (entered && window.event === undefined && card.childElementCount === 1) card.insertAdjacentHTML('beforeend', '<div style="position:absolute;inset:30% 0 0 0;background:#000a">Quick view</div>');
+          return hitTest.call(this, x, y);
+        };
+      }`);
       await performOnNode(own, registry, button!.ref, { kind: 'tap' }, call(2_000));
       expect(await own.evaluateMainWorld<number>(own.mainFrame, 'globalThis.taps')).toBe(1);
+      expect(await own.evaluateIsolated<string>(own.mainFrame, 'document.elementFromPoint(100, 80).textContent')).toBe('Quick view');
     } finally {
       await own.close();
     }
@@ -1767,13 +1997,13 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
-  it('uploads a directory to an input whose change handler stops the event', async () => {
+  it.each([['on this machine', false], ['on another machine', true]])('uploads a directory with its relative paths to a browser %s, though the change handler stops the event', async (_, remote) => {
     const own = await tab('/directory-upload');
     const directory = mkdtempSync(path.join(os.tmpdir(), 'e2e-upload-'));
     try {
       writeFileSync(path.join(directory, 'team.csv'), 'ID');
-      await performOnNode(own, registry, (await onlyNode(own, '#d')).ref, { kind: 'setInputFiles', paths: [directory] }, call());
-      expect(await own.evaluateMainWorld<string>(own.mainFrame, 'globalThis.imported')).toBe('team.csv');
+      await performOnNode(own, registry, (await onlyNode(own, '#d')).ref, { kind: 'setInputFiles', paths: [directory] }, call(), { remote });
+      expect(await own.evaluateMainWorld<string[]>(own.mainFrame, 'globalThis.imported')).toEqual([`${path.basename(directory)}/team.csv`, 'team.csv']);
     } finally {
       rmSync(directory, { recursive: true, force: true });
       await own.close();
@@ -1984,7 +2214,7 @@ describe('CdpPage regressions on real Chromium', () => {
       const send = own.session.send.bind(own.session) as (method: string, params?: Record<string, unknown>) => Promise<unknown>;
       own.session.send = ((method: string, params?: Record<string, unknown>) => {
         const sent = send(method, params);
-        if (method === 'Runtime.callFunctionOn' && params?.executionContextId === frame.mainWorldId && !body.writableEnded) {
+        if (method === 'Runtime.callFunctionOn' && params?.executionContextId === frame.isolatedWorldId && !body.writableEnded) {
           void send('Runtime.evaluate', { expression: '0', contextId: frame.mainWorldId }).finally(() => {
             body.end('<!doctype html><body style="margin:0"><input type="password" value="hunter2" style="width:200px;height:50px;border:0;padding:0;background:red;color:red"></body>');
           });
@@ -2017,7 +2247,7 @@ describe('CdpPage regressions on real Chromium', () => {
       const send = own.session.send.bind(own.session) as (method: string, params?: Record<string, unknown>) => Promise<unknown>;
       own.session.send = ((method: string, params?: Record<string, unknown>) => {
         const sent = send(method, params);
-        if (method === 'Runtime.callFunctionOn' && params?.executionContextId === frame.mainWorldId && String(params?.functionDeclaration).includes('function removeMasks')) void sent.then(removed, removed);
+        if (method === 'Runtime.callFunctionOn' && params?.executionContextId === frame.isolatedWorldId && String(params?.functionDeclaration).includes('function removeMasks')) void sent.then(removed, removed);
         return sent;
       }) as typeof own.session.send;
       await expect(captureScreenshot(own, {}, call(1_000))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
@@ -2063,7 +2293,7 @@ describe('CdpPage regressions on real Chromium', () => {
       await own.evaluateMainWorld<void>(own.mainFrame, 'setTimeout(() => { const end = Date.now() + 2_500; while (Date.now() < end); }, 0)');
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect((await captureScreenshot(own, {}, call(10_000))).size).toBeGreaterThan(0);
-      expect(await own.evaluateMainWorld<unknown>(own.mainFrame, 'typeof globalThis.e2eRemoveMasks')).toBe('undefined');
+      expect(await leftovers(own)).toEqual(['undefined', 0, 0]);
     } finally {
       await own.close();
     }
@@ -2384,7 +2614,7 @@ describe('CdpPage regressions on real Chromium', () => {
         document.head.append(style);
         document.body.innerHTML = '<div id="host" class="enter"><button id="target" style="width:100px;height:40px">Go</button></div>';`,
       );
-      await own.evaluateMainWorld(
+      await own.evaluateIsolated(
         own.mainFrame,
         `(() => {
           const host = document.querySelector('#host');
@@ -3472,7 +3702,7 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
-  it('waits one frame in stableBox for paint-only CSS animations while keeping two frames for geometric, opacity, filter, SVG hit-region, and throwing animations', async () => {
+  it('waits one frame in stableBox for paint-only CSS animations while keeping two frames for geometric, opacity, filter, and SVG hit-region animations, whatever the page overrides', async () => {
     const own = await tab('/plain');
     try {
       await own.evaluateMainWorld(
@@ -3513,7 +3743,7 @@ describe('CdpPage regressions on real Chromium', () => {
         \`;`,
       );
       await own.evaluateMainWorld(own.mainFrame, `Promise.all(document.getAnimations().map((a) => a.ready))`);
-      await own.evaluateMainWorld(
+      await own.evaluateIsolated(
         own.mainFrame,
         `const origRaf = window.requestAnimationFrame.bind(window);
         globalThis.rafCalls = 0;
@@ -3525,9 +3755,9 @@ describe('CdpPage regressions on real Chromium', () => {
 
       const framesFor = async (selector: string, remote = false): Promise<number> => {
         const node = await onlyNode(own, selector);
-        await own.evaluateMainWorld(own.mainFrame, 'globalThis.rafCalls = 0');
+        await own.evaluateIsolated(own.mainFrame, 'globalThis.rafCalls = 0');
         await performOnNode(own, registry, node.ref, { kind: 'tap' }, call(5_000), { remote });
-        return own.evaluateMainWorld<number>(own.mainFrame, 'globalThis.rafCalls');
+        return own.evaluateIsolated<number>(own.mainFrame, 'globalThis.rafCalls');
       };
 
       expect(await framesFor('#glow-ancestor')).toBe(1);
@@ -3546,14 +3776,9 @@ describe('CdpPage regressions on real Chromium', () => {
       const offsets = await Promise.all(childIds.map((id) => own.frameOffset(id, { x: 10, y: 10 })));
       expect(offsets.map((offset) => offset?.animated)).toEqual([false, true]);
 
-      await own.evaluateMainWorld(
-        own.mainFrame,
-        `KeyframeEffect.prototype.getKeyframes = () => { throw new Error('broken page override'); };`,
-      );
-      expect(await framesFor('#glow-btn')).toBe(2);
+      await own.evaluateMainWorld(own.mainFrame, `KeyframeEffect.prototype.getKeyframes = () => { throw new Error('broken page override'); }`);
+      expect(await framesFor('#glow-btn')).toBe(1);
       expect(await framesFor('#geo-btn')).toBe(2);
-      const offsetsAfterThrow = await Promise.all(childIds.map((id) => own.frameOffset(id, { x: 10, y: 10 })));
-      expect(offsetsAfterThrow.map((offset) => offset?.animated)).toEqual([true, true]);
     } finally {
       await own.close();
     }

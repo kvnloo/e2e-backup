@@ -19,6 +19,7 @@ import { Ffmpeg } from '../../src/chromium/ffmpeg.ts';
 import * as launch from '../../src/chromium/launch.ts';
 import { CdpNetworkManager } from '../../src/chromium/network.ts';
 import { CdpNetworkTrace } from '../../src/chromium/network-trace.ts';
+import { WORLD_NAME } from '../../src/chromium/page.ts';
 import { attachPersistentChromium } from '../../src/chromium/recovery.ts';
 import { exportStorageState, importStorageState } from '../../src/chromium/storage.ts';
 import { TargetRouter } from '../../src/chromium/targets.ts';
@@ -1820,27 +1821,44 @@ process.stdin.on('end', () => {
     await binding.browser.close();
     const tab = await page();
     await navigate(tab.session);
-    const key = JSON.stringify(CLOSED_SHADOW_ROOTS_KEY);
-    await evaluate(`globalThis[Symbol.for(${key})] = true; document.body.append(document.createElement('iframe')); true`, tab.session);
+    const engineWorlds = new Map<Session, number[]>();
+    const inEngineWorld = async (expression: string, tabSession: Session, world = 0): Promise<unknown> => {
+      const { result, exceptionDetails } = await tabSession.send('Runtime.evaluate', { expression, contextId: engineWorlds.get(tabSession)![world]!, returnByValue: true });
+      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+      return result.value;
+    };
+    const makeEngineWorlds = async (tabSession: Session): Promise<void> => {
+      const { frameTree } = await tabSession.send('Page.getFrameTree');
+      const frameIds = [frameTree, ...frameTree.childFrames ?? []].map(({ frame }) => frame.id);
+      const made = await Promise.all(frameIds.map((frameId) => tabSession.send('Page.createIsolatedWorld', { frameId, worldName: WORLD_NAME })));
+      engineWorlds.set(tabSession, made.map(({ executionContextId }) => executionContextId));
+    };
+    const track = `globalThis[Symbol.for(${JSON.stringify(CLOSED_SHADOW_ROOTS_KEY)})] = true`;
+    await evaluate(`${track}; document.body.append(document.createElement('iframe')); true`, tab.session);
     const identity = { contextId: binding.contextId, target: { targetId: tab.targetId, browserContextId: binding.contextId } };
     await expect(attachPersistentChromium(endpoint, call(), identity)).rejects.toThrow('closed shadow root tracking is unavailable');
-    await evaluate(`frames[0][Symbol.for(${key})] = true`, tab.session);
+    await makeEngineWorlds(tab.session);
+    await inEngineWorld(track, tab.session);
+    await expect(attachPersistentChromium(endpoint, call(), identity)).rejects.toThrow('closed shadow root tracking is unavailable');
+    await inEngineWorld(track, tab.session, 1);
     const frame = await otherFrame(tab.session);
     await expect(attachPersistentChromium(endpoint, call(), identity)).rejects.toThrow('closed shadow root tracking is unavailable');
-    await evaluate(`globalThis[Symbol.for(${key})] = true`, frame);
+    await makeEngineWorlds(frame);
+    await inEngineWorld(track, frame);
     const background = await page();
     const both = { ...identity, otherTargetIds: [background.targetId] };
     await expect(attachPersistentChromium(endpoint, call(), both)).rejects.toThrow('closed shadow root tracking is unavailable');
-    await evaluate(`globalThis[Symbol.for(${key})] = true`, background.session);
+    await makeEngineWorlds(background.session);
+    await inEngineWorld(track, background.session);
     const registry = JSON.stringify(REGISTRY_KEY);
     for (const source of [tab.session, background.session, frame]) {
-      await evaluate(`document.body[Symbol.for('e2e.observation.ref')] = 'n1';
+      await inEngineWorld(`document.body[Symbol.for('e2e.observation.ref')] = 'n1';
         globalThis[Symbol.for(${registry})] = new Map([['n1', new WeakRef(document.body)]]); true`, source);
     }
     const recovered = await attachPersistentChromium(endpoint, call(), both);
     expect(recovered.identity).toEqual(identity);
     for (const source of [tab.session, background.session, frame]) {
-      expect(await evaluate(`[globalThis[Symbol.for(${registry})].size, Symbol.for('e2e.observation.ref') in document.body]`, source)).toEqual([0, false]);
+      expect(await inEngineWorld(`[globalThis[Symbol.for(${registry})].size, Symbol.for('e2e.observation.ref') in document.body]`, source)).toEqual([0, false]);
     }
     await recovered.browser.close();
     await root.send('Target.closeTarget', { targetId: background.targetId });
