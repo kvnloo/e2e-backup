@@ -248,7 +248,7 @@ const PAGES: Readonly<Record<string, string>> = {
       start = null;
     });
   </script></body>`,
-  '/axis-lock-below': `<!doctype html><body style="margin:0"><div id="task" style="position:absolute;left:20px;top:20px;width:120px;height:80px">Report</div><img id="photo" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='80'/%3E" style="position:absolute;left:20px;top:120px;-webkit-user-drag:none"><div id="slot" style="position:absolute;left:600px;top:1600px;width:120px;height:80px">Friday</div><output></output><script>
+  '/axis-lock-below': `<!doctype html><body style="margin:0;height:3000px"><div id="task" style="position:absolute;left:20px;top:20px;width:120px;height:80px">Report</div><img id="photo" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='80'/%3E" style="position:absolute;left:20px;top:120px;-webkit-user-drag:none"><div id="note" style="position:absolute;left:600px;top:700px;width:120px;height:80px">Memo</div><div id="slot" style="position:absolute;left:600px;top:1600px;width:120px;height:80px">Friday</div><output></output><script>
     addEventListener('pointerdown', (down) => {
       let axis = '';
       let over = 'nothing';
@@ -1205,6 +1205,11 @@ describe('CdpPage regressions on real Chromium', () => {
       const below = await onlyNode(own, '#cell15');
       await performOnNode(own, registry, first.ref, { kind: 'dragTo', target: below.ref }, call(3_000));
       expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('main').textContent`)).toBe('15,1,2,3,4,5,6,7,8,9,10,11,12,13,14,0,16,17,18,19,');
+
+      await own.navigate(`${origin}/swap-on-enter-below`, { timeoutMs: 10_000, waitUntil: 'load' });
+      const fifth = await onlyNode(own, '#cell5');
+      await performOnNode(own, registry, fifth.ref, { kind: 'dragTo', target: (await onlyNode(own, '#cell15')).ref }, call(3_000));
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('main').textContent`)).toBe('0,1,2,3,4,15,6,7,8,9,10,11,12,13,14,5,16,17,18,19,');
 
       await own.navigate(`${origin}/sorts-past-threshold`, { timeoutMs: 10_000, waitUntil: 'load' });
       const draft = await onlyNode(own, '#draft');
@@ -2460,11 +2465,11 @@ describe('CdpPage regressions on real Chromium', () => {
     const own = await tab('/axis-lock-below');
     try {
       const target = await onlyNode(own, '#slot');
-      for (const selector of ['#task', '#photo']) {
+      for (const [selector, operation] of [['#task', 'Reschedule'], ['#photo', 'Reschedule'], ['#note', 'Reorder']] as const) {
         await own.evaluateMainWorld(own.mainFrame, `scrollTo(0, 0)`);
         const source = await onlyNode(own, selector);
         await performOnNode(own, registry, source.ref, { kind: 'dragTo', target: target.ref }, call());
-        expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('output').value`)).toBe('Reschedule slot');
+        expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('output').value`)).toBe(`${operation} slot`);
       }
     } finally {
       await own.close();
