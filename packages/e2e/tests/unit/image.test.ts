@@ -234,6 +234,9 @@ describe('image', () => {
   it('counts a pixel as the same when its color is within the threshold', async () => {
     expect(await compareImages(gray(4, 4, 200), gray(4, 4, 204), { ...exact, threshold: 0.2 })).toMatchObject({ kind: 'match' });
     expect(await compareImages(gray(4, 4, 200), gray(4, 4, 204), exact)).toMatchObject({ kind: 'pixels', diffPixels: 16 });
+    const before = paintBoxes(gray(4, 4, 0), [{ x: 0, y: 0, width: 4, height: 4 }], [69, 141, 186]);
+    const after = paintBoxes(gray(4, 4, 0), [{ x: 0, y: 0, width: 4, height: 4 }], [66, 90, 186]);
+    expect(await compareImages(before, after, { ...exact, threshold: 0.2 })).toMatchObject({ kind: 'match', diffPixels: 0 });
   });
 
   it('crops PNG bytes directly to RGBA or PNG and paints boxes in place', async () => {

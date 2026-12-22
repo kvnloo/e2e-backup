@@ -144,7 +144,7 @@ export async function compareImages(expected: RgbaImage, actual: RgbaImage, tole
     };
   }
   const { width, height } = expected;
-  const { diffPixels } = await codec().compareImages(expected, actual, { algorithm: 'pixelmatch8', threshold: tolerance.threshold });
+  const { diffPixels } = await codec().compareImages(expected, actual, { algorithm: 'pixelmatch6', threshold: tolerance.threshold });
   const total = width * height;
   const byRatio = tolerance.maxDiffPixelRatio === undefined ? undefined : total * tolerance.maxDiffPixelRatio;
   const allowed =
@@ -157,7 +157,7 @@ export async function compareImages(expected: RgbaImage, actual: RgbaImage, tole
 
 export async function diffPng(expected: RgbaImage, actual: RgbaImage, threshold: number): Promise<Uint8Array> {
   const result = await codec().compareImages(expected, actual, {
-    algorithm: 'pixelmatch8',
+    algorithm: 'pixelmatch6',
     threshold,
     diff: { format: 'png', filter: 'adaptive' },
   });
