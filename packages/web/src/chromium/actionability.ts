@@ -79,6 +79,22 @@ export async function waitReady<K extends ReadinessCheck>(target: NodeTarget, ch
   });
 }
 
+export async function waitFrameShown(target: NodeTarget): Promise<void> {
+  if (target.frameId === target.page.mainFrame) return;
+  let reason = '';
+  await pollCondition({
+    deadline: target.deadline,
+    signal: target.call.signal,
+    negated: false,
+    evaluate: async () => {
+      const shown = await target.page.checkFrameAncestors(target.frameId, false);
+      if (!shown.ok) reason = shown.reason;
+      return shown.ok;
+    },
+    onTimeout: () => notActionable(`the element cannot take the action: ${reason}`),
+  });
+}
+
 export const RETRY_ALIGNS: readonly ScrollAlign[] = ['end', 'center', 'start'];
 
 export function whole(point: ViewportPoint): ViewportPoint {

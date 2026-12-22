@@ -1,6 +1,10 @@
+import { existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { firefox } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { launch, prepare, type PreparedEngine } from '@e2e-dev/core';
 import type { LocatorExpression } from '@e2e-dev/core/engine';
-import { web } from '../../src/index.ts';
+import { web, type BrowserName } from '../../src/index.ts';
 import { testPage, type TestPage, appAt, call, openHandle, startWorker, type OpenedHandle, type AnySurface, type AnyWorker } from '../helpers/harness.ts';
 
 function withinFrames(selectors: readonly string[], source: LocatorExpression): LocatorExpression {
@@ -87,5 +91,62 @@ describe('a node inside a hidden frame', () => {
     const matches = await handle.locate(withinFrames(['#hidden'], BUTTON), operation);
     expect(matches).toHaveLength(1);
     expect(matches[0]!.states?.hidden).toBeUndefined();
+  });
+});
+
+const SHOWN_LATER = `<!doctype html>
+  <iframe hidden srcdoc="<label><input type=checkbox checked> Save card</label><button class=pay hidden onclick=&quot;parent.paid = 'preview'&quot;>Preview</button><button onclick=&quot;parent.paid = 'pay'&quot;>Pay</button>"></iframe>
+  <button onclick="setTimeout(ready, 300)">Continue</button>
+  <script>
+    function ready() {
+      const frame = document.querySelector('iframe');
+      const [preview, pay] = frame.contentDocument.querySelectorAll('button');
+      frame.contentDocument.querySelector('input').checked = false;
+      preview.classList.remove('pay');
+      pay.classList.add('pay');
+      frame.hidden = false;
+    }
+  </script>`;
+
+const BROWSERS: readonly { readonly name: BrowserName; readonly installed: boolean }[] = [
+  { name: 'chromium', installed: true },
+  { name: 'firefox', installed: existsSync(firefox.executablePath()) },
+];
+
+describe.each(BROWSERS)('a frame the app shows after it sets up its controls, in $name', ({ name, installed }) => {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html' });
+    response.end(SHOWN_LATER);
+  });
+  let prepared: PreparedEngine<ReturnType<typeof web>>;
+
+  beforeAll(async () => {
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (address === null || typeof address === 'string') throw new Error('test server has no port');
+    if (installed) prepared = prepare(web({ browser: name }), { app: { url: `http://127.0.0.1:${address.port}` } });
+  });
+
+  afterAll(async () => {
+    try {
+      await prepared?.dispose();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it.skipIf(!installed)('waits for the frame to show before a check or a click acts inside it', async () => {
+    await using session = await launch(prepared);
+    const { screen } = session;
+    await screen.navigate('/');
+    await screen.getByRole('button', 'Continue').click();
+    const box = screen.frameLocator('iframe').locator('input');
+    await box.check({ timeout: 10_000 });
+    await box.waitFor();
+    expect(await box.isChecked()).toBe(true);
+    await screen.navigate('/');
+    await screen.getByRole('button', 'Continue').click();
+    await screen.frameLocator('iframe').locator('.pay').click({ timeout: 10_000 });
+    expect(await screen.evaluate(() => Reflect.get(window, 'paid'))).toBe('pay');
   });
 });

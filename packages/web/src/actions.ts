@@ -84,9 +84,8 @@ const ARIA_ROLES = [
 async function setChecked(target: ActionTarget, checked: boolean, operation: ConnectionBudget): Promise<void> {
   const deadline = new Deadline(operation.timeoutMs);
   const remaining = (): number => Math.max(1, deadline.remaining());
-  const element: ElementHandle<Element> =
-    target.kind === 'element' ? target.element : await target.locator.elementHandle({ timeout: operation.timeoutMs });
   const verb = checked ? 'check' : 'uncheck';
+  const element = await elementInShownFrame(target, deadline, operation.signal, verb);
   let control: JSHandle<Element> | undefined;
   let watch: JSHandle<ChangeWatch | null> | undefined;
   let settled = false;
@@ -198,6 +197,42 @@ async function setChecked(target: ActionTarget, checked: boolean, operation: Con
     void control?.dispose().catch(() => undefined);
     if (target.kind === 'locator') void element.dispose().catch(() => undefined);
   }
+}
+
+async function elementInShownFrame(target: ActionTarget, deadline: Deadline, signal: AbortSignal, verb: string): Promise<ElementHandle<Element>> {
+  let shown: ElementHandle<Element> | undefined;
+  await pollCondition({
+    deadline,
+    signal,
+    negated: false,
+    evaluate: async () => {
+      const element = target.kind === 'element' ? target.element : await target.locator.elementHandle({ timeout: Math.max(1, deadline.remaining()) });
+      let keep = false;
+      try {
+        keep = await frameShown(element);
+      } finally {
+        if (!keep && target.kind === 'locator') void element.dispose().catch(() => undefined);
+      }
+      if (keep) shown = element;
+      return keep;
+    },
+    onTimeout: () => new EngineError('NOT_ACTIONABLE', `${verb}: the frame it is in is not visible`, { retryable: false }),
+  });
+  return shown!;
+}
+
+async function frameShown(element: ElementHandle<Element>): Promise<boolean> {
+  let frame = await element.ownerFrame();
+  while (frame !== null && frame.parentFrame() !== null) {
+    const owner = await frame.frameElement();
+    try {
+      if (!(await owner.isVisible())) return false;
+    } finally {
+      void owner.dispose().catch(() => undefined);
+    }
+    frame = frame.parentFrame();
+  }
+  return true;
 }
 
 type RadioKind = 'native' | 'aria' | null;

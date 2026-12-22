@@ -102,7 +102,7 @@ export interface NodeOps {
   swipeBox(vertical: boolean, align?: ScrollAlign): ActionableProbe;
   swipeArea(align?: ScrollAlign): Promise<SwipeArea>;
   aimWithin(left: number, top: number, right: number, bottom: number): ActionableProbe;
-  checkFrameOwner(): Readiness;
+  checkFrameOwner(inert: boolean): Readiness;
   fillValue(value: string): Promise<FillOutcome>;
   commitSetValue(value: string): Readiness;
   checkState(want: boolean): CheckState;
@@ -899,9 +899,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       live();
       return { ok: true };
     },
-    checkFrameOwner() {
+    checkFrameOwner(inert) {
       const element = live();
-      if (isInert(element)) return { ok: false, reason: 'the frame it is in is inert (a modal or the app blocks it)' };
+      if (inert && isInert(element)) return { ok: false, reason: 'the frame it is in is inert (a modal or the app blocks it)' };
       if (!visible(element)) return { ok: false, reason: 'the frame it is in is not visible' };
       const style = getComputedStyle(element);
       const padX = (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);

@@ -1160,7 +1160,7 @@ export class CdpPage {
     return near(y2 - y1) && near(x4 - x1) && near(x3 - x2 - x4 + x1) && near(y3 - y2 - y4 + y1) && x2 > x1 && y4 > y1;
   }
 
-  async checkFrameAncestors(frameId: string): Promise<Readiness> {
+  async checkFrameAncestors(frameId: string, inert = true): Promise<Readiness> {
     let frame = this.frameStates.get(frameId);
     if (frame === undefined) throw stale('the frame the element is in went away');
     while (frame.parentId !== undefined) {
@@ -1170,7 +1170,7 @@ export class CdpPage {
       try {
         const { backendNodeId } = await parent.session.send('DOM.getFrameOwner', { frameId: frame.frameId });
         const owner = await this.resolveBackendNode(parent.frameId, backendNodeId, objectGroup);
-        const state = await this.callNodeOp(parent.frameId, owner, 'checkFrameOwner', []);
+        const state = await this.callNodeOp(parent.frameId, owner, 'checkFrameOwner', [inert]);
         if (!state.ok) return state;
       } catch (cause) {
         if (this.frameStates.get(frameId) === undefined || isNavigationRaceError(cause)) throw stale('the frame the element is in went away', cause);
