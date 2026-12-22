@@ -93,6 +93,7 @@ describe('browser route and waitForResponse decisions', () => {
     unlistedOrigin = `http://127.0.0.1:${unlisted.port}`;
     listedOrigin = `http://127.0.0.1:${listed.port}`;
     writeFileSync(path.join(projectRoot, 'quote.json'), '{"cents":4200}\n');
+    writeFileSync(path.join(projectRoot, 'quote.js'), 'export const cents = 4200;\n');
     ({ worker } = await startWorker({ headers: { 'X-Gate': 'open-sesame' }, credentialOrigins: [listedOrigin] }, { projectRoot, app: appAt(`${origin}/`) }));
   });
 
@@ -1064,6 +1065,8 @@ describe('browser route and waitForResponse decisions', () => {
     await browser.route('**/api/quote', (route) => route.fulfill({ path: 'quote.json' }));
     expect(await fetchReply(`${origin}/api/quote`)).toEqual({ contentType: 'application/json', body: '{"cents":4200}\n' });
     expect(hits.get('/api/quote')).toBeUndefined();
+    await browser.route('**/api/quote', (route) => route.fulfill({ path: 'quote.js' }));
+    expect((await fetchReply(`${origin}/api/quote`)).contentType).toBe('application/javascript');
   });
 
   it.each([

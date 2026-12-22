@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import http, { STATUS_CODES } from 'node:http';
 import https from 'node:https';
 import zlib from 'node:zlib';
-import { mimeTypeForPath } from './mime.ts';
+import { routeMimeType } from './route-mime.ts';
 import {
   EngineError, isE2EError, raceAbort, rejectUnknownOptions, TestError, timeoutOption, waitDeadline, withTimeout,
   type EngineCall, type EngineStepFactory, type WebResponse,
@@ -334,7 +334,7 @@ function continueHeaders(request: WebRequest, overrides: HeadersMap): HeadersMap
 function responseContentType({ contentType, json, path }: FulfillDecision): string | undefined {
   if (contentType !== undefined) return contentType;
   if (json !== undefined) return 'application/json';
-  if (path !== undefined) return mimeTypeForPath(path) ?? 'application/octet-stream';
+  if (path !== undefined) return routeMimeType(path) ?? 'application/octet-stream';
   return undefined;
 }
 
