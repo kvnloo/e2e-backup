@@ -154,7 +154,14 @@ export class ChromiumWorker implements EngineRuntime<WebExtension, WebLaunchOpti
 
   private launchLocal(signal: AbortSignal): Promise<LaunchedChromium> {
     const { settings } = this;
-    return launchChromium({ headed: this.headed, chromiumSandbox: settings.chromiumSandbox, launch: settings.launch, timeoutMs: BROWSER_LAUNCH_TIMEOUT_MS, signal });
+    return launchChromium({
+      headed: this.headed,
+      chromiumSandbox: settings.chromiumSandbox,
+      deviceScaleFactor: settings.viewport === null ? undefined : (settings.deviceScaleFactor ?? 1),
+      launch: settings.launch,
+      timeoutMs: BROWSER_LAUNCH_TIMEOUT_MS,
+      signal,
+    });
   }
 
   private async connectRemote(source: { readonly name: string; readonly resolve: CdpEndpointResolver }, signal: AbortSignal): Promise<LaunchedChromium> {

@@ -1,6 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createServer } from 'node:http';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { launch, prepare } from '@e2e-dev/core';
 import type { LocatorExpression, SemanticNode } from '@e2e-dev/core/engine';
 import { web } from '../../src/index.ts';
+import * as install from '../../src/install.ts';
 import { testPage, type TestPage, call, chromiumOf, openHandle, startWorker, type OpenedHandle, type AnySurface, type AnyWorker } from '../helpers/harness.ts';
 
 function attribute(html: string): string {
@@ -491,4 +494,30 @@ describe('nested frame locators', () => {
       expect(await page.evaluate(() => document.querySelector<HTMLIFrameElement>('#tall')!.contentDocument!.querySelector('button')!.textContent)).toBe('Reached');
     });
   });
+});
+
+it('taps a button inside nested cross-site iframes at deviceScaleFactor 2 when only the full Chromium build is installed', async () => {
+  const server = createServer((request, response) => {
+    const port = request.socket.localPort;
+    const pages: Readonly<Record<string, string>> = {
+      '/': `<script>window.clicked = []; addEventListener('message', (event) => clicked.push(event.data))</script><iframe style="position:absolute;left:40px;top:60px;border:0;width:600px;height:450px" src="http://localhost:${port}/middle"></iframe>`,
+      '/middle': `<iframe style="position:absolute;left:40px;top:60px;border:0;width:500px;height:370px" src="http://127.0.0.1:${port}/inner"></iframe>`,
+      '/inner': '<button style="position:absolute;left:100px;top:80px;width:60px;height:20px" onclick="top.postMessage(this.textContent, `*`)">Go</button>',
+    };
+    response.writeHead(200, { 'content-type': 'text/html' });
+    response.end(`<!doctype html><style>body{margin:0}</style>${pages[request.url ?? '/'] ?? ''}`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const address = server.address();
+  if (address === null || typeof address === 'string') throw new Error('test server has no port');
+
+  const { installedExecutable } = install;
+  using shell = vi.spyOn(install, 'installedExecutable').mockImplementation(async (name, env, headed) => headed && installedExecutable(name, env, headed));
+  await using prepared = prepare(web({ app: { url: `http://127.0.0.1:${address.port}` }, deviceScaleFactor: 2 }));
+  await using session = await launch(prepared);
+  expect(shell).toHaveBeenCalledWith('chromium', process.env, false);
+  await session.screen.navigate('/');
+  await session.screen.frameLocator('iframe').frameLocator('iframe').getByRole('button', 'Go').tap({ timeout: 10_000 });
+  await expect.poll(() => session.screen.evaluate<string[]>('window.clicked')).toEqual(['Go']);
 });
