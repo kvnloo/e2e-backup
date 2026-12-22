@@ -843,7 +843,7 @@ async function dragTo(step: Step, action: ActionOf<'dragTo'>): Promise<void> {
         if (placed?.hit !== true) return target();
         const now = whole(placed.point);
         const was = whole(found.point);
-        return now.x === was.x && now.y === was.y ? found.point : target();
+        return now.x === was.x && now.y === was.y ? placed.point : target();
       },
     },
   );

@@ -148,9 +148,12 @@ const PAGES: Readonly<Record<string, string>> = {
   '/renames-on-hover': `<!doctype html><body><button onclick="globalThis.taps += 1" onpointerenter="this.textContent = 'Delete'">Save</button><script>globalThis.taps = 0;</script></body>`,
   '/subpixel-bars': `<!doctype html><body style="margin:0"><div id="src" draggable="true" style="width:60px;height:30px;background:#ccc">Drag</div>
     <svg width="600" height="140" style="display:block"><rect id="bar" x="40.2" y="10" width="0.6" height="120"/></svg>
-    <iframe id="f" style="display:block;width:300px;height:160px;border:0" srcdoc="<body style='margin:0'><svg width='200' height='140'><rect id='bar' x='40.2' y='10' width='0.6' height='120' onclick=&quot;this.dataset.clicked = 'yes'&quot;/></svg></body>"></iframe><script>
+    <iframe id="f" style="display:block;width:300px;height:160px;border:0" srcdoc="<body style='margin:0'><svg width='200' height='140'><rect id='bar' x='40.2' y='10' width='0.6' height='120' onclick=&quot;this.dataset.clicked = 'yes'&quot; ondragover=&quot;event.preventDefault()&quot; ondrop=&quot;event.preventDefault(); this.dataset.dropped = 'yes'&quot;/></svg></body>"></iframe><script>
     globalThis.hits = [];
-    src.addEventListener('dragstart', (event) => event.dataTransfer.setData('text/plain', 'x'));
+    src.addEventListener('dragstart', (event) => {
+      event.dataTransfer.setData('text/plain', 'x');
+      if (globalThis.shift) f.style.marginLeft = '0.35px';
+    });
     bar.addEventListener('click', () => hits.push('click'));
     bar.addEventListener('dragover', (event) => event.preventDefault());
     bar.addEventListener('drop', (event) => { event.preventDefault(); hits.push('drop'); });
@@ -1432,6 +1435,9 @@ describe('CdpPage regressions on real Chromium', () => {
       const [framed] = await nodesOn(own, frameNode('#f', selectorNode('#bar')));
       await performOnNode(own, registry, framed!.ref, { kind: 'tap' }, call(2_000));
       expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('#f').contentDocument.querySelector('#bar').dataset.clicked`)).toBe('yes');
+      await own.evaluateMainWorld(own.mainFrame, 'globalThis.shift = true');
+      await performOnNode(own, registry, (await onlyNode(own, '#src')).ref, { kind: 'dragTo', target: framed!.ref }, call(5_000));
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('#f').contentDocument.querySelector('#bar').dataset.dropped`)).toBe('yes');
     } finally {
       await own.close();
     }
