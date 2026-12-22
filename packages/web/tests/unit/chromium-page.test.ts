@@ -47,6 +47,12 @@ const PAGES: Readonly<Record<string, string>> = {
   </script></body>`,
   '/number': '<!doctype html><body><input id="n" type="number"></body>',
   '/to-streamed': '<!doctype html><body><a href="/streamed">Zip Hoodie</a></body>',
+  '/filters': `<!doctype html><body><button id="open" onclick="history.pushState(null, '', '#filters')">Open filters</button><button id="close" onclick="history.back()">Close filters</button><img src="/stream" alt="Live feed"></body>`,
+  '/router': `<!doctype html><body><a href="/router/report">Report</a><script>
+    navigation.addEventListener('navigate', (event) => {
+      if (event.canIntercept && !event.hashChange) event.intercept({ handler: () => new Promise(() => undefined) });
+    });
+  </script></body>`,
   '/mask-fails': `<!doctype html><body><input type="password" value="hunter2"><iframe srcdoc="<input type=password value=hunter2><script>globalThis.e2eRemoveMasks = () => { frameElement.remove(); throw new Error('no masks here'); };</script>"></iframe></body>`,
   '/scrolls': `<!doctype html><body><div style="height:3000px">Tall</div><script>
     new MutationObserver(() => scrollBy(0, 40)).observe(document.documentElement, { childList: true });
@@ -619,6 +625,19 @@ describe('CdpPage regressions on real Chromium', () => {
       expect(await own.evaluateMainWorld<string>(own.mainFrame, 'document.querySelector("#buy").textContent')).toBe('Added');
     } finally {
       await own.close();
+    }
+  });
+
+  it('ends a tap whose handler goes back to a same-document entry or routes through an intercepted navigation, while the page still loads', async () => {
+    for (const [pathname, taps, url] of [['/filters', ['#open', '#close'], '/filters'], ['/router', ['a'], '/router/report']] as const) {
+      const own = await tab('/plain');
+      try {
+        await own.navigate(`${origin}${pathname}`, { timeoutMs: 10_000, waitUntil: 'domcontentloaded' });
+        for (const selector of taps) await performOnNode(own, registry, (await onlyNode(own, selector)).ref, { kind: 'tap' }, call());
+        expect(own.url()).toBe(`${origin}${url}`);
+      } finally {
+        await own.close();
+      }
     }
   });
 
