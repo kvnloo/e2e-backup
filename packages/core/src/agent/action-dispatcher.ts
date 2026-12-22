@@ -184,7 +184,6 @@ export class ActionDispatcher {
       try {
         await this.session.keyboard.dismiss(operation);
       } catch (cause) {
-        // A drag can move the screen before verification fails. Later taps may depend on that change.
         if (isUncertainCommit(cause)) this.options.trace()?.recordGap('dismiss_keyboard');
         throw cause;
       }

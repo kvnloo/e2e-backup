@@ -51,16 +51,27 @@ describe('keyboard tap safety', () => {
     expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 40, y: 520 });
   });
 
-  it('refuses fill and clear when their focus tap would hit the keyboard', async () => {
+  it.each([
+    { type: 'TextField', focused: false, y: 560 },
+    { type: 'SearchField', focused: true, y: 650 },
+  ])('blocks fill and clear on a $type until its focus tap is clear of the keyboard', async ({ type, focused, y }) => {
     const h = harness();
     await openHandle(h);
-    const field = { index: 1, parentIndex: 0, ref: 'e2', type: 'TextField', label: 'Notes', rect: { x: 24, y: 560, width: 340, height: 60 } };
-    h.fake.respond('capture.snapshot', () => ({ ...onboarding, nodes: [SETTINGS_NODES[0], field], keyboard }));
+    const field = { index: 1, parentIndex: 0, ref: 'e2', type, focused, label: 'Notes', rect: { x: 24, y, width: 340, height: 60 } };
+    const nodes = [SETTINGS_NODES[0], field];
+    h.fake.respond('capture.snapshot', () => ({ ...onboarding, nodes, keyboard }));
     const notes = await observed(h, 'Notes');
     expect(notes.states?.hidden).toBeUndefined();
     await expect(h.handle.perform!(notes.ref, { kind: 'fill', value: 'draft', sensitive: false }, testCall())).rejects.toMatchObject(blocked);
     await expect(h.handle.perform!(notes.ref, { kind: 'clear' }, testCall())).rejects.toMatchObject(blocked);
     expect(h.fake.methods()).not.toContain('interactions.fill');
+
+    h.fake.respond('capture.snapshot', () => ({ ...onboarding, nodes, keyboard: { kind: 'absent' } }));
+    const exposed = await observed(h, 'Notes');
+    await h.handle.perform!(exposed.ref, { kind: 'fill', value: 'draft', sensitive: false }, testCall());
+    expect(h.fake.lastArgs('interactions.fill')).toMatchObject({ ref: '@e2', text: 'draft' });
+    await h.handle.perform!(exposed.ref, { kind: 'clear' }, testCall());
+    expect(h.fake.lastArgs('interactions.fill')).toMatchObject({ ref: '@e2', text: '' });
   });
 
   it('guards a full-width button listed after inset keyboard keys in the same window', async () => {
@@ -120,7 +131,6 @@ describe('keyboard tap safety', () => {
       { ref: 'e4', index: 3, parentIndex: 0, type: 'Button', label: 'Cancel', rect: { x: 180, y: 476, width: 210, height: 44 } },
     ];
     const placeholder = { index: 4, parentIndex: 0, type: 'Other', role: '_UIRemoteKeyboardPlaceholderView', rect: { x: 0, y: 460, width: 390, height: 384 } };
-    // Only the placeholder reaches the right edge of Cancel below the strip when the keys are inset.
     const inset = placement === 'inside the keyboard placeholder' ? 14 : 0;
     const keys = { kind: 'visible', frame: { x: inset, y: 504, width: 390 - 2 * inset, height: 340 } };
     h.fake.respond('capture.snapshot', () => ({
@@ -218,7 +228,6 @@ describe('keyboard tap safety', () => {
     await h.handle.performAt!({ x: 350, y: 700 }, { kind: 'tap' }, testCall());
     expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 350, y: 700 });
 
-    // Core scrolls and reads a visible box before it dispatches the requested offset.
     const wider = { ...nodes[1], rect: { x: 270, y: 800, width: 120, height: 40 } };
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [nodes[0], wider, nodes[2]], keyboard: { kind: 'visible', frame } }));
     const partial = await observed(h, 'Save');
@@ -243,11 +252,9 @@ describe('keyboard tap safety', () => {
     await expect(h.handle.perform!(save.ref, { kind: 'tap' }, operation())).rejects.toMatchObject(blocked);
     await expect(h.handle.performAt!({ x: 40, y: 620 }, { kind: 'tap' }, testCall())).rejects.toMatchObject(blocked);
     expect(h.fake.methods()).not.toContain('interactions.press');
-    if (!truncated) {
-      const dock = await observed(h, 'Dictate');
-      await h.handle.perform!(dock.ref, { kind: 'tap' }, operation());
-      expect(h.fake.lastArgs('interactions.press')).toMatchObject({ ref: '@e2' });
-    }
+    const dock = await observed(h, 'Dictate');
+    await h.handle.perform!(dock.ref, { kind: 'tap' }, operation());
+    expect(h.fake.lastArgs('interactions.press')).toMatchObject({ ref: '@e2' });
     h.fake.respond('capture.snapshot', () => ({ ...capture, keyboard }));
     await h.handle.performAt!({ x: 40, y: 120 }, { kind: 'tap' }, testCall());
     expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 40, y: 120 });
@@ -289,7 +296,6 @@ describe('keyboard tap safety', () => {
     h.fake.respond('capture.snapshot', () => unplaced);
     await expect(tap()).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('window') });
     expect(h.fake.methods()).not.toContain('interactions.press');
-    // A screenshot point still works without a window origin when no keyboard comparison is needed.
     h.fake.respond('capture.snapshot', () => ({ ...local, keyboard: { kind: 'absent' } }));
     await tap();
     expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 45, y: 710 });

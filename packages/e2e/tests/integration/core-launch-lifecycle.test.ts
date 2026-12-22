@@ -466,8 +466,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
         });
         const result = await session.agent.act('submit');
         await session.screen.getByRole('status', 'Submitted').waitFor();
-        if (strict) expect(result.cache?.mode).toBe('self-finalized');
-        else expect(result.cache?.reason).toBe(replay ? 'gap' : 'no-entry');
+        expect(result.cache).toMatchObject(strict ? { mode: 'self-finalized' } : { reason: replay ? 'gap' : 'no-entry' });
       }
       expect(taps).toEqual(['Exposed', 'Exposed']);
     });
