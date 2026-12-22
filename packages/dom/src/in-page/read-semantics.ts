@@ -2415,24 +2415,21 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
           }
           const walkText = (root: Element): boolean => {
             let anyChild = false;
-            let shadowMatches = false;
             for (let child = firstElChild(root); child !== null; child = nextElSibling(child)) {
               if (walkText(child)) anyChild = true;
             }
             const open = openShadowOf(root);
             if (open !== null) {
-              for (let child = open.firstElementChild; child !== null; child = nextElSibling(child)) {
-                if (walkText(child)) anyChild = true;
-              }
-              shadowMatches = !anyChild && test(domTextOf(open));
+              for (let child = open.firstElementChild; child !== null; child = nextElSibling(child)) walkText(child);
             }
             const closed = closedShadowRoots?.get(root);
             if (closed !== undefined) {
               for (let child = closed.firstElementChild; child !== null; child = nextElSibling(child)) walkText(child);
             }
-            const selfMatches = !skipTextEl(root) && test(domTextOf(root));
-            if (selfMatches && !anyChild && !shadowMatches) textKeep.add(root);
-            return selfMatches || anyChild;
+            const matches = test(domTextOf(root));
+            const shadowMatches = open !== null && test(domTextOf(open));
+            if (matches && !anyChild && !shadowMatches && !skipTextEl(root)) textKeep.add(root);
+            return matches;
           };
           walkText(element);
         }

@@ -251,6 +251,20 @@ describe('Chromium CDP selector and role-query parity', () => {
     expect(located.map((node) => node.testId)).toEqual(['outer']);
   });
 
+  it('keeps a regex getByText match whose direct children do not match, even when a deeper descendant does, as Playwright does', async () => {
+    await setBoth(
+      '<div data-testid="banner">Error: <span>the request failed with <code data-testid="code">Error 500</code></span></div><x-settings data-testid="host">Notifications overview</x-settings>',
+      () => {
+        document.querySelector('x-settings')!.attachShadow({ mode: 'open' }).innerHTML = '<slot></slot><button>Manage <strong data-testid="strong">Notifications</strong></button>';
+      },
+    );
+    for (const [regex, expected] of [[/^Error/, ['banner', 'code']], [/^Notifications\b/, ['host', 'strong']]] as const) {
+      expect(await pwPage.getByText(regex).evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')))).toEqual(expected);
+      const located = await handle.locate({ kind: 'query', query: { kind: 'text', value: { kind: 'regexp', source: regex.source, flags: regex.flags } } }, op);
+      expect(located.map((node) => node.testId)).toEqual(expected);
+    }
+  });
+
   it('keeps an or() inside a has filter in document order across an open shadow root, as outside the filter', async () => {
     await setBoth('<article data-testid="account"><div id="profile"></div><div data-testid="fallback">No priority</div></article>', () => {
       document.getElementById('profile')!.attachShadow({ mode: 'open' }).innerHTML = '<div data-testid="profile"><span data-testid="vip">Priority</span></div>';
