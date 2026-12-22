@@ -1787,6 +1787,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const matches = resolveExpression(locatedBy, index, this.options.platform);
     const [found] = matches;
     if (matches.length !== 1 || found === undefined || found.node.role !== original.node.role) throw coverMoved(original);
+    if (original.takesText && !mayTakeText(found.node)) throw coverMoved(original);
     return found;
   }
 
@@ -2112,30 +2113,33 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           throw unsupported(`agent-device cannot perform "${action.kind}" on a device surface`);
       }
     };
-    for (;;) {
-      tryStartedAt = Date.now();
-      try {
-        await raceAbort(() => this.track(run()), operation.signal, label);
-        break;
-      } catch (cause) {
-        if (covered !== undefined && !input.hasSent && isTimeoutReason(cause)) {
-          throw staleOr(covered.cause, label, this.where);
-        }
-        const refusal = covered !== undefined && !input.hasSent && (isUnreadableCapture(cause) || isIncompleteAndroidCapture(cause)) ? covered.cause : cause;
-        if (refusal === cause) input.reserveFirstSend(Date.now() - sendingFrom, () => staleOr(refusal, label, this.where));
-        const { locatedBy } = entry;
-        if (locatedBy === undefined || !this.retriesCover(refusal, action, operation, input, Date.now() - tryStartedAt)) {
-          if ((action.kind === 'swipe' || action.kind === 'scrollIntoView') && input.hasSent) {
-            this.noteGesture(operation);
-            this.markAction(before);
+    const tries = async (): Promise<void> => {
+      for (;;) {
+        tryStartedAt = Date.now();
+        try {
+          await raceAbort(() => this.track(run()), operation.signal, label);
+          return;
+        } catch (cause) {
+          if (covered !== undefined && !input.hasSent && isTimeoutReason(cause)) {
+            throw staleOr(covered.cause, label, this.where);
           }
-          if (covered === undefined || !input.hasSent) throw staleOr(refusal, label, this.where);
-          throw afterCover(staleOr(input.settle(refusal), label, this.where), staleOr(covered.cause, label, this.where));
+          const refusal = covered !== undefined && !input.hasSent && (isUnreadableCapture(cause) || isIncompleteAndroidCapture(cause)) ? covered.cause : cause;
+          if (refusal === cause) input.reserveFirstSend(Date.now() - sendingFrom, () => staleOr(refusal, label, this.where));
+          const { locatedBy } = entry;
+          if (locatedBy === undefined || !this.retriesCover(refusal, action, operation, input, Date.now() - tryStartedAt)) {
+            if ((action.kind === 'swipe' || action.kind === 'scrollIntoView') && input.hasSent) {
+              this.noteGesture(operation);
+              this.markAction(before);
+            }
+            if (covered === undefined || !input.hasSent) throw staleOr(refusal, label, this.where);
+            throw afterCover(staleOr(input.settle(refusal), label, this.where), staleOr(covered.cause, label, this.where));
+          }
+          covered = { cause: refusal, locatedBy };
         }
-        covered = { cause: refusal, locatedBy };
+        await sleep(COVER_POLL_MS, operation.signal);
       }
-      await sleep(COVER_POLL_MS, operation.signal);
-    }
+    };
+    await this.track(tries());
     if (action.kind === 'check' || action.kind === 'uncheck') return;
     if (input.hasSent || (action.kind !== 'focus' && action.kind !== 'scrollIntoView')) this.markAction(before);
   }
