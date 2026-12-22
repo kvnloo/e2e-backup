@@ -200,25 +200,29 @@ async function setChecked(target: ActionTarget, checked: boolean, operation: Con
 }
 
 async function elementInShownFrame(target: ActionTarget, deadline: Deadline, signal: AbortSignal, verb: string): Promise<ElementHandle<Element>> {
-  let shown: ElementHandle<Element> | undefined;
+  const resolve = (): Promise<ElementHandle<Element>> =>
+    target.kind === 'element' ? Promise.resolve(target.element) : target.locator.elementHandle({ timeout: Math.max(1, deadline.remaining()) });
+  if (target.kind === 'locator') {
+    const first = await resolve();
+    const frame = await first.ownerFrame();
+    if (frame === null || frame.parentFrame() === null) return first;
+    void first.dispose().catch(() => undefined);
+  }
   await pollCondition({
     deadline,
     signal,
     negated: false,
     evaluate: async () => {
-      const element = target.kind === 'element' ? target.element : await target.locator.elementHandle({ timeout: Math.max(1, deadline.remaining()) });
-      let keep = false;
+      const element = await resolve();
       try {
-        keep = await frameShown(element);
+        return await frameShown(element);
       } finally {
-        if (!keep && target.kind === 'locator') void element.dispose().catch(() => undefined);
+        if (target.kind === 'locator') void element.dispose().catch(() => undefined);
       }
-      if (keep) shown = element;
-      return keep;
     },
     onTimeout: () => new EngineError('NOT_ACTIONABLE', `${verb}: the frame it is in is not visible`, { retryable: false }),
   });
-  return shown!;
+  return resolve();
 }
 
 async function frameShown(element: ElementHandle<Element>): Promise<boolean> {

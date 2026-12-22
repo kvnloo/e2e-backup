@@ -221,6 +221,35 @@ describe('a locator that matches another control after the state read', () => {
     expect(await page.isChecked('#first')).toBe(true);
     expect(await page.isChecked('#second')).toBe(false);
   });
+
+  test('checks the control the locator matches once its hidden frame shows', async ({ page }) => {
+    await page.setContent('<iframe hidden srcdoc="<input type=checkbox id=old checked data-pick><input type=checkbox id=new>"></iframe>');
+    const locator = page.frameLocator('iframe').locator('[data-pick]');
+    let shown = false;
+    const revealed = new Proxy(locator, {
+      get(real, property) {
+        if (property === 'elementHandle') {
+          return async (options?: { timeout?: number }) => {
+            const element = await real.elementHandle(options);
+            if (!shown) {
+              shown = true;
+              await page.evaluate(() => {
+                const frame = document.querySelector('iframe')!;
+                frame.contentDocument!.getElementById('old')!.removeAttribute('data-pick');
+                frame.contentDocument!.getElementById('new')!.setAttribute('data-pick', '');
+                frame.hidden = false;
+              });
+            }
+            return element;
+          };
+        }
+        const value: unknown = Reflect.get(real, property);
+        return typeof value === 'function' ? value.bind(real) : value;
+      },
+    });
+    expect(await perform({ kind: 'locator', locator: revealed }, { kind: 'check' })).toBeUndefined();
+    expect(await page.frameLocator('iframe').locator('#new').isChecked()).toBe(true);
+  });
 });
 
 const ELEMENT_PLUS_CSS = `
