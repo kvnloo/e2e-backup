@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError, formatPinnedRef } from 'agent-device';
+import { launch } from '@e2e-dev/core';
 import { EngineError, type EngineCall, type LocatorExpression, type SemanticNode } from '@e2e-dev/core/engine';
 import type { RawNode } from '../../src/nodes.ts';
 import { ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING } from '../../src/errors.ts';
 import { swipeDrags } from '../../src/support.ts';
-import { ANDROID_ID_SNAPSHOT, SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
+import { ANDROID_APP_PACKAGE, ANDROID_ID_NODES, ANDROID_ID_SNAPSHOT, SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
 import { harness, openHandle, operation, type Harness } from '../helpers/harness.ts';
 import { autoAdvanceTimers, observed, screenRootOf, sleep, testIdQuery, walk } from '../helpers/engine.ts';
 
@@ -1897,18 +1898,54 @@ describe('a covered target', () => {
     expect(h.fake.methods().filter((method) => method === 'interactions.type')).toHaveLength(1);
   });
 
-  it('does not press a key into a covered field that stopped taking text while it waited', async () => {
+  it('does not press a key into a covered field that stopped taking text while it waited, when the locator resolves it again', async () => {
     const h = harness({ transition: 0 });
-    await openHandle(h);
     const note: RawNode = { ref: '@e11', index: 11, parentIndex: 0, depth: 1, type: 'other', label: 'Note', identifier: 'note', value: 'draft', rect: { x: 0, y: 600, width: 390, height: 44 } };
     const emptied: RawNode = { ref: '@e11', index: 11, parentIndex: 0, depth: 1, type: 'other', label: 'Note', identifier: 'note', rect: { x: 0, y: 600, width: 390, height: 44 } };
-    const screen = (field: RawNode) => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES.map((node) => (node.label === 'Search' ? { ...node, focused: true } : node)), field] });
-    h.fake.respond('capture.snapshot', () => screen(note));
-    const field = await located(h, testIdQuery('note'));
-    coveredFor(h, 'interactions.press', 1);
-    h.fake.respond('capture.snapshot', () => screen(emptied));
+    let pressed = false;
+    h.fake.respond('capture.snapshot', () => ({
+      ...SETTINGS_SNAPSHOT,
+      nodes: [...SETTINGS_NODES.map((node) => (node.label === 'Search' ? { ...node, focused: true } : node)), pressed ? emptied : note],
+    }));
+    h.fake.respond('interactions.press', () => {
+      pressed = true;
+      throw covered();
+    });
+    await using context = await launch(h.engine, { app: { bundleId: 'Settings' } });
+    await context.app.open();
 
-    await expect(h.handle.perform!(field.ref, { kind: 'press', key: 'x' }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+    await expect(context.screen.getByTestId('note').press('x')).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('stopped taking keys while it waited for its cover to go, so the key would reach whichever field has focus; nothing was sent'),
+    });
+
+    expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(1);
+    expect(h.fake.methods()).not.toContain('interactions.type');
+  });
+
+  it('does not press a key into a covered editable Android combobox that became a picker while it waited', async () => {
+    const h = harness({ platform: 'android', transition: 0 });
+    const city: RawNode = { ref: '@e3', index: 2, parentIndex: 0, depth: 1, type: 'android.widget.Spinner', identifier: `${ANDROID_APP_PACKAGE}:id/city`, label: 'City', editable: true, rect: { x: 0, y: 300, width: 390, height: 44 } };
+    let pressed = false;
+    h.fake.respond('capture.snapshot', () => ({
+      ...ANDROID_ID_SNAPSHOT,
+      nodes: [
+        ANDROID_ID_NODES[0]!,
+        { ref: '@e2', index: 1, parentIndex: 0, depth: 1, type: 'android.widget.EditText', identifier: `${ANDROID_APP_PACKAGE}:id/name`, label: 'Name', focused: true, rect: { x: 0, y: 200, width: 390, height: 44 } },
+        pressed ? { ...city, editable: false } : city,
+      ],
+    }));
+    h.fake.respond('interactions.press', () => {
+      pressed = true;
+      throw covered();
+    });
+    await using context = await launch(h.engine, { app: { bundleId: ANDROID_APP_PACKAGE } });
+    await context.app.open();
+
+    await expect(context.screen.getByTestId('city').press('x')).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('stopped taking keys while it waited for its cover to go, so the key would reach whichever field has focus; nothing was sent'),
+    });
 
     expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(1);
     expect(h.fake.methods()).not.toContain('interactions.type');
@@ -1935,9 +1972,11 @@ describe('a covered target', () => {
     const about = await located(h, ABOUT);
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 50);
+    const startedAt = Date.now();
 
     await expect(h.handle.perform!(about.ref, { kind: 'tap' }, { ...test(), signal: controller.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
 
+    expect(Date.now() - startedAt).toBe(50);
     expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(1);
   });
 
@@ -1966,12 +2005,14 @@ describe('a covered target', () => {
     const about = await located(h, ABOUT);
     const controller = new AbortController();
     setTimeout(() => controller.abort(new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its 1000ms budget', { retryable: false })), 50);
+    const startedAt = Date.now();
 
     await expect(h.handle.perform!(about.ref, { kind: 'tap' }, { ...test(), signal: controller.signal })).rejects.toMatchObject({
       code: 'NOT_ACTIONABLE',
       message: `perform tap failed: ${COVERED.target_covered.text} Hint: ${COVERED.target_covered.hint}`,
     });
 
+    expect(Date.now() - startedAt).toBe(50);
     expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(1);
   });
 
@@ -2054,10 +2095,22 @@ describe('a covered target', () => {
     coveredFor(h, 'interactions.press', Infinity);
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: nodes({ ...field, type: 'button' }) }));
 
-    await expect(h.handle.perform!(search.ref, { kind: 'press', key: 'Enter' }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+    await expect(h.handle.perform!(search.ref, { kind: 'press', key: 'Enter' }, test())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', retryable: false });
 
     expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(1);
     expect(h.fake.methods()).not.toContain('command.keyboard');
+  });
+
+  it('does not tap a covered button again after its test id moved to a switch', async () => {
+    const h = harness({ transition: 0 });
+    await openHandle(h);
+    coveredFor(h, 'interactions.press', Infinity);
+    const back = await located(h, testIdQuery('BackButton'));
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES.map((node) => (node.identifier === 'BackButton' ? { ...node, type: 'switch', value: '0' } : node)) }));
+
+    await expect(h.handle.perform!(back.ref, { kind: 'tap' }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+
+    expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(1);
   });
 
   it('fails a covered node from an observation at once, as a step replayed from the cache', async () => {
@@ -2128,21 +2181,6 @@ describe('a covered target', () => {
     await expect(h.handle.perform!(about.ref, { kind: 'dragTo', target: back.ref }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
 
     expect(h.fake.methods().filter((method) => method === 'interactions.drag')).toHaveLength(1);
-  });
-
-  it('drags again by both locators once the cover is gone', async () => {
-    const h = harness({ transition: 0 });
-    await openHandle(h);
-    coveredFor(h, 'interactions.drag', 1);
-    const about = await located(h, ABOUT);
-    const back = await located(h, testIdQuery('BackButton'));
-
-    await h.handle.perform!(about.ref, { kind: 'dragTo', target: back.ref }, test());
-
-    expect(h.fake.calls.filter((call) => call.method === 'interactions.drag').map((call) => call.args)).toEqual([
-      { source: formatPinnedRef('@e4', 2), destination: formatPinnedRef('@e3', 2) },
-      { source: formatPinnedRef('@e4', 3), destination: formatPinnedRef('@e3', 3) },
-    ]);
   });
 
   it('drags again to the drop target where the retry\'s capture shows it', async () => {

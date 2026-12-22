@@ -1783,11 +1783,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     return best;
   }
 
-  private onlyMatch(locatedBy: LocatorExpression, original: NodeBinding, index: readonly ProjectedNode[]): ProjectedNode {
+  private onlyMatch(locatedBy: LocatorExpression, original: NodeBinding, index: readonly ProjectedNode[], keyed: boolean): ProjectedNode {
     const matches = resolveExpression(locatedBy, index, this.options.platform);
     const [found] = matches;
-    if (matches.length !== 1 || found === undefined || found.node.role !== original.node.role) throw coverMoved(original);
-    if (original.takesText && !mayTakeText(found.node)) throw coverMoved(original);
+    if (matches.length !== 1 || found === undefined) throw coverMoved(original);
+    if (keyed && !typesIntoNode({ node: found.node, takesText: mayTakeText(found.node) })) {
+      throw notActionable(`node ${original.id} stopped taking keys while it waited for its cover to go, so the key would reach whichever field has focus; nothing was sent`);
+    }
+    if (found.node.role !== original.node.role) throw coverMoved(original);
     return found;
   }
 
@@ -1796,7 +1799,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (!retrying) return this.current(entry);
     const latest = this.latestScreen;
     if (latest === undefined || entry.locatedBy === undefined) throw coverMoved(entry);
-    return this.bind(this.onlyMatch(entry.locatedBy, entry, latest.index), latest);
+    return this.bind(this.onlyMatch(entry.locatedBy, entry, latest.index, false), latest);
   }
 
   private retriesCover(cause: unknown, action: LocatorAction, operation: EngineCall, input: InputBudget, nextTryMs: number): boolean {
@@ -1995,7 +1998,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       let target = entry;
       if (covered !== undefined) {
         const { locatedBy } = covered;
-        target = await this.relocated(entry, operation, input, filling, (index) => this.onlyMatch(locatedBy, entry, index));
+        target = await this.relocated(entry, operation, input, filling, (index) => this.onlyMatch(locatedBy, entry, index, action.kind === 'press'));
         before = this.latestScreen;
       } else if (filling) {
         if (deterministic) await this.waitForTransition(entry, operation, input);
