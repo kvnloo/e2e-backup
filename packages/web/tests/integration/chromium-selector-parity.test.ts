@@ -698,10 +698,10 @@ describe('Chromium CDP selector and role-query parity', () => {
   it('aligns raw role= names that hold a nested element listing itself in aria-labelledby', async () => {
     await setBoth(`
       <span id="file">Report</span>
-      <ul role="menu"><li role="menuitem" data-testid="dl"><a id="action" href="/report" aria-labelledby="action file">Download</a></li></ul>
+      <ul role="menu"><li role="menuitem" data-testid="dl"><a id="action" href="/report" aria-labelledby="action file">Download</a></li><li role="menuitem" data-testid="img"><img id="icon" alt="Download" aria-labelledby="icon file"></li></ul>
     `);
-    expect((await handle.locate(byRole('menuitem'), op)).map((node) => [node.testId, node.name])).toEqual([['dl', 'Download Report']]);
-    await expectSameAsPlaywright('role=menuitem[name="Download Report"s]', ['dl']);
+    expect((await handle.locate(byRole('menuitem'), op)).map((node) => [node.testId, node.name])).toEqual([['dl', 'Download Report'], ['img', 'Download Report']]);
+    await expectSameAsPlaywright('role=menuitem[name="Download Report"s]', ['dl', 'img']);
     await expectSameAsPlaywright('role=menuitem[name="Report"s]', []);
   });
 
