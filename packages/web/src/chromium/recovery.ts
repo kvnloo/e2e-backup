@@ -52,15 +52,16 @@ function recoverDocument(shadowKey: string, registryKey: string): boolean {
   return true;
 }
 
-async function verifyFrames(connection: Connection, session: Session): Promise<void> {
+async function verifyFrames(connection: Connection, session: Session, isolatedEngine: boolean): Promise<void> {
   const worlds = new Map<string, string>();
   const children: Session[] = [];
   session.on('Target.attachedToTarget', ({ sessionId, targetInfo }) => {
     if (targetInfo.type === 'iframe') children.push(connection.session(sessionId));
   });
   session.on('Runtime.executionContextCreated', ({ context }) => {
-    const data = context.auxData as { frameId?: string } | undefined;
-    if (context.name === WORLD_NAME && data?.frameId !== undefined) worlds.set(data.frameId, context.uniqueId);
+    const data = context.auxData as { isDefault?: boolean; frameId?: string } | undefined;
+    const matches = isolatedEngine ? context.name === WORLD_NAME : data?.isDefault === true;
+    if (matches && data?.frameId !== undefined) worlds.set(data.frameId, context.uniqueId);
   });
   await Promise.all([
     session.send('Runtime.enable'),
@@ -80,7 +81,7 @@ async function verifyFrames(connection: Connection, session: Session): Promise<v
     }
     await Promise.all((childFrames ?? []).map(check));
   };
-  await Promise.all([check(frameTree), ...children.map((child) => verifyFrames(connection, child))]);
+  await Promise.all([check(frameTree), ...children.map((child) => verifyFrames(connection, child, isolatedEngine))]);
 }
 
 export async function verifyRecoveredPage(page: CdpPage, signal: AbortSignal): Promise<void> {
@@ -90,7 +91,7 @@ export async function verifyRecoveredPage(page: CdpPage, signal: AbortSignal): P
       const frame = page.frame(frameId);
       if (frame === undefined || (frame.mainWorldId === undefined && !paintsWithoutWorld(frame))) return;
       try {
-        const tracked = await page.evaluateIsolated<boolean>(frameId, (key: string) => Symbol.for(key) in globalThis, [CLOSED_SHADOW_ROOTS_KEY]);
+        const tracked = await page.evaluateEngineWorld<boolean>(frameId, (key: string) => Symbol.for(key) in globalThis, [CLOSED_SHADOW_ROOTS_KEY]);
         if (tracked) return;
       } catch (cause) {
         if (!isNavigationRaceError(cause) && !isDisconnectedError(cause)) throw cause;
@@ -134,6 +135,7 @@ export function attachPersistentChromium(
       }
       const owned = new Set([targetId, ...previous.otherTargetIds ?? []]);
       const pages = targetInfos.filter((info) => info.type === 'page' && owned.has(info.targetId));
+      const isolatedEngine = !('moliVersion' in await root.send('Browser.getVersion').catch(() => ({})));
       const detachedIds = new Set<string>();
       const offDetached = root.on('Target.detachedFromTarget', ({ sessionId }) => detachedIds.add(sessionId));
       await Promise.all(pages.map(async (page) => {
@@ -150,7 +152,7 @@ export function attachPersistentChromium(
           return gone(cause);
         }
         try {
-          await verifyFrames(connection, connection.session(sessionId));
+          await verifyFrames(connection, connection.session(sessionId), isolatedEngine);
         } catch (cause) {
           if (!detachedIds.has(sessionId)) throw cause;
           gone(cause);

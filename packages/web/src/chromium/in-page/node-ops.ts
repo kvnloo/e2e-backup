@@ -1,4 +1,5 @@
 import type * as Dom from '@e2e-dev/dom';
+import type { ClockHost } from '../../clock.ts';
 
 declare const readSemanticsFunction: typeof Dom.readSemanticsFunction;
 declare const SECURE_FIELD_SELECTOR: typeof Dom.SECURE_FIELD_SELECTOR;
@@ -1151,6 +1152,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
           file.name,
           { type: file.mimeType, ...(file.lastModified === undefined ? {} : { lastModified: file.lastModified }) },
         );
+        if (fireEvents && file.relativePath !== undefined) {
+          Object.defineProperty(entry, 'webkitRelativePath', { value: file.relativePath, enumerable: true, configurable: true });
+        }
         transfer.items.add(entry);
         attached.push({ name: entry.name, size: entry.size, type: entry.type, lastModified: entry.lastModified, relativePath: file.relativePath ?? '' });
       }
@@ -1396,13 +1400,15 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const scriptless = document.visibilityState !== 'hidden' && matchMedia('(scripting: none)').matches;
       const frame = async (): Promise<boolean> => {
         if (document.visibilityState === 'hidden' || scriptless) return false;
+        const clock = Reflect.get(window, '__pwClock') as ClockHost['__pwClock'];
+        const native = clock?.builtins ?? window;
         const rendered = await new Promise<boolean>((resolve) => {
-          const timer = window.setTimeout(() => {
-            window.cancelAnimationFrame(request);
+          const timer = native.setTimeout(() => {
+            native.cancelAnimationFrame(request);
             resolve(false);
           }, 100);
-          const request = window.requestAnimationFrame(() => {
-            window.clearTimeout(timer);
+          const request = native.requestAnimationFrame(() => {
+            native.clearTimeout(timer);
             resolve(true);
           });
         });
@@ -1413,12 +1419,12 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
           const world = globalThis as Record<symbol, number | undefined>;
           world[waiting] = (world[waiting] ?? 0) + 1;
           const finish = (): void => {
-            clearTimeout(timer);
+            native.clearTimeout(timer);
             performance.removeEventListener(framed, finish);
             world[waiting]! -= 1;
             resolve();
           };
-          const timer = setTimeout(() => {
+          const timer = native.setTimeout(() => {
             finish();
             if (world[waiting] === 0) performance.dispatchEvent(new Event(`${FRAME_CHANNEL}:cancel`));
           }, 100);
@@ -1546,8 +1552,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
           done = true;
           resolve(read());
         };
-        view.requestAnimationFrame(() => view.setTimeout(finish, 0));
-        view.setTimeout(finish, 100);
+        const clock = Reflect.get(view, '__pwClock') as ClockHost['__pwClock'];
+        const timers = clock?.builtins ?? view;
+        timers.requestAnimationFrame(() => timers.setTimeout(finish, 0));
+        timers.setTimeout(finish, 100);
       });
     },
     takesText(replacing) {
@@ -1607,13 +1615,15 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const element = live();
       const doc = ownerDocOf(element);
       const observed = (): Promise<Rect | null> => new Promise<Rect | null>((resolve) => {
+        const clock = Reflect.get(window, '__pwClock') as ClockHost['__pwClock'];
+        const native = clock?.builtins ?? window;
         const observer = new IntersectionObserver(([entry]) => {
-          window.clearTimeout(timer);
+          native.clearTimeout(timer);
           observer.disconnect();
           const rect = entry?.isIntersecting === true ? entry.intersectionRect : null;
           resolve(rect !== null && rect.width > 0 && rect.height > 0 ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null);
         });
-        const timer = window.setTimeout(() => {
+        const timer = native.setTimeout(() => {
           observer.disconnect();
           resolve(null);
         }, 100);
@@ -1658,7 +1668,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
             channel.port2.postMessage(null);
             return;
           }
-          view.setTimeout(resolve, 0);
+          const clock = Reflect.get(view, '__pwClock') as ClockHost['__pwClock'];
+          (clock?.builtins ?? view).setTimeout(resolve, 0);
         });
       const initial = live();
       if (isInput(initial)) {
@@ -1777,9 +1788,11 @@ export function mayAffectGeometry(animation: Animation, now = false): boolean {
 
 export function nextFrame(): Promise<void> {
   if (document.visibilityState === 'hidden' || matchMedia('(scripting: none)').matches) return Promise.resolve();
+  const clock = Reflect.get(window, '__pwClock') as ClockHost['__pwClock'];
+  const native = clock?.builtins ?? window;
   return new Promise((resolve) => {
-    window.requestAnimationFrame(() => window.setTimeout(resolve, 0));
-    window.setTimeout(resolve, 100);
+    native.requestAnimationFrame(() => native.setTimeout(resolve, 0));
+    native.setTimeout(resolve, 100);
   });
 }
 
