@@ -1,9 +1,16 @@
 import { execFile, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Engine, EngineFrame, EngineRuntime, EngineSessionHandle, EngineVideoChunk, EngineVideoConfig } from '../../src/engine/index.ts';
+import { createFrameCapture } from '../../src/engine/frame-route.ts';
 import { createHandleSession } from '../../src/engine/session.ts';
 import { screenStream } from '../../src/run/frame-stream.ts';
+import { frameEncoder } from '../../src/run/h264-encoder.ts';
+import type { TargetSession } from '../../src/engine/surface.ts';
 import type { ScreenStream, ScreenVideoChunk } from '../../src/types.ts';
 
 const CLOSE = { origin: 'test', signal: new AbortController().signal, timeoutMs: 2_000 } as const;
@@ -47,14 +54,14 @@ function videoHandle(stop: () => Promise<void> = async () => undefined) {
   return { handle, events, state };
 }
 
-async function openStream(handle: EngineSessionHandle): Promise<{ stream: ScreenStream; close: () => Promise<void>; endAttempt: () => void }> {
+async function openStream(handle: EngineSessionHandle): Promise<{ session: TargetSession; stream: ScreenStream; close: () => Promise<void>; endAttempt: () => void }> {
   const engine = { name: 'toy', version: '1.0.0', platform: 'toy' } as Engine;
   const { session, open } = createHandleSession({ engine, targetName: 'toy', artifactsDir: tmpdir() });
   const runtime = { launch: async () => handle, dispose: async () => undefined } as unknown as EngineRuntime;
   await open(runtime, { signal: new AbortController().signal });
   onTestFinished(() => session.close(CLOSE));
   const attempt = new AbortController();
-  return { stream: screenStream(session, 'toy', attempt.signal), close: () => session.close(CLOSE), endAttempt: () => attempt.abort() };
+  return { session, stream: screenStream(session, 'toy', attempt.signal), close: () => session.close(CLOSE), endAttempt: () => attempt.abort() };
 }
 
 async function running(state: { readonly push: ((chunk: EngineVideoChunk) => void) | undefined }): Promise<(chunk: EngineVideoChunk) => void> {
@@ -220,15 +227,69 @@ describe('screen.stream.video', () => {
     push(key(4));
     expect(shape((await lateRead).value)).toBe('key4+config');
     expect(shape((await caughtUp).value)).toBe('key4');
+    expect(state.starts).toBe(1);
 
     endAttempt();
     expect(await reader.read()).toEqual({ done: true, value: undefined });
     await vi.waitFor(() => expect(state.stops).toBe(1));
   });
+  it('restarts a native video stream when the runner closes the app, so a reader gets a fresh keyframe', async () => {
+    let closed: () => void = () => undefined;
+    const { handle, state } = videoHandle();
+    const { session, stream } = await openStream({ ...handle, closeApp: () => new Promise<void>((resolve) => (closed = resolve)) });
+    const reader = stream.video({ codec: 'h264' }).getReader();
+    const opened = reader.read();
+    const push = await running(state);
+    push(key(1, CONFIG));
+    expect(shape((await opened).value)).toBe('key1+config');
+
+    const closing = session.app.close(CLOSE);
+    await vi.waitFor(() => expect(state.starts).toBe(2));
+    closed();
+    await closing;
+    await vi.waitFor(() => expect(state.starts).toBe(3));
+    const next = reader.read();
+    state.push!(delta(2));
+    state.push!(key(3, CONFIG));
+    expect(shape((await next).value)).toBe('key3+config');
+    expect(state.stops).toBe(2);
+  });
 });
 
-const ffmpeg = process.env['E2E_FFMPEG_PATH'] || 'ffmpeg';
-const hasX264 = spawnSync(ffmpeg, ['-hide_banner', '-encoders'], { encoding: 'utf8' }).stdout?.includes('libx264') === true;
+const FFMPEG_SHA256: Readonly<Record<string, string>> = {
+  'darwin-arm64': '8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa',
+  'darwin-x64': '929b375c1182d956c51f7ac25e0b2b0411fb01f6f407aa15c9758efeb4242106',
+  'linux-x64': 'bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa',
+  'linux-arm64': '754a678672298bc68156adff58aa7385a592c2b30b1d0ae8750c45c915c4bac0',
+  'win32-x64': '8883a3dffbd0a16cf4ef95206ea05283f78908dbfb118f73c83f4951dcc06d77',
+};
+
+let ffmpeg = process.env['E2E_FFMPEG_PATH'] || 'ffmpeg';
+const hasLocalX264 = spawnSync(ffmpeg, ['-hide_banner', '-encoders'], { encoding: 'utf8' }).stdout?.includes('libx264') === true;
+
+async function ensureX264Ffmpeg(): Promise<string> {
+  if (spawnSync(ffmpeg, ['-hide_banner', '-encoders'], { encoding: 'utf8' }).stdout?.includes('libx264') === true) return ffmpeg;
+  const platformKey = `${process.platform}-${process.arch}`;
+  const expected = FFMPEG_SHA256[platformKey];
+  if (expected === undefined) throw new Error(`no pinned ffmpeg build for ${platformKey}`);
+  const dir = path.join(tmpdir(), 'e2e-test-ffmpeg-b6.1.1');
+  const target = path.join(dir, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
+  if (!existsSync(target)) {
+    mkdirSync(dir, { recursive: true });
+    const response = await fetch(`https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-${platformKey}.gz`);
+    if (!response.ok) throw new Error(`ffmpeg download failed with ${String(response.status)}`);
+    const compressed = Buffer.from(await response.arrayBuffer());
+    const actual = createHash('sha256').update(compressed).digest('hex');
+    if (actual !== expected) throw new Error(`ffmpeg checksum mismatch: expected ${expected}, got ${actual}`);
+    const staging = `${target}.${String(process.pid)}.tmp`;
+    writeFileSync(staging, gunzipSync(compressed));
+    if (process.platform !== 'win32') chmodSync(staging, 0o755);
+    renameSync(staging, target);
+  }
+  ffmpeg = target;
+  process.env['E2E_FFMPEG_PATH'] = target;
+  return target;
+}
 
 function jpeg(size: string, color: string): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
@@ -260,7 +321,21 @@ function decodes(chunks: readonly ScreenVideoChunk[]): Promise<{ readonly frames
   });
 }
 
-describe.skipIf(!hasX264)('screen.stream.video over live frames (real ffmpeg)', () => {
+describe.skipIf(!hasLocalX264 && process.env['CI'] !== 'true')('screen.stream.video over live frames (real ffmpeg)', () => {
+  beforeAll(async () => {
+    await ensureX264Ffmpeg();
+  }, 60_000);
+
+  it('fails a live video at once, without throwing, when its frames already ended', async () => {
+    const frames = createFrameCapture({ supported: () => true, start: async () => undefined, stop: async () => undefined });
+    await frames.shutdown(CLOSE);
+    const errors: unknown[] = [];
+    const chunks: unknown[] = [];
+    await frameEncoder(frames.route).start({ codec: 'h264', onChunk: (chunk) => chunks.push(chunk), onError: (cause) => errors.push(cause) }, CLOSE);
+    expect(errors).toEqual([expect.objectContaining({ code: 'ENGINE_FAILURE', message: expect.stringContaining('live frames ended') })]);
+    expect(chunks).toEqual([]);
+  });
+
   it('encodes JPEG frames to decodable H.264, drops a cleared screen\'s frame, flushes a lone frame, and restarts on a new size', async () => {
     const [red, blue, wide] = await Promise.all([jpeg('64x48', 'red'), jpeg('64x48', 'blue'), jpeg('97x40', 'green')]);
     const state: { push: ((frame: EngineFrame) => void) | undefined; clear: (() => void) | undefined; stops: number } = { push: undefined, clear: undefined, stops: 0 };

@@ -237,6 +237,7 @@ camera. Every operation takes an [`EngineCall`](#enginecall) last.
 | [`storage`](#storage) | `EngineStorage` |
 | [`artifacts`](#artifacts) | `EngineArtifacts` |
 | [`startFrames`, `stopFrames`](#live-frames) | methods |
+| [`startVideoStream`, `stopVideoStream`](#live-video) | methods |
 | [`logs`, `errors`](#events) | `boolean` |
 | [`extend`](#extensions) | method |
 | [`dispose`](#dispose) | method |
@@ -265,6 +266,8 @@ export interface EngineSessionHandle<Extension extends EngineExtension = EngineE
   readonly artifacts?: EngineArtifacts;
   startFrames?(options: EngineFramesOptions, call: EngineCall): Promise<void>;
   stopFrames?(call: EngineCall): Promise<void>;
+  startVideoStream?(options: EngineVideoStreamOptions, call: EngineCall): Promise<void>;
+  stopVideoStream?(call: EngineCall): Promise<void>;
   readonly domClasses?: boolean;
   readonly logs?: boolean;
   readonly errors?: boolean;
@@ -284,7 +287,8 @@ without `actions` with at least one kind, `performAt` without
 method), `keyboard` without `type` and `press`, `screens` without `list`,
 `focus`, and `close`, `storage` without `get` and `set`, `artifacts` without
 `screenshot`, `startVideo` without `stopVideo`, `startFrames` without
-`stopFrames` (or the reverse), a `logs` or `errors` that is not a boolean,
+`stopFrames`, `startVideoStream` without `stopVideoStream` (or the
+reverse of either), a `logs` or `errors` that is not a boolean,
 or a `baseUrl` that is not a non-empty string.
 
 #### `EngineCall`
@@ -2507,7 +2511,10 @@ async stopVideoStream(call) {
 - Honor `maxFps`, `maxLongSide` (never upscale), `bitrate`, and
   `keyframeIntervalMs` when the encoder can; unset leaves each to the engine.
 - `onClear` and `onError` work as they do for live frames. After
-  `onClear`, readers wait for your next keyframe.
+  `onClear`, readers wait for your next keyframe. When the runner changes
+  the screen itself (closing or resetting the app, restoring storage, or
+  switching or closing a tab), it restarts the stream so readers get a
+  fresh keyframe.
 - `stopVideoStream` resolves once no chunk is pushed after it.
 
 ### Extensions

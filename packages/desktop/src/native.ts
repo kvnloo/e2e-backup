@@ -226,11 +226,12 @@ export interface SnapshotOptions {
 
 /**
  * Starts streaming a window's frames to `onFrame`, which gets the newest frame it has not had, or `null` when a frame
- * it was called for was already taken or the stream stopped. Resolves with the id `stopFrameStream` takes once the
- * capture runs; a stream that fails to start, or starts after its deadline, is stopped before the call answers. One
- * still running when the environment closes is stopped then.
+ * it was called for was already taken or the stream stopped. A stream that stops on its own, as when the window
+ * server ends it, calls `onFrame` once with why, and no frame after; it still takes a `stopFrameStream`. Resolves
+ * with the id `stopFrameStream` takes once the capture runs; a stream that fails to start, or starts after its
+ * deadline, is stopped before the call answers. One still running when the environment closes is stopped then.
  */
-export declare function startFrameStream(options: FrameStreamOptions, onFrame: (frame: StreamFrame | null) => void): Promise<Envelope<{ readonly stream_id: number }>>
+export declare function startFrameStream(options: FrameStreamOptions, onFrame: (frame: StreamFrame | StreamFailure | null) => void): Promise<Envelope<{ readonly stream_id: number }>>
 
 /**
  * The permissions this process holds. The driver's version is the version of the package it ships in, which the
@@ -267,6 +268,11 @@ export interface StatusItemsOptions {
  * is left alone.
  */
 export declare function stopFrameStream(streamId: number, timeoutMs: number): Promise<Envelope<unknown>>
+
+/** Why a stream stopped on its own, as `onFrame` gets it: no frame follows. */
+export interface StreamFailure {
+  error: string
+}
 
 /** One live frame, as `onFrame` gets it. */
 export interface StreamFrame {

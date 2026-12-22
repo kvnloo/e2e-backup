@@ -7,7 +7,7 @@
 
 use crate::failure::{Failure, codes};
 use napi::Status;
-use napi::bindgen_prelude::{Buffer, Function};
+use napi::bindgen_prelude::{Buffer, Either, Function};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi_derive::napi;
 use std::collections::HashMap;
@@ -56,6 +56,12 @@ pub struct StreamFrame {
     pub timestamp: f64,
 }
 
+/// Why a stream stopped on its own, as `onFrame` gets it: no frame follows.
+#[napi(object)]
+pub struct StreamFailure {
+    pub error: String,
+}
+
 /// The newest frame JavaScript has not taken.
 struct Slot {
     pending: Mutex<Pending>,
@@ -66,11 +72,13 @@ struct Slot {
 #[derive(Default)]
 struct Pending {
     newest: Option<Frame>,
+    /// Why the stream stopped on its own; handed to JavaScript once, in place of a frame.
+    failure: Option<String>,
     /// A call to JavaScript is queued, and takes whatever frame is newest when it runs.
     scheduled: bool,
 }
 
-type Wake = ThreadsafeFunction<(), (), Option<StreamFrame>, Status, false, true>;
+type Wake = ThreadsafeFunction<(), (), Option<Either<StreamFrame, StreamFailure>>, Status, false, true>;
 
 /// Where a capture hands its frames.
 pub struct Sink {
@@ -98,9 +106,27 @@ impl Sink {
         self.slot.closed.load(Ordering::Acquire)
     }
 
-    fn close(&self) {
+    /// Stops the stream on its own, as when the capture fails: JavaScript is told why once, and gets no frame after.
+    /// A stream already stopped stays silent.
+    pub fn fail(&self, error: String) {
+        let mut pending = self.slot.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        // Under the lock `close` takes: a stop that ran first is never followed by a failure.
+        if self.closed() {
+            return;
+        }
         self.slot.closed.store(true, Ordering::Release);
-        self.slot.pending.lock().unwrap_or_else(PoisonError::into_inner).newest = None;
+        pending.newest = None;
+        pending.failure = Some(error);
+        if !pending.scheduled {
+            pending.scheduled = self.wake.call((), ThreadsafeFunctionCallMode::NonBlocking) == Status::Ok;
+        }
+    }
+
+    fn close(&self) {
+        let mut pending = self.slot.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        self.slot.closed.store(true, Ordering::Release);
+        pending.newest = None;
+        pending.failure = None;
     }
 }
 
@@ -183,25 +209,30 @@ pub struct FrameStreamOptions {
 }
 
 /// Starts streaming a window's frames to `onFrame`, which gets the newest frame it has not had, or `null` when a frame
-/// it was called for was already taken or the stream stopped. Resolves with the id `stopFrameStream` takes once the
-/// capture runs; a stream that fails to start, or starts after its deadline, is stopped before the call answers. One
-/// still running when the environment closes is stopped then.
+/// it was called for was already taken or the stream stopped. A stream that stops on its own, as when the window
+/// server ends it, calls `onFrame` once with why, and no frame after; it still takes a `stopFrameStream`. Resolves
+/// with the id `stopFrameStream` takes once the capture runs; a stream that fails to start, or starts after its
+/// deadline, is stopped before the call answers. One still running when the environment closes is stopped then.
 #[napi(ts_return_type = "Promise<Envelope<{ readonly stream_id: number }>>")]
 pub fn start_frame_stream<'env>(
     env: &'env napi::Env,
     options: FrameStreamOptions,
-    #[napi(ts_arg_type = "(frame: StreamFrame | null) => void")] on_frame: Function<'env, Option<StreamFrame>, ()>,
+    #[napi(ts_arg_type = "(frame: StreamFrame | StreamFailure | null) => void")] on_frame: Function<'env, Option<Either<StreamFrame, StreamFailure>>, ()>,
 ) -> napi::Result<napi::bindgen_prelude::PromiseRaw<'env, serde_json::Value>> {
     let slot = Arc::new(Slot { pending: Mutex::new(Pending::default()), closed: AtomicBool::new(false) });
     let taken = slot.clone();
     let wake: Wake = on_frame.build_threadsafe_function::<()>().callee_handled::<false>().weak::<true>().build_callback(move |_| {
-        let frame = {
-            let mut pending = taken.pending.lock().unwrap_or_else(PoisonError::into_inner);
-            // Cleared as the frame is taken: a frame pushed after it queues a call of its own.
-            pending.scheduled = false;
-            if taken.closed.load(Ordering::Acquire) { None } else { pending.newest.take() }
-        };
-        Ok(frame.map(|frame| StreamFrame { data: frame.jpeg.into(), width: frame.width, height: frame.height, scale: frame.scale, timestamp: frame.timestamp }))
+        let mut pending = taken.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        // Cleared as the frame is taken: a frame pushed after it queues a call of its own.
+        pending.scheduled = false;
+        if let Some(error) = pending.failure.take() {
+            return Ok(Some(Either::B(StreamFailure { error })));
+        }
+        let frame = if taken.closed.load(Ordering::Acquire) { None } else { pending.newest.take() };
+        drop(pending);
+        Ok(frame.map(|frame| {
+            Either::A(StreamFrame { data: frame.jpeg.into(), width: frame.width, height: frame.height, scale: frame.scale, timestamp: frame.timestamp })
+        }))
     })?;
     let sink = Arc::new(Sink { slot, wake });
     let stream_id = NEXT_ID.fetch_add(1, Ordering::Relaxed);

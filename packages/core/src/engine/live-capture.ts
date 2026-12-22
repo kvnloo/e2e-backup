@@ -31,6 +31,7 @@ export interface LiveCaptureParts<Item, Bounds, Subscriber extends LiveSubscribe
   readonly bounds: (subscribers: ReadonlySet<Subscriber>) => Bounds;
   readonly widens: (active: Bounds, wanted: Bounds) => boolean;
   readonly feed: LiveFeed<Item, Subscriber>;
+  readonly restartOnClear?: () => boolean;
 }
 
 export interface LiveRoute<Subscriber> {
@@ -105,7 +106,7 @@ export function createLiveCapture<Item, Bounds, Subscriber extends LiveSubscribe
         {
           push: (item) => push(captured, item),
           clear: () => {
-            if (captured === generation && running) clear();
+            if (captured === generation && running) forgetAll();
           },
           fail: (cause) => fail(captured, cause),
         },
@@ -146,9 +147,16 @@ export function createLiveCapture<Item, Bounds, Subscriber extends LiveSubscribe
     await startCapture(parts.bounds(subscribers));
   };
 
-  const clear = (): void => {
+  const forgetAll = (): void => {
     feed.forget();
     for (const subscriber of subscribers) tell(() => subscriber.clear?.());
+  };
+
+  const clear = (): void => {
+    forgetAll();
+    if (closed || !running || subscribers.size === 0 || parts.restartOnClear?.() !== true) return;
+    const seen = generation;
+    void enqueue(() => reconcile(seen));
   };
 
   const enqueue = (task: () => Promise<void>): Promise<void> => {

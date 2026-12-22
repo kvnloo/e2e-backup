@@ -266,11 +266,51 @@ interface AndroidTools {
   readonly passthrough: '-fps_mode' | '-vsync';
 }
 
+interface ScaleGate {
+  readonly ready: Promise<void>;
+  logical(): number | undefined;
+  push(image: JpegImage, capturedAt: number): void;
+}
+
+function scaleGate(run: Run, lookup: (() => Promise<number | undefined>) | undefined, fallback: () => number | undefined): ScaleGate {
+  let found: number | undefined;
+  let settled = lookup === undefined;
+  let held: { readonly image: JpegImage; readonly capturedAt: number } | undefined;
+  const logical = (): number | undefined => found ?? fallback();
+  const publish = (image: JpegImage, capturedAt: number): void => run.push(frameOf(image, logical()), capturedAt);
+  const ready =
+    lookup === undefined
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          run.task(async () => {
+            try {
+              await settleWithin(
+                lookup().then((value) => {
+                  found ??= value;
+                }),
+                QUERY_MS,
+              );
+            } finally {
+              settled = true;
+              resolve();
+              const frame = held;
+              held = undefined;
+              if (frame !== undefined) publish(frame.image, frame.capturedAt);
+            }
+          });
+        });
+  return {
+    ready,
+    logical,
+    push(image, capturedAt) {
+      if (settled) publish(image, capturedAt);
+      else held = { image, capturedAt };
+    },
+  };
+}
+
 async function streamAndroid(run: Run, source: FrameSource, tools: FrameTools, android: AndroidTools): Promise<void> {
-  let logical: number | undefined;
-  run.task(async () => {
-    logical = await androidLogicalLongSide(run, tools, android, source.pixelUnits);
-  });
+  const gate = scaleGate(run, () => androidLogicalLongSide(run, tools, android, source.pixelUnits), () => source.logicalLongSide());
   const remote = new RemoteRecorder(run, tools, android);
   let fellBack = false;
   const fallBack = (): void => {
@@ -280,7 +320,7 @@ async function streamAndroid(run: Run, source: FrameSource, tools: FrameTools, a
   };
   const refresh = tailRefresh(run, source, () => !fellBack);
   const push = (image: JpegImage, capturedAt: number): void => {
-    run.push(frameOf(image, logical ?? source.logicalLongSide()), capturedAt);
+    gate.push(image, capturedAt);
     refresh();
   };
   const record = (): Promise<void> =>
@@ -464,36 +504,34 @@ interface SimulatorTools {
 }
 
 async function streamSimulator(run: Run, source: FrameSource, tools: FrameTools, simulator: SimulatorTools): Promise<void> {
-  let logical = source.logicalLongSide();
-  if (logical === undefined) {
-    run.task(async () => {
-      const startedAt = Date.now();
-      const captured = await screenshotFrame(run, source);
-      logical ??= captured.logicalLongSide;
-      run.push(frameOf(captured.image, captured.logicalLongSide), startedAt);
-    });
-  }
-  const scaled = (): number | undefined => logical ?? source.logicalLongSide();
+  const initial = source.logicalLongSide();
+  const lookup = async (): Promise<number | undefined> => {
+    const startedAt = Date.now();
+    const captured = await screenshotFrame(run, source);
+    run.push(frameOf(captured.image, captured.logicalLongSide), startedAt);
+    return captured.logicalLongSide;
+  };
+  const gate = scaleGate(run, initial === undefined ? lookup : undefined, () => initial ?? source.logicalLongSide());
   const simctlLoop = (): void => {
     if (run.stopped) return;
     if (simulator.simctl === undefined) return screenshotLoop(run, source);
-    simctlScreenshots(run, tools, simulator.simctl, simulator.udid, scaled, () => screenshotLoop(run, source));
+    simctlScreenshots(run, tools, simulator.simctl, simulator.udid, gate, () => screenshotLoop(run, source));
   };
   if (simulator.idb !== undefined) {
-    const up = await idbStream(run, tools, simulator.idb, simulator.udid, scaled, simctlLoop);
+    const up = await idbStream(run, tools, simulator.idb, simulator.udid, gate, simctlLoop);
     if (up || run.stopped) return;
   }
   simctlLoop();
 }
 
-async function idbStream(run: Run, tools: FrameTools, idb: string, udid: string, logical: () => number | undefined, ended: () => void): Promise<boolean> {
+async function idbStream(run: Run, tools: FrameTools, idb: string, udid: string, gate: ScaleGate, ended: () => void): Promise<boolean> {
   const fps = String(Math.max(1, Math.min(30, Math.round(run.options.maxFps ?? 30))));
   const child = run.spawn(tools, idb, ['video-stream', '--udid', udid, '--format', 'mjpeg', '--fps', fps], 'ignore');
   const splitter = new JpegSplitter();
   const fit = latestOnly(async (image: JpegImage, at: number) => {
     if (run.stopped) return;
     const sized = await fitJpeg(image, run.options.maxLongSide);
-    run.push(frameOf(sized, logical()), at);
+    gate.push(sized, at);
   });
   child.stdout?.on('data', (chunk: Buffer) => {
     for (const image of splitter.push(chunk)) fit(image, Date.now());
@@ -506,7 +544,7 @@ async function idbStream(run: Run, tools: FrameTools, idb: string, udid: string,
   return true;
 }
 
-function simctlScreenshots(run: Run, tools: FrameTools, simctl: string, udid: string, logical: () => number | undefined, failed: () => void): void {
+function simctlScreenshots(run: Run, tools: FrameTools, simctl: string, udid: string, gate: ScaleGate, failed: () => void): void {
   if (run.stopped) return;
   const directory = mkdtempSync(path.join(tmpdir(), 'e2e-frames-'));
   run.onStop(() => rm(directory, { recursive: true, force: true }));
@@ -527,7 +565,8 @@ function simctlScreenshots(run: Run, tools: FrameTools, simctl: string, udid: st
         const { code } = await exit;
         if (code !== 0) throw new EngineError('ENGINE_FAILURE', `simctl screenshot exited ${String(code)}`, { retryable: false });
         const image = await toJpeg(new Uint8Array(await readFile(file)), run.options.maxLongSide);
-        return { image, logicalLongSide: logical() };
+        await gate.ready;
+        return { image, logicalLongSide: gate.logical() };
       } finally {
         await rm(file, { force: true });
       }
@@ -709,9 +748,17 @@ export async function terminate(child: ChildProcess): Promise<void> {
 
 export async function collect(child: ChildProcess, timeoutMs: number): Promise<string> {
   const chunks: Buffer[] = [];
+  const done = closed(child);
   child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk));
-  if (!(await settleWithin(exited(child), timeoutMs))) await terminate(child);
+  if (!(await settleWithin(done, timeoutMs))) await terminate(child);
   return Buffer.concat(chunks).toString('utf8');
+}
+
+export function closed(child: ChildProcess): Promise<{ readonly code: number | null }> {
+  return new Promise((resolve) => {
+    child.once('close', (code: number | null) => resolve({ code }));
+    child.once('error', () => resolve({ code: null }));
+  });
 }
 
 export async function settleWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
@@ -779,7 +826,7 @@ export const hostTools: FrameTools = {
     return lookup;
   },
   spawn(file, args, stdin) {
-    return spawn(file, args, { stdio: [stdin, 'pipe', 'ignore'] });
+    return spawn(file, args, { stdio: [stdin, 'pipe', 'ignore'], windowsHide: true });
   },
   passthroughOption(ffmpeg) {
     let probe = passthroughs.get(ffmpeg);
@@ -812,6 +859,8 @@ async function locate(tool: 'adb' | 'ffmpeg' | 'idb' | 'simctl'): Promise<string
     const adb = resolveAdbBinary(process.env, process.platform);
     return path.isAbsolute(adb) ? adb : onPath(adb);
   }
+  const configured = tool === 'ffmpeg' ? process.env['E2E_FFMPEG_PATH'] : undefined;
+  if (configured !== undefined && configured !== '') return configured;
   return onPath(process.platform === 'win32' ? `${tool}.exe` : tool);
 }
 

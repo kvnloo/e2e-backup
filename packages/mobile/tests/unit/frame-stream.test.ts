@@ -82,6 +82,7 @@ function fakeTools(
         emitter.signalCode = signal;
         stdout.end();
         emitter.emit('exit', code, signal);
+        setImmediate(() => emitter.emit('close', code, signal));
       };
       Object.assign(emitter, {
         stdout,
@@ -160,8 +161,12 @@ describe('Android screenrecord stream', () => {
     const jpegs = [image(288, 640, 'jpeg'), image(288, 640, 'jpeg'), image(640, 288, 'jpeg')];
     const bytes = Buffer.concat([Buffer.from([0x00, 0xff, 0x12]), ...jpegs.map((jpeg) => Buffer.from(jpeg))]);
     const cuts = [1, 2, 3, 4, 20, jpegs[0]!.length + 2, jpegs[0]!.length + 3 + 1, bytes.length - 1];
+    let queried = false;
     const { tools, children } = fakeTools((child) => {
       if (isWm(child)) {
+        child.process.once('close', () => {
+          queried = true;
+        });
         setImmediate(() => {
           child.stdout.write('Physical size: 1080x2400\nPhysical density: 420\n');
           child.exit(0);
@@ -173,7 +178,7 @@ describe('Android screenrecord stream', () => {
     const frames: EngineFrame[] = [];
     const stream = new FrameStream(source, tools);
     await stream.start({ onFrame: (frame) => frames.push(frame), maxLongSide: 640 }, new AbortController().signal);
-    await vi.waitFor(() => expect(children.find(isWm)?.process.exitCode).toBe(0));
+    await vi.waitFor(() => expect(queried).toBe(true));
 
     const decoder = children.find((child) => child.args.includes('mjpeg'))!;
     for (const [at, end] of [0, ...cuts].map((cut, index, all) => [cut, all[index + 1] ?? bytes.length] as const)) decoder.stdout.write(bytes.subarray(at, end));
@@ -189,6 +194,27 @@ describe('Android screenrecord stream', () => {
     const recorder = children.find(isRecorder)!;
     expect([recorder.signals, decoder.signals]).toEqual([['SIGTERM'], ['SIGTERM']]);
     expect(children.some((child) => child.args.at(-1) === 'kill 5309 2>/dev/null')).toBe(true);
+  });
+
+  it('holds decoded frames until the display density lookup answers, so the first frame is scaled', async () => {
+    const jpeg = image(288, 640, 'jpeg');
+    const { tools, children } = fakeTools((child) => {
+      if (isRecorder(child)) setImmediate(() => child.stdout.write('5309\n'));
+    });
+    const frames: EngineFrame[] = [];
+    const stream = new FrameStream(androidSource(), tools);
+    await stream.start({ onFrame: (frame) => frames.push(frame) }, new AbortController().signal);
+    const decoder = children.find((child) => child.args.includes('mjpeg'))!;
+    decoder.stdout.write(jpeg);
+    await vi.waitFor(() => expect(decoder.stdout.readableLength).toBe(0));
+    expect(frames).toEqual([]);
+
+    const wm = children.find(isWm)!;
+    wm.stdout.write('Physical size: 1080x2400\nPhysical density: 420\n');
+    wm.exit(0);
+    await vi.waitFor(() => expect(frames).toHaveLength(1));
+    expect(frames[0]!.scale).toBeCloseTo(0.7, 5);
+    await stream.stop();
   });
 
   it('falls back to screenshots when screenrecord ends before pushing a frame', async () => {
@@ -310,6 +336,37 @@ describe('iOS simulator stream', () => {
     expect(children).toEqual([]);
     expect(source.shots()).toBe(0);
     expect(frameDirs()).toEqual(before);
+  });
+
+  it('holds idb frames until the first screenshot tells the logical size, so they are scaled', async () => {
+    let release = (): void => undefined;
+    const answered = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const source: FrameSource = {
+      platform: 'ios',
+      pixelUnits: false,
+      local: () => ({ id: 'SIM-UDID', simulator: true }),
+      logicalLongSide: () => undefined,
+      screenshot: async () => {
+        await answered;
+        return { data: image(200, 400, 'png'), logicalLongSide: 200 };
+      },
+    };
+    const { tools, children } = fakeTools((child) => {
+      if (child.file === '/bin/idb') setImmediate(() => child.stdout.write(image(200, 400, 'jpeg')));
+    });
+    const frames: EngineFrame[] = [];
+    const stream = new FrameStream(source, tools);
+    await stream.start({ onFrame: (frame) => frames.push(frame) }, new AbortController().signal);
+    const idb = children.find((child) => child.file === '/bin/idb')!;
+    await vi.waitFor(() => expect(idb.stdout.readableLength === 0 && idb.stdout.readableFlowing === true).toBe(true));
+    expect(frames).toEqual([]);
+
+    release();
+    await vi.waitFor(() => expect(frames).toHaveLength(2));
+    expect(frames.map((frame) => frame.scale)).toEqual([2, 2]);
+    await stream.stop();
   });
 
   it('falls back to one screenshot loop when every simctl capture in flight fails at once', async () => {

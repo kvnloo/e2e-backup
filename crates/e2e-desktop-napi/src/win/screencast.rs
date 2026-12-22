@@ -46,16 +46,19 @@ impl Stream {
             .spawn(move || {
                 let apartment = super::own_thread();
                 // A factory of the thread's own: COM interfaces in `windows` are not `Send`, so the caller's stays there.
-                if let Ok(factory) = imaging() {
-                    let mut next = Instant::now() + interval;
-                    while !thread_sink.closed() {
-                        match stopped.recv_timeout(next.saturating_duration_since(Instant::now())) {
-                            Err(mpsc::RecvTimeoutError::Timeout) => {}
-                            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                        }
-                        next = (next + interval).max(Instant::now());
-                        if let Ok(frame) = frame(&factory, window, bounds, Instant::now() + Duration::from_millis(CAPTURE_MS)) {
-                            thread_sink.push(frame);
+                match imaging() {
+                    Err(failure) => thread_sink.fail(format!("the frame stream stopped: {}", failure.message)),
+                    Ok(factory) => {
+                        let mut next = Instant::now() + interval;
+                        while !thread_sink.closed() {
+                            match stopped.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                                Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                            }
+                            next = (next + interval).max(Instant::now());
+                            if let Ok(frame) = frame(&factory, window, bounds, Instant::now() + Duration::from_millis(CAPTURE_MS)) {
+                                thread_sink.push(frame);
+                            }
                         }
                     }
                 }

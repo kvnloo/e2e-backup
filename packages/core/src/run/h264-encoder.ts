@@ -3,7 +3,7 @@ import { EngineError, type EngineCall } from '../engine/contract.ts';
 import { createAnnexBParser } from '../engine/h264.ts';
 import type { EngineFrame, EngineVideoChunk, EngineVideoStreamOptions } from '../engine/index.ts';
 import type { FrameStreamRoute, FrameSubscriber } from '../engine/surface.ts';
-import { raceAbort } from '../engine/timing.ts';
+import { callAborted, raceAbort } from '../engine/timing.ts';
 import { VIDEO_DEFAULT_BITRATE, VIDEO_DEFAULT_FPS, VIDEO_DEFAULT_KEYFRAME_MS } from '../engine/video-route.ts';
 import { ConfigurationError } from '../internal/errors.ts';
 
@@ -30,7 +30,8 @@ export function frameEncoder(frames: FrameStreamRoute, env: Readonly<Record<stri
   return {
     async start(options, call) {
       const ffmpeg = await raceAbort(findFfmpeg(env), call.signal, 'finding ffmpeg for live video');
-      await running?.close();
+      if (running !== undefined) await raceAbort(running.close(), call.signal, 'stopping the previous live video encoder');
+      if (call.signal.aborted) throw callAborted(call.signal, 'starting live video');
       running = new Encoding(ffmpeg, frames, options);
     },
     async stop(call) {
@@ -89,7 +90,7 @@ interface Shape {
 class Encoding {
   private readonly fps: number;
   private readonly intervalMs: number;
-  private readonly detach: () => void;
+  private detach: () => void = () => undefined;
   private closed = false;
   private process: ChildProcess | undefined;
   private shape: Shape | undefined;
@@ -132,7 +133,9 @@ class Encoding {
       },
       end: (ended) => this.fail(ended?.failure ?? new EngineError('ENGINE_FAILURE', 'live frames ended under the live video encoder', { retryable: false })),
     };
-    this.detach = frames.attach(subscriber);
+    const detach = frames.attach(subscriber);
+    this.detach = detach;
+    if (this.closed) detach();
   }
 
   async close(): Promise<void> {
@@ -290,7 +293,7 @@ function encoderArgs(ffmpeg: Ffmpeg, shape: Shape, fps: number, options: EngineV
     '-vf', `scale=${String(shape.width)}:${String(shape.height)}`,
     '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-profile:v', 'baseline', '-bf', '0', '-pix_fmt', 'yuv420p',
     '-g', String(gopFrames), '-keyint_min', String(gopFrames), '-sc_threshold', '0',
-    '-force_key_frames', `expr:gte(t,n_forced*${String(keyframeMs / 1000)})`,
+    '-force_key_frames', `expr:if(isnan(prev_forced_t),1,gte(t-prev_forced_t,${String(keyframeMs / 1000)}))`,
     '-b:v', bitrate, '-maxrate', bitrate, '-bufsize', bitrate,
     '-flush_packets', '1', '-f', 'h264', 'pipe:1',
   ];

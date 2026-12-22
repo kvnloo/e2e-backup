@@ -18,6 +18,7 @@ export interface VideoCaptureParts {
   readonly supported: () => boolean;
   readonly start: (options: EngineVideoStreamOptions, call: EngineCall) => Promise<void>;
   readonly stop: (call: EngineCall) => Promise<void>;
+  readonly restartOnClear: () => boolean;
 }
 
 export type VideoCapture = LiveCapture<VideoSubscriber>;
@@ -78,6 +79,7 @@ export function createVideoCapture(parts: VideoCaptureParts): VideoCapture {
   return createLiveCapture<EngineVideoChunk, Bounds, VideoSubscriber>({
     stopping: 'stopping live video',
     supported: parts.supported,
+    restartOnClear: parts.restartOnClear,
     start: (bounds, sink, call) =>
       parts.start({ onChunk: (chunk) => sink.push(chunk), onClear: () => sink.clear(), onError: (cause) => sink.fail(cause), codec: 'h264', ...bounds }, call),
     async stop(call) {

@@ -1,15 +1,18 @@
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { resultByTitle, runProject, type FixtureProject, type RunOutcome } from '../helpers/run-project.ts';
 
 const SUITE = `import { expect, test } from 'e2e';
 
-/** Reads frames until three of them differ, checking each as it comes. */
-async function readFrames(stream) {
+/** Reads frames until \`count\` of them differ, checking each as it comes. */
+async function readFrames(stream, count = 3) {
   const seen = new Set();
   let previous = 0;
   for await (const frame of stream) {
@@ -18,9 +21,9 @@ async function readFrames(stream) {
     expect(frame.timestamp).toBeGreaterThanOrEqual(previous);
     previous = frame.timestamp;
     seen.add(Buffer.from(frame.data).toString('base64'));
-    if (seen.size >= 3) break;
+    if (seen.size >= count) break;
   }
-  expect(seen.size).toBe(3);
+  expect(seen.size).toBe(count);
 }
 
 test('streams live frames', async ({ screen }) => {
@@ -84,7 +87,7 @@ test('streams live H.264 video Chromium decodes', async ({ screen }) => {
 test('streams beside a recording', async ({ screen }) => {
   await screen.navigate('/animated');
   await screen.startRecording({ name: 'live' });
-  await readFrames(screen.stream.frames({ maxFps: 15, signal: AbortSignal.timeout(15_000) }));
+  await readFrames(screen.stream.frames({ maxFps: 15, signal: AbortSignal.timeout(15_000) }), 10);
   await screen.getByRole('button', { name: 'Pause' }).click();
   await expect(screen.getByRole('status', { name: 'State' })).toHaveText('paused');
   const videos = await screen.stopRecording();
@@ -92,7 +95,53 @@ test('streams beside a recording', async ({ screen }) => {
 });
 `;
 
-const ffmpegEncodesH264 = /\blibx264\b/.test(spawnSync(process.env['E2E_FFMPEG_PATH'] || 'ffmpeg', ['-hide_banner', '-encoders'], { encoding: 'utf8' }).stdout ?? '');
+const FFMPEG_SHA256: Readonly<Record<string, string>> = {
+  'darwin-arm64': '8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa',
+  'darwin-x64': '929b375c1182d956c51f7ac25e0b2b0411fb01f6f407aa15c9758efeb4242106',
+  'linux-x64': 'bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa',
+  'linux-arm64': '754a678672298bc68156adff58aa7385a592c2b30b1d0ae8750c45c915c4bac0',
+  'win32-x64': '8883a3dffbd0a16cf4ef95206ea05283f78908dbfb118f73c83f4951dcc06d77',
+};
+
+let ffmpeg = process.env['E2E_FFMPEG_PATH'] || 'ffmpeg';
+const ffmpegEncoders = spawnSync(ffmpeg, ['-hide_banner', '-encoders'], { encoding: 'utf8' }).stdout ?? '';
+const onCi = process.env['CI'] === 'true';
+
+async function ensureX264Ffmpeg(): Promise<string | undefined> {
+  if (spawnSync(ffmpeg, ['-hide_banner', '-encoders'], { encoding: 'utf8' }).stdout?.includes('libx264') === true) return ffmpeg;
+  if (!onCi) return undefined;
+  const key = `${process.platform}-${process.arch}`;
+  const expected = FFMPEG_SHA256[key];
+  if (expected === undefined) throw new Error(`no pinned ffmpeg build for ${key}`);
+  const dir = path.join(tmpdir(), 'e2e-test-ffmpeg-b6.1.1');
+  const target = path.join(dir, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
+  if (!existsSync(target)) {
+    mkdirSync(dir, { recursive: true });
+    const response = await fetch(`https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-${key}.gz`);
+    if (!response.ok) throw new Error(`ffmpeg download failed with ${String(response.status)}`);
+    const compressed = Buffer.from(await response.arrayBuffer());
+    const actual = createHash('sha256').update(compressed).digest('hex');
+    if (actual !== expected) throw new Error(`ffmpeg checksum mismatch: expected ${expected}, got ${actual}`);
+    const staging = `${target}.${String(process.pid)}.tmp`;
+    writeFileSync(staging, gunzipSync(compressed));
+    if (process.platform !== 'win32') chmodSync(staging, 0o755);
+    renameSync(staging, target);
+  }
+  ffmpeg = target;
+  return target;
+}
+
+function canvasChanges(file: string): number {
+  const decoded = spawnSync(ffmpeg, ['-loglevel', 'error', '-i', file, '-vf', 'crop=40:40:40:40,scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], { encoding: 'buffer' });
+  expect(decoded.stderr.toString()).toBe('');
+  const pixels = decoded.stdout;
+  let changes = 0;
+  for (let at = 3; at + 3 <= pixels.length; at += 3) {
+    const distance = [0, 1, 2].reduce((sum, channel) => sum + Math.abs(pixels[at + channel]! - pixels[at - 3 + channel]!), 0);
+    if (distance > 12) changes += 1;
+  }
+  return changes;
+}
 
 describe('screen.stream on Chromium', () => {
   let app: FixtureApp;
@@ -100,8 +149,12 @@ describe('screen.stream on Chromium', () => {
   let project: FixtureProject;
 
   beforeAll(async () => {
+    const resolvedFfmpeg = await ensureX264Ffmpeg();
     app = await startFixtureApp();
-    ({ outcome, project } = await runProject({ 'tests/suite.e2e.ts': SUITE }, { appUrl: app.url, config: { cache: 'off', video: 'off' } }));
+    ({ outcome, project } = await runProject(
+      { 'tests/suite.e2e.ts': SUITE },
+      { appUrl: app.url, config: { cache: 'off', video: 'off' }, ...(resolvedFfmpeg === undefined ? {} : { env: { E2E_FFMPEG_PATH: resolvedFfmpeg } }) },
+    ));
   }, 180_000);
 
   afterAll(async () => {
@@ -114,12 +167,12 @@ describe('screen.stream on Chromium', () => {
     expect(result.status, JSON.stringify(result.attempts[0]?.error)).toBe('passed');
   });
 
-  it.skipIf(!ffmpegEncodesH264)('streams H.264 video that WebCodecs VideoDecoder decodes frame for frame, then acts on the page', () => {
+  it.skipIf(!/\blibx264\b/.test(ffmpegEncoders) && !onCi)('streams H.264 video that WebCodecs VideoDecoder decodes frame for frame, then acts on the page', () => {
     const result = resultByTitle(outcome, 'streams live H.264 video Chromium decodes');
     expect(result.status, JSON.stringify(result.attempts[0]?.error)).toBe('passed');
   });
 
-  it('keeps the recording whole while a stream reads the same screencast', () => {
+  it.skipIf(ffmpegEncoders === '' && !onCi)('keeps the recording whole while a stream reads the same screencast', () => {
     const result = resultByTitle(outcome, 'streams beside a recording');
     expect(result.status, JSON.stringify(result.attempts[0]?.error)).toBe('passed');
     const attempt = result.attempts[0]!;
@@ -127,6 +180,7 @@ describe('screen.stream on Chromium', () => {
     const videos = attempt.artifacts.filter((artifact) => artifact.kind === 'video');
     expect(videos.map((video) => video.path)).toEqual([expect.stringMatching(/recordings\/001-live\.webm$/)]);
     const file = path.join(project.dir, '.e2e', 'results', videos[0]!.path!);
-    expect(existsSync(file) && statSync(file).size).toBeGreaterThan(0);
+    expect(existsSync(file)).toBe(true);
+    expect(canvasChanges(file)).toBeGreaterThanOrEqual(5);
   });
 });

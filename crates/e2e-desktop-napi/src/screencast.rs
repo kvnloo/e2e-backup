@@ -22,10 +22,11 @@ use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Bool, ClassBuilder, MessageReceiver, Sel};
 use objc2::{class, msg_send, sel};
 use objc2_foundation::NSError;
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Instant;
 
 #[repr(C)]
@@ -187,17 +188,30 @@ impl Drop for QueueHandle {
     }
 }
 
-/// The output class, registered once: an `NSObject` that conforms to `SCStreamOutput` and keeps its pipe in an ivar.
+/// The sink of each running stream's output, by the output's address, for `stream:didStopWithError:`: ScreenCaptureKit
+/// may call it on a queue of its own, where the pipe can be let go meanwhile. A stream's entry goes before its output.
+static STOPPED_SINKS: Mutex<Option<HashMap<usize, Weak<Sink>>>> = Mutex::new(None);
+
+fn stopped_sinks<T>(work: impl FnOnce(&mut HashMap<usize, Weak<Sink>>) -> T) -> T {
+    let mut guard = STOPPED_SINKS.lock().unwrap_or_else(PoisonError::into_inner);
+    work(guard.get_or_insert_with(HashMap::new))
+}
+
+/// The output class, registered once: an `NSObject` that conforms to `SCStreamOutput` and keeps its pipe in an ivar,
+/// and to `SCStreamDelegate`, so a stream the window server stops tells its sink.
 fn output_class() -> &'static AnyClass {
     static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| {
         let mut builder = ClassBuilder::new(c"E2EDesktopFrameOutput", class!(NSObject)).expect("the frame output class is registered once");
         builder.add_ivar::<*mut c_void>(c"pipe");
-        if let Some(protocol) = AnyProtocol::get(c"SCStreamOutput") {
-            builder.add_protocol(protocol);
+        for name in [c"SCStreamOutput", c"SCStreamDelegate"] {
+            if let Some(protocol) = AnyProtocol::get(name) {
+                builder.add_protocol(protocol);
+            }
         }
         unsafe {
             builder.add_method(sel!(stream:didOutputSampleBuffer:ofType:), did_output as extern "C-unwind" fn(_, _, _, _, _));
+            builder.add_method(sel!(stream:didStopWithError:), did_stop as extern "C-unwind" fn(_, _, _, _));
         }
         builder.register()
     })
@@ -223,6 +237,22 @@ extern "C-unwind" fn did_output(this: &AnyObject, _cmd: Sel, _stream: *mut AnyOb
                 pipe.sink.push(frame);
             }
         })
+    }));
+}
+
+/// The window server stopped the stream, as when the window closed or Screen Recording was taken away: the sink is
+/// told why, unless the stream was stopped already.
+extern "C-unwind" fn did_stop(this: &AnyObject, _cmd: Sel, _stream: *mut AnyObject, error: *mut AnyObject) {
+    let address = this as *const AnyObject as usize;
+    let Some(sink) = stopped_sinks(|sinks| sinks.get(&address).and_then(Weak::upgrade)) else {
+        return;
+    };
+    if sink.closed() {
+        return;
+    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let said = objc2::rc::autoreleasepool(|_| describe(error));
+        sink.fail(format!("the window server stopped the frame stream: {said}"));
     }));
 }
 
@@ -452,13 +482,14 @@ impl Stream {
                 let interval = CMTime { value: (1_000_000.0 / fps.min(1_000.0)).round().max(1.0) as i64, timescale: 1_000_000, flags: TIME_VALID, epoch: 0 };
                 let _: () = msg_send![&*config, setMinimumFrameInterval: interval];
             }
-            let stream: Allocated<AnyObject> = msg_send![class!(SCStream), alloc];
-            let stream: Option<Retained<AnyObject>> =
-                msg_send![stream, initWithFilter: &*filter, configuration: &*config, delegate: std::ptr::null_mut::<AnyObject>()];
-            let stream = stream.ok_or_else(|| refused("stream"))?;
             let output: Option<Retained<AnyObject>> = msg_send![output_class(), new];
             let output = output.ok_or_else(|| refused("stream output"))?;
+            // The stream holds its delegate weakly: `Stream` keeps the output alive as long as the stream.
+            let stream: Allocated<AnyObject> = msg_send![class!(SCStream), alloc];
+            let stream: Option<Retained<AnyObject>> = msg_send![stream, initWithFilter: &*filter, configuration: &*config, delegate: &*output];
+            let stream = stream.ok_or_else(|| refused("stream"))?;
             pipe_of(&output).store(Arc::as_ptr(&pipe).cast_mut().cast(), Ordering::Release);
+            stopped_sinks(|sinks| sinks.insert(Retained::as_ptr(&output) as usize, Arc::downgrade(&pipe.sink)));
             // From here on, dropping `running` detaches the output and lets the pipe go safely, however this returns.
             let running = Stream { stream: Shared(stream), output: Shared(output), queue, pipe: Some(pipe) };
             let mut error: *mut AnyObject = std::ptr::null_mut();
@@ -504,6 +535,7 @@ impl Drop for Stream {
     /// Detaches the output from its pipe, so a frame read after this finds none, and hands the pipe to the queue to
     /// drop after the frame it may be reading now. Never waits.
     fn drop(&mut self) {
+        stopped_sinks(|sinks| sinks.remove(&(Retained::as_ptr(&self.output.0) as usize)));
         unsafe {
             pipe_of(&self.output.0).store(std::ptr::null_mut(), Ordering::Release);
             let mut error: *mut AnyObject = std::ptr::null_mut();

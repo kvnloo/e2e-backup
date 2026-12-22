@@ -1,7 +1,7 @@
 
 import { EngineError, type EngineCall, type EngineFramesOptions } from '@e2e-dev/core/engine';
 import { call, translate, type DesktopDriver, type Envelope } from './driver.ts';
-import type { StreamFrame } from './native.ts';
+import type { StreamFailure, StreamFrame } from './native.ts';
 
 const FOLLOW_MS = 500;
 
@@ -37,6 +37,8 @@ export class FrameStream {
   private running: Promise<void> | undefined;
   private rerun = false;
   private selection = 0;
+  private lost: string | undefined;
+  private failed = false;
   private readonly lifetime = new AbortController();
   private readonly closing = new Set<Promise<void>>();
 
@@ -102,7 +104,7 @@ export class FrameStream {
 
   private schedule(delayMs: number): void {
     clearTimeout(this.timer);
-    if (this.stopped) return;
+    if (this.stopped || this.failed) return;
     this.timer = setTimeout(() => this.tick(), delayMs);
     this.timer.unref();
   }
@@ -112,7 +114,10 @@ export class FrameStream {
     if (this.stopped || this.running !== undefined) return;
     this.running = this.follow().then(
       () => FOLLOW_MS,
-      () => RETRY_MS,
+      (cause: unknown) => {
+        if (this.lost !== undefined) this.fail(this.lost, cause);
+        return RETRY_MS;
+      },
     ).then((delay) => {
       this.running = undefined;
       const next = this.rerun ? 0 : delay;
@@ -136,8 +141,13 @@ export class FrameStream {
   private async open(window: StreamWindow, operation: EngineCall): Promise<void> {
     const driver = this.requireDriver();
     let source: Source | undefined;
-    const onFrame = (frame: StreamFrame | null): void => {
+    const onFrame = (frame: StreamFrame | StreamFailure | null): void => {
       if (frame === null || source === undefined || source.stopped || this.stopped) return;
+      if ('error' in frame) {
+        this.ended(source, frame.error);
+        return;
+      }
+      this.lost = undefined;
       const data = new Uint8Array(frame.data.buffer, frame.data.byteOffset, frame.data.byteLength);
       this.options.onFrame({ data, mediaType: 'image/jpeg', width: frame.width, height: frame.height, scale: frame.scale, timestamp: frame.timestamp });
     };
@@ -154,6 +164,29 @@ export class FrameStream {
       this.release(source);
       throw translate(cause, 'start frames', false);
     }
+  }
+
+  private ended(source: Source, error: string): void {
+    source.stopped = true;
+    if (this.lost !== undefined) {
+      this.fail(error);
+      return;
+    }
+    this.lost = error;
+    this.refresh();
+  }
+
+  private fail(error: string, restart?: unknown): void {
+    this.lost = undefined;
+    if (this.stopped) return;
+    this.failed = true;
+    clearTimeout(this.timer);
+    const source = this.source;
+    this.source = undefined;
+    if (source !== undefined) this.release(source);
+    const cause = restart === undefined ? undefined : translate(restart, 'restart frames', false);
+    const message = cause === undefined ? `live frames stopped: ${error}` : `live frames stopped: ${error}; restarting them failed: ${cause.message}`;
+    this.options.onError?.(new EngineError('ENGINE_FAILURE', message, { retryable: false, ...(cause === undefined ? {} : { cause }) }));
   }
 
   private async close(source: Source, operation: Pick<EngineCall, 'signal' | 'timeoutMs'>): Promise<void> {

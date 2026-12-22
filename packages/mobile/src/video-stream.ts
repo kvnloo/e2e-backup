@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import { createAnnexBParser, EngineError, raceAbort, type EngineVideoStreamOptions } from '@e2e-dev/core/engine';
-import { collect, hostTools, killRemote, settleWithin, spawned, terminate, type FrameTools, type LocalDevice } from './frame-stream.ts';
+import { closed, collect, hostTools, killRemote, settleWithin, spawned, terminate, type FrameTools, type LocalDevice } from './frame-stream.ts';
 
 export interface VideoSource {
   local(): LocalDevice | undefined;
@@ -10,7 +10,7 @@ export interface VideoSource {
 const MIN_RECORD_RUN_MS = 5_000;
 const QUERY_MS = 5_000;
 const STOP_TASKS_MS = 2_000;
-const DEFAULT_BITRATE = 4_000_000;
+const DEFAULT_BITRATE = 1_500_000;
 const IDLE_FLUSH_MS = 250;
 
 export class VideoStream {
@@ -54,6 +54,7 @@ interface Recording {
   readonly serial: string;
   readonly command: string;
   readonly logicalLongSide: number;
+  readonly pixelUnits: boolean;
 }
 
 class VideoRun {
@@ -156,12 +157,23 @@ class VideoRun {
     return { width: rotated ? natural.height : natural.width, height: rotated ? natural.width : natural.height, density: Number(density[1]) };
   }
 
+  private async restart(target: Recording, cleared: boolean): Promise<void> {
+    const display = await this.display(target.adb, target.serial);
+    if (display === undefined) return;
+    const next = recording(target.adb, target.serial, display, this.options, target.pixelUnits);
+    if (!cleared && (next.command !== target.command || next.logicalLongSide !== target.logicalLongSide)) this.options.onClear?.();
+    await this.record(next);
+  }
+
   private async record(target: Recording): Promise<void> {
     if (this.stopped) return;
     const startedAt = Date.now();
     const child = this.spawn(target.adb, ['-s', target.serial, 'exec-out', target.command]);
     let pushed = 0;
     let broken = false;
+    let flushedIdle = false;
+    let probe = Buffer.alloc(0);
+    let truncated = false;
     const parser = createAnnexBParser({
       onChunk: (chunk) => {
         if (this.stopped || this.failure !== undefined) return;
@@ -190,11 +202,28 @@ class VideoRun {
     void ready.catch(() => undefined);
     let header: Buffer | undefined = Buffer.alloc(0);
     const feed = (bytes: Buffer): void => {
+      if (truncated) return;
       clearTimeout(idle);
+      if (flushedIdle) {
+        probe = Buffer.concat([probe, bytes]);
+        const opens = opensNal(probe);
+        if (opens === false) {
+          truncated = true;
+          this.options.onClear?.();
+          void terminate(child);
+          return;
+        }
+        if (opens === true) {
+          flushedIdle = false;
+          probe = Buffer.alloc(0);
+        }
+      }
       guarded(() => parser.push(bytes, Date.now()));
       idle = setTimeout(() => {
         idle = undefined;
-        if (!this.stopped) guarded(() => parser.flush());
+        if (this.stopped) return;
+        flushedIdle = true;
+        guarded(() => parser.flush());
       }, IDLE_FLUSH_MS);
     };
     child.stdout?.on('data', (chunk: Buffer) => {
@@ -215,15 +244,15 @@ class VideoRun {
     this.task(
       closed(child).then(({ code }) => {
         clearTimeout(idle);
-        guarded(() => parser.flush());
+        if (!truncated) guarded(() => parser.flush());
         void this.killRemote();
         if (header !== undefined) {
           refuse(new EngineError('ENGINE_FAILURE', `adb exec-out screenrecord on ${target.serial} exited before it started`, { retryable: false }));
           return;
         }
         if (this.stopped || this.failure !== undefined) return;
-        if (code === 0 && pushed > 0 && Date.now() - startedAt >= MIN_RECORD_RUN_MS) {
-          void this.record(target).catch((cause: unknown) => this.fail(cause));
+        if (truncated || (code === 0 && pushed > 0 && Date.now() - startedAt >= MIN_RECORD_RUN_MS)) {
+          void this.restart(target, truncated).catch((cause: unknown) => this.fail(cause));
           return;
         }
         this.fail(new EngineError('ENGINE_FAILURE', `screenrecord on ${target.serial} ended (exit ${String(code)}) after ${String(pushed)} video chunks`, { retryable: false }));
@@ -250,16 +279,16 @@ function recording(adb: string, serial: string, display: Display, { bitrate, max
   const logicalLongSide = pixelUnits ? long : long / (display.density / 160);
   const args = ['--output-format=h264', `--bit-rate=${String(Math.max(1, Math.round(bitrate ?? DEFAULT_BITRATE)))}`];
   if (size !== undefined) args.push(`--size=${String(size.width)}x${String(size.height)}`);
-  return { adb, serial, command: `echo $$; exec screenrecord ${args.join(' ')} -`, logicalLongSide };
+  return { adb, serial, command: `echo $$; exec screenrecord ${args.join(' ')} -`, logicalLongSide, pixelUnits };
+}
+
+function opensNal(bytes: Uint8Array): boolean | undefined {
+  for (let at = 0; at < bytes.length && at < 4; at += 1) {
+    if (bytes[at] !== 0) return bytes[at] === 1 && at >= 2;
+  }
+  return bytes.length >= 4 ? false : undefined;
 }
 
 function even(value: number): number {
   return Math.max(2, Math.floor(value / 2) * 2);
-}
-
-function closed(child: ChildProcess): Promise<{ readonly code: number | null }> {
-  return new Promise((resolve) => {
-    child.once('close', (code: number | null) => resolve({ code }));
-    child.once('error', () => resolve({ code: null }));
-  });
 }

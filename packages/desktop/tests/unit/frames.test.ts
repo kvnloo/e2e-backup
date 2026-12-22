@@ -113,6 +113,36 @@ describe('DesktopSurface: live frames', () => {
     expect(fake.streamedWindows()).toEqual([]);
   });
 
+  it('restarts a stream the window server stops, and reports it to onError when it stops again before a frame or cannot restart', async () => {
+    const { surface, fake } = await launched([MAIN], {
+      startFrameStream: [ok({ stream_id: 1 }), ok({ stream_id: 2 }), ok({ stream_id: 3 }), failure('PERM_DENIED', 'not_delivered', 'streaming needs Screen Recording permission')],
+    });
+    const errors: unknown[] = [];
+    const frames: EngineFrame[] = [];
+    await surface.startFrames({ onFrame: (frame) => frames.push(frame), onError: (cause) => errors.push(cause) }, operation());
+
+    fake.failStream('101', 'the window server stopped the frame stream: the window closed');
+    await vi.waitFor(() => expect(fake.of('startFrameStream')).toHaveLength(2), { timeout: 1_000 });
+    await vi.waitFor(() => expect(fake.frameStreams.has(2)).toBe(true), { timeout: 1_000 });
+    expect(fake.of('stopFrameStream').map((call) => call.args[0])).toEqual([1]);
+    fake.failStream('101', 'the window server stopped the frame stream: stopped again');
+    await vi.waitFor(() => expect(errors).toHaveLength(1), { timeout: 1_000 });
+    expect(errors[0]).toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('stopped again') });
+    await vi.waitFor(() => expect(fake.streamedWindows()).toEqual([]), { timeout: 1_000 });
+    await surface.stopFrames(operation());
+
+    errors.length = 0;
+    await surface.startFrames({ onFrame: (frame) => frames.push(frame), onError: (cause) => errors.push(cause) }, operation());
+    fake.pushFrame('101');
+    expect(frames).toHaveLength(1);
+    fake.failStream('101', 'the window server stopped the frame stream: permission revoked');
+    await vi.waitFor(() => expect(errors).toHaveLength(1), { timeout: 3_000 });
+    expect(errors[0]).toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('Screen Recording') });
+    expect(fake.streamedWindows()).toEqual([]);
+    await surface.stopFrames(operation());
+    expect(fake.of('startFrameStream')).toHaveLength(4);
+  });
+
   it('stops streaming when the app quits, streams the app opened again, and stops when the handle closes', async () => {
     const { surface, fake } = await launched([MAIN]);
     await surface.startFrames({ onFrame: () => undefined }, operation());

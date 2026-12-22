@@ -340,6 +340,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     supported: () => declared.streamVideo || declared.streamFrames,
     start: (videoOptions, call) => (declared.streamVideo ? startVideoStreamRaw(call, videoOptions) : encoder.start(videoOptions, call)),
     stop: (call) => (declared.streamVideo ? stopVideoStreamRaw(call) : encoder.stop(call)),
+    restartOnClear: () => declared.streamVideo,
   });
   const clearLive = (): void => {
     frames.clear();
