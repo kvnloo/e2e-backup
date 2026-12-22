@@ -37,7 +37,7 @@ import {
 } from '@e2e-dev/core/engine';
 import { obj } from './objects.ts';
 import type { MobileAppDeclaration } from './app.ts';
-import { appNotInstalled, daemonRequestSent, densityUnknown, isAppNotRunning, isDensityUnknown, isIncompleteAndroidCapture, isNoActiveRecording, isNoSession, isSessionAlreadyActive, isSnapshotPresentationFailure, isUnreadableCapture, ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING, refusedSwipePath, runCommand, staleOr, translateError } from './errors.ts';
+import { appNotInstalled, daemonRequestSent, densityUnknown, dismissalRefused, isAppNotRunning, isDensityUnknown, isIncompleteAndroidCapture, isNoActiveRecording, isNoSession, isSessionAlreadyActive, isSnapshotPresentationFailure, isUnreadableCapture, ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING, refusedSwipePath, runCommand, staleOr, translateError } from './errors.ts';
 import { pointerInteraction, DEFAULT_LONG_PRESS_MS, MAX_TAP_COUNT } from './actions.ts';
 import { resolveExpression } from './locate.ts';
 import { stopProviderRecording, type ProviderRecording } from './provider-recording.ts';
@@ -2355,11 +2355,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const before = this.latestScreen;
     const dispatch: DismissalInput = (run) => input.attempt(
       () => this.command('keyboard.dismiss', run, signal),
-      (error) => {
-        if (error instanceof EngineError && (error.code === 'CANCELLED' || error.code === 'ACTION_MAY_HAVE_COMMITTED')) return false;
-        if (signal.aborted && error instanceof EngineError && error.code === 'OPERATION_TIMEOUT') return false;
-        return daemonRequestSent(error) !== true;
-      },
+      (error) => dismissalRefused(error, signal),
     );
     try {
       try {

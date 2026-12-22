@@ -654,11 +654,20 @@ describe('context device members', () => {
       h.fake.respond('interactions.pan', unreadReply);
       await expect(keyboardOn(h.handle).dismiss()).rejects.toMatchObject(uncertainDismissal);
       h.fake.respond('interactions.pan', () => {
-        throw new AppError('COMMAND_FAILED', 'daemon unavailable', { daemonRequestSent: false });
+        throw new AppError('COMMAND_FAILED', 'Invalid runner response', { text: '{' });
       });
       await expect(keyboardOn(h.handle).dismiss()).rejects.toMatchObject({
-        code: 'ENGINE_FAILURE', cause: { code: 'COMMAND_FAILED' },
+        code: 'ENGINE_FAILURE', cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
       });
+      for (const refusal of [
+        new AppError('COMMAND_FAILED', 'daemon unavailable', { daemonRequestSent: false }),
+        new AppError('COMMAND_FAILED', 'runner busy', { runnerErrorCode: 'RUNNER_BUSY', dispatched: 'no' }),
+      ]) {
+        h.fake.respond('interactions.pan', () => { throw refusal; });
+        await expect(keyboardOn(h.handle).dismiss()).rejects.toMatchObject({
+          code: 'ENGINE_FAILURE', cause: { code: 'COMMAND_FAILED' },
+        });
+      }
     });
 
     it('starts only inside a scroll view when the screen has one', async () => {

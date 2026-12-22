@@ -240,6 +240,17 @@ export function daemonRequestSent(error: unknown): boolean | undefined {
   return dispatched === 'unknown' || (typeof reason === 'string' && UNREAD_REPLY_REASONS.has(reason)) ? true : undefined;
 }
 
+export function dismissalRefused(error: unknown, signal: AbortSignal): boolean {
+  if (error instanceof EngineError && (error.code === 'CANCELLED' || error.code === 'ACTION_MAY_HAVE_COMMITTED')) return false;
+  if (signal.aborted && error instanceof EngineError && error.code === 'OPERATION_TIMEOUT') return false;
+  const sent = daemonRequestSent(error);
+  if (sent !== undefined) return !sent;
+  if (error instanceof EngineError && error.code === 'ENGINE_FAILURE') {
+    return details(error.cause).dispatched === 'no' || isDaemonUnavailable(error);
+  }
+  return true;
+}
+
 export function isNoActiveRecording(error: unknown): boolean {
   if (!(error instanceof Error) || !isAgentDeviceError(error.cause)) return false;
   const { code, message: text } = normalizeAgentDeviceError(error.cause);
