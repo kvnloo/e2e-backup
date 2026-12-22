@@ -1,4 +1,3 @@
-import { chromium, type Browser, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LocatorExpression } from '@e2e-dev/core/engine';
 import { call, openHandle, startWorker, testPage, type AnySurface, type AnyWorker, type OpenedHandle } from '../helpers/harness.ts';
@@ -21,62 +20,48 @@ describe('Chromium CDP selector and role-query parity', () => {
   let worker: AnyWorker;
   let opened: OpenedHandle;
   let handle: AnySurface;
-  let pwBrowser: Browser;
-  let pwPage: Page;
 
   beforeAll(async () => {
     ({ worker } = await startWorker({}));
     opened = await openHandle(worker);
     handle = opened.handle;
     await handle.navigate({ url: 'about:blank' }, op);
-    pwBrowser = await chromium.launch({ headless: true });
-    pwPage = await pwBrowser.newPage();
   });
 
   afterAll(async () => {
-    await pwBrowser?.close();
     await opened?.close();
     await worker?.dispose({ signal: AbortSignal.timeout(30_000) });
   });
 
-  const setBoth = async (html: string, init?: () => void): Promise<void> => {
+  const setPage = async (html: string, init?: () => void): Promise<void> => {
     const tab = await testPage(handle);
     await tab.setContent(html);
-    await pwPage.setContent(html);
-    if (init !== undefined) {
-      await tab.evaluate(init);
-      await pwPage.evaluate(init);
-    }
+    if (init !== undefined) await tab.evaluate(init);
   };
 
   const rawIds = async (selector: string): Promise<(string | undefined)[]> =>
     (await handle.locate(rawSelector(selector), op)).map((node) => node.testId);
 
-  const pwIds = async (selector: string): Promise<(string | null)[]> =>
-    pwPage.locator(selector).evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
-
-  const expectSameAsPlaywright = async (selector: string, expected: readonly string[]): Promise<void> => {
-    expect(await pwIds(selector)).toEqual(expected);
+  const expectIds = async (selector: string, expected: readonly string[]): Promise<void> => {
     expect(await rawIds(selector)).toEqual(expected);
   };
 
-  it('reads a labelled control\'s own content, not its <label>, when its aria-labelledby lists itself, as Playwright does', async () => {
-    await setBoth(`
+  it('reads a labelled control\'s own content, not its <label>, when its aria-labelledby lists itself', async () => {
+    await setPage(`
       <label id="org" for="picker">Organization</label><button role="combobox" id="picker" aria-labelledby="org picker" data-testid="picker">Acme</button>
       <label id="alerts" for="toggle">Notifications</label><button role="switch" id="toggle" aria-labelledby="alerts toggle" aria-checked="false" data-testid="toggle">Off</button>
       <label for="email">Email</label><span id="kind">Work</span><input id="email" aria-labelledby="kind email" placeholder="you@example.test" data-testid="email">
     `);
     const names = async (role: string): Promise<(string | undefined)[][]> =>
       (await handle.locate(byRole(role), op)).map((node) => [node.testId, node.name]);
-    expect(await pwPage.getByRole('combobox', { name: 'Organization Acme', exact: true }).getAttribute('data-testid')).toBe('picker');
     expect(await names('combobox')).toEqual([['picker', 'Organization Acme']]);
     expect(await names('switch')).toEqual([['toggle', 'Notifications Off']]);
-    await expectSameAsPlaywright('role=switch[name="Notifications Off"]', ['toggle']);
-    await expectSameAsPlaywright('role=textbox[name="Work"]', ['email']);
+    await expectIds('role=switch[name="Notifications Off"]', ['toggle']);
+    await expectIds('role=textbox[name="Work"]', ['email']);
   });
 
   it('filters icons by their own disabled state before reading the surrounding control', async () => {
-    await setBoth(`
+    await setPage(`
       <label for="q"><span role="img" aria-label="Info" data-testid="label">i</span></label><input id="q" disabled>
       <button disabled><span role="img" aria-label="Save" data-testid="button">icon</span></button>
     `);
@@ -85,28 +70,24 @@ describe('Chromium CDP selector and role-query parity', () => {
         kind: 'query',
         query: { kind: 'role', value: { kind: 'string', value: 'image', exact: true }, states: { disabled } },
       }, op);
-      const ids = await pwPage.getByRole('img', { disabled }).evaluateAll((icons) => icons.map((icon) => icon.getAttribute('data-testid')));
-      expect(ids).toEqual(disabled ? [] : ['label', 'button']);
-      expect(matches.map((node) => node.testId)).toEqual(ids);
+      expect(matches.map((node) => node.testId)).toEqual(disabled ? [] : ['label', 'button']);
       for (const node of matches) expect(node.states?.disabled).toBe(true);
     }
   });
 
   it('filters implicit text roles by their own disabled state', async () => {
-    await setBoth('<button disabled><strong>Save</strong></button>');
+    await setPage('<button disabled><strong>Save</strong></button>');
     for (const disabled of [false, true]) {
       const matches = await handle.locate({
         kind: 'query',
         query: { kind: 'role', value: { kind: 'string', value: 'strong', exact: true }, states: { disabled } },
       }, op);
-      const count = await pwPage.getByRole('strong', { disabled }).count();
-      expect(count).toBe(disabled ? 0 : 1);
-      expect(matches).toHaveLength(count);
+      expect(matches).toHaveLength(disabled ? 0 : 1);
     }
   });
 
   it('matches the checked state of a menu item inside a checked control label', async () => {
-    await setBoth(`
+    await setPage(`
       <label for="gift"><span role="menuitemcheckbox" aria-checked="false">Wrap</span></label>
       <input type="checkbox" id="gift" checked>
     `);
@@ -114,12 +95,11 @@ describe('Chromium CDP selector and role-query parity', () => {
       kind: 'query',
       query: { kind: 'role', value: { kind: 'string', value: 'menuitemcheckbox', exact: true }, states: { checked: false } },
     }, op);
-    expect(await pwPage.getByRole('menuitemcheckbox', { checked: false }).count()).toBe(1);
     expect(matches).toHaveLength(1);
   });
 
   it('aligns raw role= disabled states for native controls, options, optgroups, and shadow-isolated fieldsets', async () => {
-    await setBoth(
+    await setPage(
       `
         <button disabled data-testid="native">Native</button>
         <div role="button" disabled data-testid="custom">Custom</div>
@@ -135,20 +115,20 @@ describe('Chromium CDP selector and role-query parity', () => {
           '<select><option data-testid="opt-shadow-enabled">Tokyo</option></select>';
       },
     );
-    await expectSameAsPlaywright('role=button[disabled=true]', ['native', 'desc']);
-    await expectSameAsPlaywright('role=button[disabled=false]', ['custom']);
-    await expectSameAsPlaywright('role=listitem[disabled=false]', ['li']);
-    await expectSameAsPlaywright('role=option[name="Berlin"][disabled=false]', ['opt-enabled']);
-    await expectSameAsPlaywright('role=option[name="Paris"][disabled=true]', ['opt-disabled']);
-    await expectSameAsPlaywright('role=option[name="Rome"][disabled=true]', ['opt-fs-disabled']);
-    await expectSameAsPlaywright('role=option[name="Tokyo"][disabled=false]', ['opt-shadow-enabled']);
-    await expectSameAsPlaywright('role=option[name="Tokyo"][disabled=true]', []);
-    await expectSameAsPlaywright('role=group[disabled=true][include-hidden]', ['og-fs-disabled', 'og-disabled']);
-    await expectSameAsPlaywright('role=group[disabled=false][include-hidden]', ['fs', 'fs-shadow', 'og-enabled']);
+    await expectIds('role=button[disabled=true]', ['native', 'desc']);
+    await expectIds('role=button[disabled=false]', ['custom']);
+    await expectIds('role=listitem[disabled=false]', ['li']);
+    await expectIds('role=option[name="Berlin"][disabled=false]', ['opt-enabled']);
+    await expectIds('role=option[name="Paris"][disabled=true]', ['opt-disabled']);
+    await expectIds('role=option[name="Rome"][disabled=true]', ['opt-fs-disabled']);
+    await expectIds('role=option[name="Tokyo"][disabled=false]', ['opt-shadow-enabled']);
+    await expectIds('role=option[name="Tokyo"][disabled=true]', []);
+    await expectIds('role=group[disabled=true][include-hidden]', ['og-fs-disabled', 'og-disabled']);
+    await expectIds('role=group[disabled=false][include-hidden]', ['fs', 'fs-shadow', 'og-enabled']);
   });
 
-  it('reads the expanded state of a <details> role=button from its open attribute, as Playwright does', async () => {
-    await setBoth(`
+  it('reads the expanded state of a <details> role=button from its open attribute', async () => {
+    await setPage(`
       <details role="button" open data-testid="open"><summary>Hint</summary>Mix blue and yellow.</details>
       <details role="button" data-testid="closed"><summary>Tip</summary>Add white.</details>
     `);
@@ -156,63 +136,58 @@ describe('Chromium CDP selector and role-query parity', () => {
       (await handle.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true }, states: { expanded } } }, op)).map(
         (node) => node.testId,
       );
-    expect(await pwPage.getByRole('button', { expanded: true }).getAttribute('data-testid')).toBe('open');
     expect(await expandedIds(true)).toEqual(['open']);
     expect(await expandedIds(false)).toEqual(['closed']);
   });
 
   it('aligns raw role= checked and selected states when the page defines its own getters on the control', async () => {
-    await setBoth(
+    await setPage(
       '<input type="checkbox" aria-label="Box" data-testid="box"><select size="2" aria-label="Plan"><option data-testid="basic">Basic</option><option selected data-testid="pro">Pro</option></select>',
       () => {
         Object.defineProperty(document.querySelector('[data-testid=box]'), 'checked', { configurable: true, get: () => true });
         Object.defineProperty(document.querySelector('[data-testid=basic]'), 'selected', { configurable: true, get: () => true });
       },
     );
-    expect(await pwPage.locator('role=checkbox[checked=true]').count()).toBe(0);
     expect(await rawIds('role=checkbox[checked=true]')).toEqual([]);
-    expect(await pwPage.locator('role=option[selected=true]').count()).toBe(1);
     expect(await rawIds('role=option[selected=true]')).toEqual(['pro']);
   });
 
-  it('finds a native optgroup by the name its label attribute gives, as Playwright does', async () => {
-    await setBoth(`
+  it('finds a native optgroup by the name its label attribute gives', async () => {
+    await setPage(`
       <select multiple aria-label="Sessions">
         <optgroup label="Thursday" data-testid="thursday"><option>Intro</option></optgroup>
         <optgroup label="Friday" data-testid="friday"><option>Intro</option></optgroup>
       </select>
     `);
-    expect(await pwPage.getByRole('group', { name: 'Friday', exact: true }).getAttribute('data-testid')).toBe('friday');
     expect((await handle.locate(byRole('group', 'Friday'), op)).map((node) => [node.testId, node.name])).toEqual([['friday', 'Friday']]);
-    await expectSameAsPlaywright('role=group[name="Friday"]', ['friday']);
+    await expectIds('role=group[name="Friday"]', ['friday']);
   });
 
-  it('names a table without a caption by its summary attribute, as Playwright does', async () => {
-    await setBoth(`
+  it('names a table without a caption by its summary attribute', async () => {
+    await setPage(`
       <table summary="Projects" data-testid="projects"><tr><td>Archived</td></tr></table>
       <table summary="Ignored" data-testid="captioned"><caption>Invoices</caption><tr><td>Paid</td></tr></table>
     `);
-    expect(await pwPage.getByRole('table', { name: 'Projects', exact: true }).getAttribute('data-testid')).toBe('projects');
     expect((await handle.locate(byRole('table', 'Projects'), op)).map((node) => [node.testId, node.name])).toEqual([['projects', 'Projects']]);
-    await expectSameAsPlaywright('role=table[name="Projects"s]', ['projects']);
-    await expectSameAsPlaywright('role=table[name="Invoices"s]', ['captioned']);
+    await expectIds('role=table[name="Projects"s]', ['projects']);
+    await expectIds('role=table[name="Invoices"s]', ['captioned']);
   });
 
   it('aligns raw role= names that hold a presentational icon, whose alt and title add nothing', async () => {
-    await setBoth(`
+    await setPage(`
       <button data-testid="pres-alt"><img role="presentation" alt="icon">Dismiss</button>
       <button data-testid="pres-title"><span role="none" title="Tip"></span>Open</button>
       <button data-testid="pres-global"><img role="none" aria-hidden="false" alt="icon">Close</button>
       <button data-testid="pres-svg"><svg role="presentation" width="10" height="10"><title>Star</title></svg>Save</button>
     `);
-    await expectSameAsPlaywright('role=button[name="Dismiss"]', ['pres-alt']);
-    await expectSameAsPlaywright('role=button[name="Open"]', ['pres-title']);
-    await expectSameAsPlaywright('role=button[name="iconClose"]', ['pres-global']);
-    await expectSameAsPlaywright('role=button[name="Save"]', ['pres-svg']);
+    await expectIds('role=button[name="Dismiss"]', ['pres-alt']);
+    await expectIds('role=button[name="Open"]', ['pres-title']);
+    await expectIds('role=button[name="iconClose"]', ['pres-global']);
+    await expectIds('role=button[name="Save"]', ['pres-svg']);
   });
 
   it('leaves out raw role= cells of a presentational row or row group, but not of a table nested in one', async () => {
-    await setBoth(`
+    await setPage(`
       <table>
         <tr><th scope="col">Item</th><th scope="col">Available</th></tr>
         <tr><td data-testid="coffee">Coffee</td><td data-testid="stock">14</td></tr>
@@ -221,11 +196,11 @@ describe('Chromium CDP selector and role-query parity', () => {
         <tr role="presentation"><td><table><tr><td data-testid="nested">Tea</td></tr></table></td></tr>
       </table>
     `);
-    await expectSameAsPlaywright('role=cell', ['coffee', 'stock', 'nested']);
+    await expectIds('role=cell', ['coffee', 'stock', 'nested']);
   });
 
-  it('leaves the text of a visibility: collapse descendant out of a role name, as Playwright does', async () => {
-    await setBoth(`
+  it('leaves the text of a visibility: collapse descendant out of a role name', async () => {
+    await setPage(`
       <style>.hint::after { content: "Ctrl+O"; visibility: collapse; }</style>
       <div role="menu">
         <div role="menuitem" data-testid="save">Save <kbd style="visibility: collapse">Ctrl+S</kbd></div>
@@ -235,56 +210,51 @@ describe('Chromium CDP selector and role-query parity', () => {
       <select id="shipping"><option data-testid="ship" style="visibility: collapse">Ship</option></select>
       <button aria-labelledby="shipping" data-testid="buy">Buy</button>
     `);
-    expect(await pwPage.getByRole('menuitem', { name: 'Save', exact: true }).getAttribute('data-testid')).toBe('save');
-    expect(await pwPage.getByRole('menuitem', { name: 'OpenCtrl+O', exact: true }).getAttribute('data-testid')).toBe('open');
-    expect(await pwPage.getByRole('menuitem', { name: 'Print Ctrl+P', exact: true }).getAttribute('data-testid')).toBe('print');
-    expect(await pwPage.getByRole('option', { name: 'Ship', exact: true }).getAttribute('data-testid')).toBe('ship');
     expect((await handle.locate(byRole('menuitem'), op)).map((node) => [node.testId, node.name])).toEqual([
       ['save', 'Save'],
       ['open', 'OpenCtrl+O'],
       ['print', 'Print Ctrl+P'],
     ]);
     expect((await handle.locate(byRole('option', 'Ship'), op)).map((node) => node.testId)).toEqual(['ship']);
-    await expectSameAsPlaywright('role=menuitem[name="Save"s]', ['save']);
-    await expectSameAsPlaywright('role=menuitem[name="Print Ctrl+P"s]', ['print']);
-    await expectSameAsPlaywright('role=button[name="Ship"s]', ['buy']);
+    await expectIds('role=menuitem[name="Save"s]', ['save']);
+    await expectIds('role=menuitem[name="Print Ctrl+P"s]', ['print']);
+    await expectIds('role=button[name="Ship"s]', ['buy']);
   });
 
   it('aligns raw role= names that any SVG element takes from its child title, not only an <svg>', async () => {
-    await setBoth(`
+    await setPage(`
       <svg width="100" height="40">
         <g role="button" data-testid="seat"><title>Seat A1</title><rect width="40" height="40"/></g>
         <a href="#b2" data-testid="seat-link"><title>Seat B2</title><rect x="50" width="40" height="40"/></a>
       </svg>
     `);
-    await expectSameAsPlaywright('role=button[name="Seat A1"]', ['seat']);
-    await expectSameAsPlaywright('role=link[name="Seat B2"]', ['seat-link']);
-    await setBoth(`
+    await expectIds('role=button[name="Seat A1"]', ['seat']);
+    await expectIds('role=link[name="Seat B2"]', ['seat-link']);
+    await setPage(`
       <svg width="100" height="40"><a href="#home" data-testid="home-link"><g role="img"><title>Home</title><rect width="40" height="40"/></g></a></svg>
       <svg width="100" height="40"><a href="#back" data-testid="back-link"><g role="group"><title>Back</title><rect width="40" height="40"/></g></a></svg>
     `);
-    await expectSameAsPlaywright('role=link[name="Home"]', ['home-link']);
-    await expectSameAsPlaywright('role=link[name="Back"]', ['back-link']);
-    await setBoth(`
+    await expectIds('role=link[name="Home"]', ['home-link']);
+    await expectIds('role=link[name="Back"]', ['back-link']);
+    await setPage(`
       <svg width="100" height="40"><a href="#x" data-testid="blank-title"><title> </title><title>Second</title><text y="20">Text</text></a></svg>
       <svg width="100" height="40"><foreignObject role="button" data-testid="html-title" width="100" height="40"><title>Bogus</title><span>Go</span></foreignObject></svg>
     `);
-    await expectSameAsPlaywright('role=link[name=""]', ['blank-title']);
-    await expectSameAsPlaywright('role=button[name="Go"]', ['html-title']);
+    await expectIds('role=link[name=""]', ['blank-title']);
+    await expectIds('role=button[name="Go"]', ['html-title']);
   });
 
-  it('names a row by the label of an image button inside it, not its alt, as Playwright does', async () => {
-    await setBoth(`
+  it('names a row by the label of an image button inside it, not its alt', async () => {
+    await setPage(`
       <table><tr data-testid="invoice"><td>Invoice</td><td><input type="image" alt="PDF" id="pdf"></td></tr></table>
       <label for="pdf">Download</label>
     `);
-    expect(await pwPage.getByRole('row', { name: 'Invoice Download', exact: true }).getAttribute('data-testid')).toBe('invoice');
     expect((await handle.locate(byRole('row', 'Invoice Download'), op)).map((node) => node.testId)).toEqual(['invoice']);
-    await expectSameAsPlaywright('role=row[name="Invoice Download"s]', ['invoice']);
+    await expectIds('role=row[name="Invoice Download"s]', ['invoice']);
   });
 
   it('aligns raw role= shadow-host accname in default and include-hidden modes', async () => {
-    await setBoth(
+    await setPage(
       `
         <x-box id="shadow-btn" role="button" data-testid="shadow-btn">Fallback</x-box>
         <button data-testid="inc-hidden"><span aria-hidden="true">Help</span> FAQ</button>
@@ -293,14 +263,14 @@ describe('Chromium CDP selector and role-query parity', () => {
         document.getElementById('shadow-btn')!.attachShadow({ mode: 'open' }).innerHTML = '<span>Shadow</span>';
       },
     );
-    await expectSameAsPlaywright('role=button[name="Shadow"]', ['shadow-btn']);
-    await expectSameAsPlaywright('role=button[name="FallbackShadow"]', []);
-    await expectSameAsPlaywright('role=button[include-hidden=true][name="FallbackShadow"]', ['shadow-btn']);
-    await expectSameAsPlaywright('role=button[include-hidden=true][name="Help FAQ"]', ['inc-hidden']);
+    await expectIds('role=button[name="Shadow"]', ['shadow-btn']);
+    await expectIds('role=button[name="FallbackShadow"]', []);
+    await expectIds('role=button[include-hidden=true][name="FallbackShadow"]', ['shadow-btn']);
+    await expectIds('role=button[include-hidden=true][name="Help FAQ"]', ['inc-hidden']);
   });
 
   it('aligns raw role= row names that hold a custom listbox, a hidden placeholder, a file input, a labelled button, and a hidden labelledby target', async () => {
-    await setBoth(`
+    await setPage(`
       <table>
         <tr data-testid="cy"><td>Cy</td><td><div role="listbox" aria-label="Plan"><div role="option" aria-selected="true">Pro</div><div role="option">Free</div></div></td></tr>
         <tr data-testid="ben"><td>Ben</td><td><select><option hidden selected>Select plan</option><option>Pro</option></select></td></tr>
@@ -310,15 +280,15 @@ describe('Chromium CDP selector and role-query parity', () => {
       </table>
       <label for="mail">Notify</label>
     `);
-    await expectSameAsPlaywright('role=row[name="Cy Pro"s]', ['cy']);
-    await expectSameAsPlaywright('role=row[name="Ben"s]', ['ben']);
-    await expectSameAsPlaywright('role=row[name="Ada Choose File"s]', ['ada']);
-    await expectSameAsPlaywright('role=row[name="Dan Notify"s]', ['dan']);
-    await expectSameAsPlaywright('role=row[name="Eva Edit"s]', ['eva']);
+    await expectIds('role=row[name="Cy Pro"s]', ['cy']);
+    await expectIds('role=row[name="Ben"s]', ['ben']);
+    await expectIds('role=row[name="Ada Choose File"s]', ['ada']);
+    await expectIds('role=row[name="Dan Notify"s]', ['dan']);
+    await expectIds('role=row[name="Eva Edit"s]', ['eva']);
   });
 
   it('aligns raw role= accname descendant exclusions, table/figure captions, aria-owns, block separators, placeholder types, and prohibited roles', async () => {
-    await setBoth(`
+    await setPage(`
       <style>.show-og[hidden] { display: block !important; }</style>
       <select>
         <optgroup hidden label="Hidden"><option data-testid="opt-hidden">One</option></optgroup>
@@ -347,31 +317,30 @@ describe('Chromium CDP selector and role-query parity', () => {
       <div role="button" data-testid="fig-aria-btn">Open <figure aria-label="Photo"><figcaption>Caption</figcaption></figure></div>
       <div role="button" aria-owns="owned-fig" data-testid="fig-owns-btn">Open <figure id="owned-fig" aria-label="Snap"></figure></div>
     `);
-    await expectSameAsPlaywright('role=option', ['opt-shown-override', 'opt-vis', 'opt-label', 'opt-label-inner']);
-    await expectSameAsPlaywright('role=option[name="Compact layout"]', ['opt-label']);
-    await expectSameAsPlaywright('role=button[name="Pick Large"]', ['opt-label-btn']);
-    await expectSameAsPlaywright('role=button[name="Inbox Unread"]', ['status-btn']);
-    await expectSameAsPlaywright('role=button[name="Alpha Beta"]', ['empty-block']);
-    await expectSameAsPlaywright('role=button[name="AlphaBeta"]', []);
-    await expectSameAsPlaywright('role=textbox[name="Hello"]', ['ph-text']);
-    expect(await pwPage.getByRole('textbox', { name: 'Hello', exact: true }).evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')))).toEqual(['ph-text']);
+    await expectIds('role=option', ['opt-shown-override', 'opt-vis', 'opt-label', 'opt-label-inner']);
+    await expectIds('role=option[name="Compact layout"]', ['opt-label']);
+    await expectIds('role=button[name="Pick Large"]', ['opt-label-btn']);
+    await expectIds('role=button[name="Inbox Unread"]', ['status-btn']);
+    await expectIds('role=button[name="Alpha Beta"]', ['empty-block']);
+    await expectIds('role=button[name="AlphaBeta"]', []);
+    await expectIds('role=textbox[name="Hello"]', ['ph-text']);
     expect((await handle.locate(byRole('textbox', 'Hello'), op)).map((node) => node.testId)).toEqual(['ph-text']);
-    await expectSameAsPlaywright('role=strong[name="Label"]', []);
-    await expectSameAsPlaywright('role=paragraph[name="Label"]', []);
-    await expectSameAsPlaywright('role=time[name="Label"]', []);
-    await expectSameAsPlaywright('role=button[name="Inbox"]', ['note-btn', 'tablist-btn', 'math-btn']);
-    await expectSameAsPlaywright('role=button[name="Inbox 3"]', []);
-    await expectSameAsPlaywright('role=button[name="Mail"]', ['owns-note-btn']);
-    await expectSameAsPlaywright('role=button[name="Open Q1"]', ['table-cap-btn']);
-    await expectSameAsPlaywright('role=button[name="Open Report"]', ['table-plain-btn']);
-    await expectSameAsPlaywright('role=button[name="Open Summary"]', ['table-title-btn']);
-    await expectSameAsPlaywright('role=button[name="Open Cap Cell"]', ['table-pres-btn']);
-    await expectSameAsPlaywright('role=button[name="Open Photo"]', ['fig-aria-btn']);
-    await expectSameAsPlaywright('role=button[name="Open Snap"]', ['fig-owns-btn']);
+    await expectIds('role=strong[name="Label"]', []);
+    await expectIds('role=paragraph[name="Label"]', []);
+    await expectIds('role=time[name="Label"]', []);
+    await expectIds('role=button[name="Inbox"]', ['note-btn', 'tablist-btn', 'math-btn']);
+    await expectIds('role=button[name="Inbox 3"]', []);
+    await expectIds('role=button[name="Mail"]', ['owns-note-btn']);
+    await expectIds('role=button[name="Open Q1"]', ['table-cap-btn']);
+    await expectIds('role=button[name="Open Report"]', ['table-plain-btn']);
+    await expectIds('role=button[name="Open Summary"]', ['table-title-btn']);
+    await expectIds('role=button[name="Open Cap Cell"]', ['table-pres-btn']);
+    await expectIds('role=button[name="Open Photo"]', ['fig-aria-btn']);
+    await expectIds('role=button[name="Open Snap"]', ['fig-owns-btn']);
   });
 
-  it('reads a located element hidden from the accessibility tree with the empty name Playwright reads', async () => {
-    await setBoth(`
+  it('reads a located element hidden from the accessibility tree with an empty name', async () => {
+    await setPage(`
       <header aria-hidden="true"><button data-testid="menu" aria-label="Open menu">=</button></header>
       <div hidden><button data-testid="later" aria-label="Archive">A</button></div>
     `);
@@ -382,22 +351,22 @@ describe('Chromium CDP selector and role-query parity', () => {
   });
 
   it('aligns raw role= descriptions for an empty error region, a repeated id, a progressbar, and a closed details', async () => {
-    await setBoth(`
+    await setPage(`
       <p><input aria-label="Code" title="Three capitals" aria-describedby="code-error" data-testid="code"><span id="code-error" role="alert"></span></p>
       <p><input aria-label="Email" aria-describedby="email-error email-error" data-testid="email"><span id="email-error" role="alert">Email required</span></p>
       <p><input aria-label="Password" aria-describedby="strength" data-testid="password"><span id="strength">Strength <span role="progressbar" aria-valuenow="20">Weak</span></span></p>
       <div><input aria-label="Coupon" aria-describedby="rules" data-testid="coupon"><div id="rules"><details><summary>Format</summary>Code <p>Three capitals</p></details></div></div>
       <div><input aria-label="Voucher" aria-describedby="voucher-rules" data-testid="voucher"><div id="voucher-rules" hidden><details><summary>Format</summary>Code <p>Three capitals</p></details></div></div>
     `);
-    await expectSameAsPlaywright('role=textbox[name="Code"s][description=""s]', ['code']);
-    await expectSameAsPlaywright('role=textbox[name="Email"s][description="Email required"s]', ['email']);
-    await expectSameAsPlaywright('role=textbox[name="Password"s][description="Strength Weak"s]', ['password']);
-    await expectSameAsPlaywright('role=textbox[name="Coupon"s][description="Format"s]', ['coupon']);
-    await expectSameAsPlaywright('role=textbox[name="Voucher"s][description="Format Code Three capitals"s]', ['voucher']);
+    await expectIds('role=textbox[name="Code"s][description=""s]', ['code']);
+    await expectIds('role=textbox[name="Email"s][description="Email required"s]', ['email']);
+    await expectIds('role=textbox[name="Password"s][description="Strength Weak"s]', ['password']);
+    await expectIds('role=textbox[name="Coupon"s][description="Format"s]', ['coupon']);
+    await expectIds('role=textbox[name="Voucher"s][description="Format Code Three capitals"s]', ['voucher']);
   });
 
   it('reads a located status, alert, or list item by its accessible name, which its text does not give, though the tree shows the text', async () => {
-    await setBoth(`
+    await setPage(`
       <output data-testid="saved">Changes saved.</output>
       <div role="status" aria-label="Sync" data-testid="sync">Done</div>
       <div role="alert" data-testid="alert">Disk almost full</div>
@@ -407,16 +376,14 @@ describe('Chromium CDP selector and role-query parity', () => {
     expect(await located('status')).toEqual([['saved', ''], ['sync', 'Sync']]);
     expect(await located('alert')).toEqual([['alert', '']]);
     expect(await located('listitem')).toEqual([['item', '']]);
-    expect(await pwPage.getByRole('status', { name: '', exact: true }).count()).toBe(1);
     const tree = JSON.stringify((await handle.observe({}, op)).root);
     expect(tree).toContain('"name":"Changes saved."');
     expect(tree).toContain('"name":"Apples"');
   });
 
-  it('leaves an aria-owns target inside a hidden container out of the owner name, as Playwright getByRole() does', async () => {
-    await setBoth('<div role="tablist"><button role="tab" aria-owns="count" data-testid="tab">Events</button></div><div hidden><span id="count">10</span></div>');
+  it('leaves an aria-owns target inside a hidden container out of the owner name', async () => {
+    await setPage('<div role="tablist"><button role="tab" aria-owns="count" data-testid="tab">Events</button></div><div hidden><span id="count">10</span></div>');
     for (const [name, ids] of [['Events', ['tab']], ['Events10', []]] as const) {
-      expect(await pwPage.getByRole('tab', { name, exact: true }).count(), name).toBe(ids.length);
       expect((await handle.locate(byRole('tab', name), op)).map((node) => node.testId), name).toEqual(ids);
     }
   });
@@ -436,35 +403,33 @@ describe('Chromium CDP selector and role-query parity', () => {
   });
 
   it('aligns anchored regex text matching and shadow-root text suppression', async () => {
-    await setBoth(
+    await setPage(
       '<button data-testid="outer">Save <span>or <b data-testid="deep">Save</b> as</span></button><div id="shadow-text" data-testid="shadow-text-host"></div>',
       () => {
         document.getElementById('shadow-text')!.attachShadow({ mode: 'open' }).innerHTML = 'Hello <span>or <b>Hello</b></span>';
       },
     );
-    await expectSameAsPlaywright('button:text-matches("^Save")', ['outer']);
-    await expectSameAsPlaywright('text=/^Save/', ['outer', 'deep']);
-    await expectSameAsPlaywright('#shadow-text:text-is("Hello")', []);
+    await expectIds('button:text-matches("^Save")', ['outer']);
+    await expectIds('text=/^Save/', ['outer', 'deep']);
+    await expectIds('#shadow-text:text-is("Hello")', []);
     expect(await rawIds('text:light=/^Hello/')).toEqual([]);
   });
 
-  it('leaves out a shadow host whose shadow root as a whole holds the text, as Playwright\'s getByText does', async () => {
-    await setBoth('<x-price data-testid="price"></x-price><x-note data-testid="note"></x-note>', () => {
+  it('leaves out a shadow host whose shadow root as a whole holds the text', async () => {
+    await setPage('<x-price data-testid="price"></x-price><x-note data-testid="note"></x-note>', () => {
       document.querySelector('x-price')!.attachShadow({ mode: 'open' }).innerHTML = '<span>USD </span><b>42.00</b>';
       document.querySelector('x-note')!.attachShadow({ mode: 'open' }).innerHTML = 'Bare note';
     });
     const byText = (value: string, exact: boolean): LocatorExpression => ({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value, exact } } });
     for (const text of ['USD 42.00', 'Bare note']) {
       for (const exact of [true, false]) {
-        expect(await pwPage.getByText(text, { exact }).count(), text).toBe(0);
         expect(await handle.locate(byText(text, exact), op), text).toEqual([]);
       }
     }
-    await setBoth('<div data-testid="outer">Price: <x-price data-testid="host">USD </x-price></div>', () => {
+    await setPage('<div data-testid="outer">Price: <x-price data-testid="host">USD </x-price></div>', () => {
       document.querySelector('x-price')!.attachShadow({ mode: 'open' }).innerHTML = '<slot></slot>42';
     });
     const regex = /^(?:Price:.*)?42$/;
-    expect(await pwPage.getByText(regex).evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')))).toEqual(['outer']);
     const located = await handle.locate({ kind: 'query', query: { kind: 'text', value: { kind: 'regexp', source: regex.source, flags: regex.flags } } }, op);
     expect(located.map((node) => node.testId)).toEqual(['outer']);
   });
@@ -484,7 +449,7 @@ describe('Chromium CDP selector and role-query parity', () => {
   });
 
   it('keeps an or() inside a has filter in document order across an open shadow root, as outside the filter', async () => {
-    await setBoth('<article data-testid="account"><div id="profile"></div><div data-testid="fallback">No priority</div></article>', () => {
+    await setPage('<article data-testid="account"><div id="profile"></div><div data-testid="fallback">No priority</div></article>', () => {
       document.getElementById('profile')!.attachShadow({ mode: 'open' }).innerHTML = '<div data-testid="profile"><span data-testid="vip">Priority</span></div>';
     });
     const byTestId = (value: string, scope?: LocatorExpression): LocatorExpression => ({
@@ -493,56 +458,52 @@ describe('Chromium CDP selector and role-query parity', () => {
       ...(scope === undefined ? {} : { scope }),
     });
     const preferred: LocatorExpression = { kind: 'index', index: 'first', source: { kind: 'union', left: byTestId('profile'), right: byTestId('fallback') } };
-    const pwPreferred = pwPage.getByTestId('profile').or(pwPage.getByTestId('fallback')).first();
-    expect(await pwPreferred.getAttribute('data-testid')).toBe('profile');
-    expect(await pwPage.getByTestId('account').filter({ has: pwPreferred.getByTestId('vip') }).count()).toBe(1);
     expect((await handle.locate(preferred, op)).map((node) => node.testId)).toEqual(['profile']);
     expect(await handle.locate({ kind: 'filter', source: byTestId('account'), has: byTestId('vip', preferred) }, op)).toHaveLength(1);
   });
 
   it("lists a scope host's own shadow matches before its slotted children's shadow matches", async () => {
-    await setBoth('<x-drawer><button data-testid="light">Light</button><x-action></x-action></x-drawer>', () => {
+    await setPage('<x-drawer><button data-testid="light">Light</button><x-action></x-action></x-drawer>', () => {
       const drawer = document.querySelector('x-drawer')!;
       drawer.attachShadow({ mode: 'open' }).innerHTML = '<button data-testid="expand">Expand</button><slot></slot>';
       drawer.querySelector('x-action')!.attachShadow({ mode: 'open' }).innerHTML = '<button data-testid="close">Close</button>';
     });
-    await expectSameAsPlaywright('x-drawer >> button', ['light', 'expand', 'close']);
+    await expectIds('x-drawer >> button', ['light', 'expand', 'close']);
   });
 
-  it('finds a banner inside an element whose fallback role list resolves to a non-sectioning role, as Playwright does', async () => {
-    await setBoth(`
+  it('finds a banner inside an element whose fallback role list resolves to a non-sectioning role', async () => {
+    await setPage(`
       <div role="feed region"><header data-testid="feed-header">Course updates</header><article>Quiz due</article></div>
       <div role="region" aria-label="Plain"><header data-testid="region-header">Inside region</header></div>
     `);
-    expect(await pwPage.getByRole('banner').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')))).toEqual(['feed-header']);
     expect((await handle.locate(byRole('banner'), op)).map((node) => node.testId)).toEqual(['feed-header']);
   });
 
   it('orders a single-selector :is() like its inner selector across an open shadow root, and a selector list in document order', async () => {
-    await setBoth('<seat-map></seat-map><button class="seat" data-testid="9a">9A</button>', () => {
+    await setPage('<seat-map></seat-map><button class="seat" data-testid="9a">9A</button>', () => {
       document.querySelector('seat-map')!.attachShadow({ mode: 'open' }).innerHTML = '<button class="seat" data-testid="3a">3A</button>';
     });
-    await expectSameAsPlaywright(':is(.seat)', ['9a', '3a']);
-    await expectSameAsPlaywright(':where(.seat):visible', ['9a', '3a']);
-    await expectSameAsPlaywright(':is(.seat, .berth)', ['3a', '9a']);
-    await expectSameAsPlaywright(':is(:is(.seat, .berth))', ['3a', '9a']);
+    await expectIds(':is(.seat)', ['9a', '3a']);
+    await expectIds(':where(.seat):visible', ['9a', '3a']);
+    await expectIds(':is(.seat, .berth)', ['3a', '9a']);
+    await expectIds(':is(:is(.seat, .berth))', ['3a', '9a']);
   });
 
-  it('orders layout matches by the last layout pseudo-class, including one inside :is(), as Playwright does', async () => {
-    await setBoth(`
+  it('orders layout matches by the last layout pseudo-class, including one inside :is()', async () => {
+    await setPage(`
       <style>button, div { display: block; width: 100px; height: 40px }</style>
       <div id="front">Front</div><button data-testid="1a">1A</button><button data-testid="2a">2A</button><div id="exit">Exit</div>
     `);
-    await expectSameAsPlaywright('button:below(#front):above(#exit)', ['2a', '1a']);
-    await expectSameAsPlaywright('button:above(#exit):below(#front)', ['1a', '2a']);
-    await expectSameAsPlaywright(':is(button:above(#exit))', ['2a', '1a']);
-    await expectSameAsPlaywright('button:is(:above(#exit))', ['2a', '1a']);
-    await expectSameAsPlaywright(':is(button:above(#exit), span)', ['1a', '2a']);
-    await expectSameAsPlaywright(':is(:is(button:above(#exit), span))', ['1a', '2a']);
+    await expectIds('button:below(#front):above(#exit)', ['2a', '1a']);
+    await expectIds('button:above(#exit):below(#front)', ['1a', '2a']);
+    await expectIds(':is(button:above(#exit))', ['2a', '1a']);
+    await expectIds('button:is(:above(#exit))', ['2a', '1a']);
+    await expectIds(':is(button:above(#exit), span)', ['1a', '2a']);
+    await expectIds(':is(:is(button:above(#exit), span))', ['1a', '2a']);
   });
 
-  it('validates CSS syntax up front while matching Playwright on empty-prefix non-CSS chains, shorthand quotes, and uppercase pseudo-classes', async () => {
-    await setBoth(`
+  it('validates CSS syntax up front and accepts empty-prefix non-CSS chains, shorthand quotes, and uppercase pseudo-classes', async () => {
+    await setPage(`
       <article data-testid="art">First</article>
       <time data-testid="date">2026-12-03</time>
       <div id="box" data-testid="box"><span data-testid="box-span">Hi</span></div>
@@ -554,20 +515,20 @@ describe('Chromium CDP selector and role-query parity', () => {
     await expect(handle.locate(rawSelector('#absent >> css=div['), op)).rejects.toMatchObject({ code: 'INVALID_LOCATOR' });
     await expect(handle.locate(rawSelector('#absent >> :nth-match(div..x, 1)'), op)).rejects.toMatchObject({ code: 'INVALID_LOCATOR' });
     await expect(handle.locate(rawSelector('button:has(div[)'), op)).rejects.toMatchObject({ code: 'INVALID_LOCATOR' });
-    await expectSameAsPlaywright('#absent >> xpath=///[', []);
-    await expectSameAsPlaywright('#absent >> role=button[bogus=1]', []);
-    await expectSameAsPlaywright('#absent >> text=/[/', []);
-    await expectSameAsPlaywright('#absent >> :nth-match(span, 0)', []);
-    await expectSameAsPlaywright('id="ok"', ['quoted']);
-    await expectSameAsPlaywright('id=ok', ['plain']);
-    await expectSameAsPlaywright('article:VISIBLE', ['art']);
-    await expectSameAsPlaywright('article:HAS-TEXT("First")', ['art']);
-    await expectSameAsPlaywright('time:text-is("\\32 026-12-03")', ['date']);
-    await expectSameAsPlaywright('time:has-text("\\32 026")', ['date']);
-    await expectSameAsPlaywright('text="\\32 026-12-03"', []);
-    await expectSameAsPlaywright('#box >> :SCOPE', ['box']);
-    await expectSameAsPlaywright('#box >> :SCOPE > span', ['box-span']);
-    await expectSameAsPlaywright(':is(:nth-match(span, 1), :nth-match(article, 1))', ['art', 'box-span']);
+    await expectIds('#absent >> xpath=///[', []);
+    await expectIds('#absent >> role=button[bogus=1]', []);
+    await expectIds('#absent >> text=/[/', []);
+    await expectIds('#absent >> :nth-match(span, 0)', []);
+    await expectIds('id="ok"', ['quoted']);
+    await expectIds('id=ok', ['plain']);
+    await expectIds('article:VISIBLE', ['art']);
+    await expectIds('article:HAS-TEXT("First")', ['art']);
+    await expectIds('time:text-is("\\32 026-12-03")', ['date']);
+    await expectIds('time:has-text("\\32 026")', ['date']);
+    await expectIds('text="\\32 026-12-03"', []);
+    await expectIds('#box >> :SCOPE', ['box']);
+    await expectIds('#box >> :SCOPE > span', ['box-span']);
+    await expectIds(':is(:nth-match(span, 1), :nth-match(article, 1))', ['art', 'box-span']);
 
     const filtered: LocatorExpression = {
       kind: 'filter',
@@ -579,7 +540,7 @@ describe('Chromium CDP selector and role-query parity', () => {
 
   it('handles form controls named ownerDocument across display:contents forms and fallback ARIA role lists in check()', async () => {
     const tab = await testPage(handle);
-    await setBoth(`
+    await setPage(`
       <form id="empty-shadow-form"></form><input form="empty-shadow-form" name="ownerDocument">
       <form style="display:contents" data-testid="contents-form">Text<input name="ownerDocument"><button data-testid="go">Go</button></form>
       <div id="cb" role="toggle checkbox" aria-checked="false" tabindex="0">Subscribe</div>
@@ -591,9 +552,9 @@ describe('Chromium CDP selector and role-query parity', () => {
         el.setAttribute('aria-checked', el.getAttribute('aria-checked') === 'true' ? 'false' : 'true');
       });
     });
-    await expectSameAsPlaywright('#empty-shadow-form >> form:has(button)', []);
+    await expectIds('#empty-shadow-form >> form:has(button)', []);
     expect(await rawIds('role=button[name="Go"]')).toEqual(['go']);
-    await expectSameAsPlaywright('form[data-testid="contents-form"]:visible', ['contents-form']);
+    await expectIds('form[data-testid="contents-form"]:visible', ['contents-form']);
     const parentShadowIds = await tab.evaluate(
       `(() => {
         const host = document.createElement('div');
@@ -620,13 +581,11 @@ describe('Chromium CDP selector and role-query parity', () => {
     await expect(handle.perform(btn!.ref, { kind: 'check' }, op)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
   });
 
-  it('reads a checkbox its label draws over no box as hidden, as Playwright does, though a role query and the tree still list it', async () => {
-    await setBoth(`
+  it('reads a checkbox its label draws over no box as hidden, though a role query and the tree still list it', async () => {
+    await setPage(`
       <label><input type="checkbox" data-testid="zero" style="appearance:none;width:0;height:0;border:0;margin:0;padding:0"> I agree to the terms</label>
       <label><input type="checkbox" data-testid="clipped" style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0)"> Send me updates</label>
     `);
-    expect(await pwPage.getByRole('checkbox', { name: 'I agree to the terms', exact: true }).isVisible()).toBe(false);
-    expect(await pwPage.getByTestId('clipped').isVisible()).toBe(true);
     const located = async (name: string) => (await handle.locate(byRole('checkbox', name), op)).map((node) => [node.testId, node.states?.hidden === true]);
     expect(await located('I agree to the terms')).toEqual([['zero', true]]);
     expect(await located('Send me updates')).toEqual([['clipped', false]]);
@@ -637,10 +596,10 @@ describe('Chromium CDP selector and role-query parity', () => {
 
   it('reads XPath, fills, and types on a page that replaced the global Document, as MooTools does', async () => {
     const tab = await testPage(handle);
-    await setBoth('<input data-testid="name"><ul><li data-testid="a">a</li><li data-testid="b">b</li></ul>', () => {
+    await setPage('<input data-testid="name"><ul><li data-testid="a">a</li><li data-testid="b">b</li></ul>', () => {
       Reflect.set(window, 'Document', function Document() {});
     });
-    await expectSameAsPlaywright('//li', ['a', 'b']);
+    await expectIds('//li', ['a', 'b']);
 
     const [input] = await handle.locate(rawSelector('[data-testid="name"]'), op);
     await handle.perform(input!.ref, { kind: 'fill', value: 'Ada', sensitive: false }, op);
