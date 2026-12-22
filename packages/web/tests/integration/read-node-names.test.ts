@@ -312,6 +312,8 @@ describe('names from content and precedence', () => {
       <label for="email" title="Email"></label><input id="email" data-testid="label-titled">
       <fieldset id="address"><legend>Home address</legend><label>Street <input value="12 Ocean Dr"></label></fieldset>
       <button aria-labelledby="edit-label address" data-testid="fieldset-referenced"><span id="edit-label">Edit</span></button>
+      <fieldset id="billing"><legend hidden>Billing address</legend><label>Street <input value="1 Bay Rd"></label></fieldset>
+      <button aria-labelledby="billing" data-testid="hidden-legend-referenced">Edit</button>
     `);
     const { tree } = await capture();
     const byTestId = new Map(flatten(tree).map((node) => [node.testId, node]));
@@ -322,6 +324,7 @@ describe('names from content and precedence', () => {
     expect(byTestId.get('legend-labelled')).toMatchObject({ role: 'group', name: 'Account recovery' });
     expect(byTestId.get('label-titled')).toMatchObject({ role: 'textbox', name: 'Email' });
     expect(byTestId.get('fieldset-referenced')).toMatchObject({ role: 'button', name: 'Edit Home address' });
+    expect(byTestId.get('hidden-legend-referenced')).toMatchObject({ role: 'button', name: 'Billing address' });
     expect(await locatedTestId('textbox', 'Shipping address')).toBe('referenced');
     expect(await locatedTestId('textbox', 'Aria text')).toBe('labelled');
     expect(await locatedTestId('button', 'First Pic')).toBe('two-references');
@@ -329,6 +332,7 @@ describe('names from content and precedence', () => {
     expect(await locatedTestId('group', 'Account recovery')).toBe('legend-labelled');
     expect(await locatedTestId('textbox', 'Email')).toBe('label-titled');
     expect(await locatedTestId('button', 'Edit Home address')).toBe('fieldset-referenced');
+    expect(await locatedTestId('button', 'Billing address')).toBe('hidden-legend-referenced');
     expect(await page.getByRole('textbox', { name: 'Address', exact: true }).count()).toBe(0);
   });
 

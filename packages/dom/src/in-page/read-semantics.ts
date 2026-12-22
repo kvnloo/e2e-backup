@@ -1120,7 +1120,9 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (native !== null) return native;
     if (NAME_OPAQUE_TAGS.has(tagOf(el))) return '';
     const caption = walk.accessible && walk.inReference && !presentational ? namingChildOf(el) : undefined;
-    if (caption !== undefined) return contentNameOf(caption, styleOf(caption), { ...walk, fromContent: false });
+    if (caption !== undefined) {
+      return contentNameOf(caption, styleOf(caption), { ...walk, hiddenAllowed: walk.hiddenAllowed || isReferenceHidden(caption), fromContent: false });
+    }
     if (walk.fromContent && !addsContentToName(el)) return excludedDescendantNameOf(el, walk);
     const content = childrenNameOf(el, walk);
     if (content !== '' || presentational) return content;
