@@ -1754,11 +1754,11 @@ so does the focused field.
   its children shows above it.
 - A node under another view, such as a footer the keyboard lifts, is not
   hidden. When agent-device finds the cover, locator actions such as `tap()`
-  and `fill()` wait up to `actionTimeout` (or the call's `timeout`) for a cover
-  like a closing drawer to go before failing with `ACTION_FAILED`, and the
-  message names the cover. The same applies under the keyboard, except
-  `swipe()` and `scrollTo()` fail right away. For a cover that stays, dismiss
-  it, or scroll the target clear of it.
+  and `fill()` wait up to `actionTimeout` (or the call's `timeout`) and run
+  once the cover, like a closing drawer, is gone. If the cover is still there
+  when the time runs out, the action fails with `ACTION_FAILED`, and the
+  message names the cover. A tap or fill under the keyboard waits the same way.
+  For a cover that stays, dismiss it, or scroll the target clear of it.
 
 ## Scrolling
 
