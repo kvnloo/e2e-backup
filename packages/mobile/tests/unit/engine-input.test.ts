@@ -1777,6 +1777,23 @@ describe('a covered target', () => {
     expect(h.fake.methods()).not.toContain('interactions.type');
   });
 
+  it('lets the locator resolve a covered tap again when its retry was refused with a stale ref', async () => {
+    const h = harness({ transition: 0 });
+    let presses = 0;
+    h.fake.respond('interactions.press', () => {
+      presses += 1;
+      if (presses === 1) throw covered();
+      if (presses === 2) throw new AppError('COMMAND_FAILED', 'ref @e4 not found in the current snapshot', { reason: 'ref_not_found' });
+      return {};
+    });
+    await using context = await launch(h.engine, { app: { bundleId: 'Settings' } });
+    await context.app.open();
+
+    await context.screen.getByTestId('ABOUT').tap();
+
+    expect(presses).toBe(3);
+  });
+
   it('reports a covered tap cancelled during its pause as CANCELLED', async () => {
     const h = harness({ transition: 0 });
     await openHandle(h);
