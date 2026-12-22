@@ -58,6 +58,21 @@ describe('platform: vega', () => {
     await expect(openHandle(h, { resource: prepared.resources![0]! })).resolves.toBeDefined();
   });
 
+  it('ends the session it opened at start when the app closes before it ever opened', async () => {
+    const h = vega();
+    await h.start();
+    const handle = await h.open();
+    await handle.closeApp!(operation());
+    expect(h.fake.methods()).toContain('sessions.close');
+  });
+
+  it('never opens another device whose name is the serial it was given', async () => {
+    const h = vega();
+    h.fake.respond('devices.list', () => [{ ...DEVICE, id: '192.168.0.11:5555', name: 'VirtualDevice' }]);
+    await expect(h.start({ resource: { binding: { deviceId: 'VirtualDevice' }, session: 's', runId: 'run-1', targetName: 'ios' } })).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    expect(h.fake.methods()).not.toContain('apps.open');
+  });
+
   it('names the command that starts a device when none is running', async () => {
     const h = vega('VirtualDevice');
     h.fake.respond('devices.list', () => []);

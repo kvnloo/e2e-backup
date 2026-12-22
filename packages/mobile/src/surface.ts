@@ -767,6 +767,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       );
     }
     await this.stateLifecycle.drainAndScrub({ signal });
+    this.deviceOnlySession = booted.deviceOnlySession === true;
     this.bound = { session, deviceId: booted.id, deviceName: booted.device };
     if (typeof booted.id === 'string' && booted.id !== '') this.driving.devices.push(booted.id);
     this.installedApp = binding.installedApp;

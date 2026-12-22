@@ -22,9 +22,13 @@ export const VEGA_REFUSALS: Readonly<Record<Refusable, string>> = {
 };
 
 export async function openVegaDevice(client: AgentDeviceClient, selection: DeviceSelection): Promise<ReadyDevice> {
-  const wanted = selection.serial ?? selection.device;
+  const { serial, device } = selection;
+  const name = device?.toLowerCase();
   const listed = await client.devices.list({ platform: 'vega' });
-  const found = listed.find(({ id, name }) => wanted === undefined || [id, name].some((label) => label.toLowerCase() === wanted.toLowerCase()));
+  const found = serial === undefined
+    ? listed.find((entry) => name === undefined || entry.id.toLowerCase() === name || entry.name.toLowerCase() === name)
+    : listed.find((entry) => entry.id === serial);
+  const wanted = serial ?? device;
   if (found === undefined) {
     throw new EngineError(
       'ENGINE_FAILURE',
@@ -37,7 +41,7 @@ export async function openVegaDevice(client: AgentDeviceClient, selection: Devic
   } catch (cause) {
     if (!isSessionAlreadyActive(cause)) throw cause;
   }
-  return { id: found.id, device: found.name, kind: found.kind };
+  return { id: found.id, device: found.name, kind: found.kind, deviceOnlySession: true };
 }
 
 export function readVegaCapture<Capture extends RawCapture>(raw: Capture, interactiveOnly: boolean): Capture {

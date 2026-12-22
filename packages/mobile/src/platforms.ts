@@ -10,6 +10,7 @@ export interface ReadyDevice {
   readonly id: string;
   readonly device: string;
   readonly kind: string;
+  readonly deviceOnlySession?: true;
 }
 
 export type Refusable = 'appPath' | 'launchArguments' | 'permissions' | 'links' | 'enter' | 'delete';
