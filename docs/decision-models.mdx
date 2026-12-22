@@ -117,7 +117,9 @@ onto any of them. `tap` also reaches text fields, to open a date picker or a
 suggestion list. While an on-screen
 keyboard shows on an engine that can dismiss it, such as the mobile engine,
 the executor also offers `dismiss_keyboard`, even when the keyboard is
-missing from the tree.
+missing from the tree. If a live or replayed dismissal may have moved
+the screen before failing, Decision withholds another dismissal in that
+step until the engine reports the keyboard closed and it appears again.
 
 Every operation that acts on an element asks for its target, even when only
 one element fits it.
@@ -209,7 +211,9 @@ When the engine can type into whatever has focus, vision also offers
 `type_at` for a drawn field. The text model names the field and the value
 from the goal, the decision model finds the field on the screenshot, and
 the executor taps it and types the value at the caret, after any text
-already there. It costs two decide calls and one text call.
+already there. It costs two decide calls and one text call. A successful
+tap cannot confirm which drawn field has focus. If the layout can shift,
+prefer a listed field and `type` by id.
 
 ## Provider options
 

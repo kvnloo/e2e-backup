@@ -106,6 +106,7 @@ interface SpaceObservation {
   readonly pixels?: ExecutorPixels;
   readonly locates?: boolean;
   readonly keyboardVisible?: boolean | undefined;
+  readonly dismissalUncertain?: boolean;
 }
 
 export function actionSpace(ctx: StepExecutorContext, observation: SpaceObservation, canType: boolean): ActionSpace {
@@ -244,7 +245,7 @@ export function actionSpace(ctx: StepExecutorContext, observation: SpaceObservat
   }
   if (verbs.has('back')) controls.add('back');
   const keyboardVisible = observation.keyboardVisible ?? keyboardShowing(observation.tree);
-  if (verbs.has('dismissKeyboard') && keyboardVisible) controls.add('dismiss_keyboard');
+  if (verbs.has('dismissKeyboard') && keyboardVisible && !observation.dismissalUncertain) controls.add('dismiss_keyboard');
   return {
     elements,
     element: (key) => byIndex.get(targetKeyIndex(key)),

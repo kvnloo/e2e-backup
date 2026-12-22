@@ -69,6 +69,7 @@ class Step {
   private readonly vision: boolean;
   private readonly locates: boolean;
   private readonly locator: PointLocator;
+  private dismissalUncertain: boolean;
   private previousFingerprint: string | undefined;
   private origin: string | undefined;
   private pendingTurn: StepTurn | undefined;
@@ -80,6 +81,7 @@ class Step {
     private readonly gates: Gates,
   ) {
     this.history = seedHistory(ctx);
+    this.dismissalUncertain = ctx.replayedPrefix?.uncertainAction === CONTROL_LABELS.dismiss_keyboard;
     this.language = ctx.model as Exclude<LanguageModel, string> | undefined;
     this.canType = this.language !== undefined && ctx.target.verbs.has('type');
     this.vision = options.vision === true;
@@ -99,7 +101,8 @@ class Step {
     const screenshot = this.vision ? observation.pixels : undefined;
     const tree = observation.tree;
     if (observation.treeUnavailable || tree === undefined || emptyTree(observation)) return { path, space: undefined, screenshot };
-    const base = { path, viewport: observation.viewport, tree, keyboardVisible: observation.keyboardVisible };
+    if (observation.keyboardVisible === false) this.dismissalUncertain = false;
+    const base = { path, viewport: observation.viewport, tree, keyboardVisible: observation.keyboardVisible, dismissalUncertain: this.dismissalUncertain };
     const seen = screenshot === undefined ? base : { ...base, pixels: screenshot, locates: this.locates };
     return { path, space: actionSpace(this.ctx, seen, typing), screenshot };
   }
@@ -283,12 +286,14 @@ class Step {
       this.history.push(note === undefined ? entry : { ...entry, note });
     } catch (error) {
       this.locator.discardPending();
-      if (isAgentError(error)) {
-        if (RUNTIME_CODES.has(error.code)) throw error;
-        this.history.push({ ...entry, error: error.code });
+      const code = isAgentError(error) ? error.code : undefined;
+      if (code !== undefined && RUNTIME_CODES.has(code)) throw error;
+      if (action.operation === 'dismiss_keyboard' && mayHaveCommitted(error)) {
+        this.dismissalUncertain = true;
+        this.history.push({ ...entry, error: 'ACTION_MAY_HAVE_COMMITTED', uncertain: true });
         return;
       }
-      this.history.push({ ...entry, error: error instanceof Error ? error.name : 'unknown' });
+      this.history.push({ ...entry, error: code ?? (error instanceof Error ? error.name : 'unknown') });
     }
   }
   private async terminalCheck(claim: 'done' | 'failed'): Promise<StepVerdict | undefined> {
@@ -313,6 +318,15 @@ class Step {
     }
     return blocked(`The screen does not confirm the ${claim} claim (check: ${check}).`);
   }
+}
+function mayHaveCommitted(error: unknown): boolean {
+  const seen = new Set<Error>();
+  while (error instanceof Error && !seen.has(error)) {
+    if ('code' in error && error.code === 'ACTION_MAY_HAVE_COMMITTED') return true;
+    seen.add(error);
+    error = error.cause;
+  }
+  return false;
 }
 const CONTROL_LABELS: Readonly<Record<Control, string>> = {
   scroll_up: 'scroll viewport up',
