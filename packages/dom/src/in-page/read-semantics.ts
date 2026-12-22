@@ -1152,10 +1152,13 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
 
   const contentNameOf = (el: Element, style: CSSStyleDeclaration | undefined, walk: NameWalk): string => {
     if (walk.visited.has(el)) return '';
-    walk.visited.add(el);
     const contentsRoot = style?.display === 'contents' && (getAttr(el, 'aria-hidden') ?? '').toLowerCase() !== 'true';
-    if (!walk.hiddenAllowed && (isFoldedAway(el) || (!contentsRoot && isNameHidden(el, style)))) return '';
+    if (!walk.hiddenAllowed && (isFoldedAway(el) || (!contentsRoot && isNameHidden(el, style)))) {
+      walk.visited.add(el);
+      return '';
+    }
     const referenced = referencedNamesOf(el, walk);
+    walk.visited.add(el);
     if (referenced !== null) return referenced.join(' ');
     const embedded = walk.accessible ? embeddedControlNameOf(el, walk) : null;
     if (embedded !== null) return embedded;
