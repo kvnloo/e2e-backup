@@ -910,7 +910,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const element = live();
       if (enabled && isDisabled(element)) return { ok: false, reason: 'it is disabled' };
       if (isInert(element)) return { ok: false, reason: 'it is inert (a modal or the app blocks it)' };
-      if (getComputedStyle(element).visibility !== 'visible') return { ok: false, reason: 'it is not visible' };
+      const style = getComputedStyle(element);
+      if (style.display === 'contents' ? !visible(element) : style.visibility !== 'visible') return { ok: false, reason: 'it is not visible' };
       return { ok: true };
     },
     hitTest(x, y) {
