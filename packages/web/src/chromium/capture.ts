@@ -26,6 +26,7 @@ interface FrameMasks extends MaskState {
   readonly tracked?: boolean;
   readonly viewport?: Viewport;
   readonly disturbed?: Disturbance;
+  readonly guard?: MaskState;
 }
 
 const VIEWPORT_WATCH_KEY = 'e2e.captureViewportWatch';
@@ -115,6 +116,13 @@ const PLACE = `async function (selector) {
   globalThis[Symbol.for(${JSON.stringify(VIEWPORT_WATCH_KEY)})]?.cover(masks.count);
   const viewport = { width: innerWidth, height: innerHeight, x: scrollX, y: scrollY, ratio: devicePixelRatio };
   return { ...masks, tracked, viewport };
+}`;
+
+const GUARD = `function (selector, ownCount) {
+  const masks = (${placeMasks.toString()})(selector);
+  globalThis[Symbol.for(${JSON.stringify(VIEWPORT_WATCH_KEY)})]?.cover(ownCount);
+  const viewport = { width: innerWidth, height: innerHeight, x: scrollX, y: scrollY, ratio: devicePixelRatio };
+  return { ...masks, viewport };
 }`;
 
 const REMOVE = `function (selector, watch) {
@@ -240,8 +248,8 @@ function endsCapture(cause: unknown): boolean {
   return cause instanceof EngineError && (cause.code === 'OPERATION_TIMEOUT' || cause.code === 'CANCELLED');
 }
 
-function inFrame<T>(page: CdpPage, frameId: string, source: string, args: readonly unknown[], timeoutMs: number, signal?: AbortSignal): Promise<T | undefined> {
-  const evaluated = page.evaluateEngineWorld<T>(frameId, source, args);
+function inFrame<T>(page: CdpPage, frameId: string, world: 'engine' | 'isolated', source: string, args: readonly unknown[], timeoutMs: number, signal?: AbortSignal): Promise<T | undefined> {
+  const evaluated = world === 'isolated' ? page.evaluateIsolated<T>(frameId, source, args) : page.evaluateEngineWorld<T>(frameId, source, args);
   const work = signal === undefined ? evaluated : raceAbort(evaluated, signal, 'screenshot masks');
   return withTimeout(work, Math.max(1, timeoutMs), busy).catch((cause: unknown) => {
     if (page.isClosed() || endsCapture(cause)) throw cause;
@@ -250,35 +258,45 @@ function inFrame<T>(page: CdpPage, frameId: string, source: string, args: readon
 }
 
 async function placeInFrame(page: CdpPage, frameId: string, selector: string, watch: boolean, budget: CallBudget): Promise<FrameMasks | undefined> {
-  const step = <T>(source: string, args: readonly unknown[]): Promise<T | undefined> => {
+  const step = <T>(world: 'engine' | 'isolated', source: string, args: readonly unknown[]): Promise<T | undefined> => {
     if (budget.call.signal.aborted) return Promise.reject(callAborted(budget.call.signal, 'screenshot masks'));
     if (!budget.live()) return Promise.reject(busy());
-    return inFrame<T>(page, frameId, source, args, budget.deadline.remaining(), budget.call.signal);
+    return inFrame<T>(page, frameId, world, source, args, budget.deadline.remaining(), budget.call.signal);
   };
-  if (watch && await step<boolean>(WATCH, [SECURE_FIELD_SELECTOR]) !== true) return undefined;
-  return step<FrameMasks>(PLACE, [selector]);
+  if (watch && await step<boolean>('isolated', WATCH, [SECURE_FIELD_SELECTOR]) !== true) return undefined;
+  const own = await step<FrameMasks>('engine', PLACE, [selector]);
+  if (page.isolatedEngine || own === undefined) return own;
+  const guard = await step<FrameMasks>('isolated', GUARD, [SECURE_FIELD_SELECTOR, own.count]);
+  return guard === undefined ? undefined : { ...own, ...(guard.viewport === undefined ? {} : { viewport: guard.viewport }), guard };
 }
 
 async function removeFromFrame(page: CdpPage, frameId: string, selector: string, watch: boolean, budget: CallBudget): Promise<FrameMasks | undefined> {
   const { signal } = budget.call;
-  const work = inFrame<FrameMasks>(page, frameId, REMOVE, [selector, watch], budget.live() ? Math.max(FRAME_MASK_TIMEOUT_MS, budget.deadline.remaining()) : FRAME_MASK_TIMEOUT_MS);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onAbort = (): void => undefined;
-  const cut = new Promise<never>((_resolve, reject) => {
-    onAbort = () => {
-      timer = setTimeout(() => reject(busy()), FRAME_MASK_TIMEOUT_MS);
-    };
-    if (!signal.aborted) signal.addEventListener('abort', onAbort, { once: true });
-  });
-  return Promise.race([work, cut])
-    .finally(() => {
-      signal.removeEventListener('abort', onAbort);
-      if (timer !== undefined) clearTimeout(timer);
-    })
-    .catch((cause: unknown) => {
-      if (page.isClosed()) throw cause;
-      return undefined;
+  const step = (world: 'engine' | 'isolated', source: string, args: readonly unknown[]): Promise<FrameMasks | undefined> => {
+    const work = inFrame<FrameMasks>(page, frameId, world, source, args, budget.live() ? Math.max(FRAME_MASK_TIMEOUT_MS, budget.deadline.remaining()) : FRAME_MASK_TIMEOUT_MS);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort = (): void => undefined;
+    const cut = new Promise<never>((_resolve, reject) => {
+      onAbort = () => {
+        timer = setTimeout(() => reject(busy()), FRAME_MASK_TIMEOUT_MS);
+      };
+      if (!signal.aborted) signal.addEventListener('abort', onAbort, { once: true });
     });
+    return Promise.race([work, cut])
+      .finally(() => {
+        signal.removeEventListener('abort', onAbort);
+        if (timer !== undefined) clearTimeout(timer);
+      })
+      .catch((cause: unknown) => {
+        if (page.isClosed()) throw cause;
+        return undefined;
+      });
+  };
+  if (page.isolatedEngine) return step('isolated', REMOVE, [selector, watch]);
+  const guard = await step('isolated', REMOVE, [SECURE_FIELD_SELECTOR, watch]);
+  const own = await step('engine', REMOVE, [selector, false]);
+  if (own === undefined || guard === undefined) return undefined;
+  return { ...own, ...(guard.disturbed === undefined ? {} : { disturbed: guard.disturbed }), guard };
 }
 
 function maskSelector(extra: readonly string[]): string {
@@ -289,7 +307,7 @@ function placementFailure(placed: readonly (FrameMasks | undefined)[], main: Fra
   if (main?.viewport === undefined) return 'the main document could not be masked, so the screenshot is withheld';
   if (placed.some((masks) => masks === undefined)) return 'a frame on the page could not be masked, so the screenshot is withheld';
   if (placed.some((masks) => masks?.tracked !== true)) return 'a document on the page keeps no record of its closed shadow roots, so no mask is known to reach a secure field inside one, and the screenshot is withheld';
-  if (placed.some((masks) => masks?.placed !== true)) return 'a mask did not cover the secure field it was placed over, so the screenshot is withheld';
+  if (placed.some((masks) => masks?.placed !== true || masks.guard?.placed === false)) return 'a mask did not cover the secure field it was placed over, so the screenshot is withheld';
   return undefined;
 }
 
@@ -310,7 +328,7 @@ function watchFailure(saw: Disturbance | undefined): string | undefined {
   }
 }
 
-function heldFailure(before: FrameMasks, now: FrameMasks | undefined): string | undefined {
+function heldFailure(before: MaskState, now: MaskState | undefined): string | undefined {
   if (now === undefined) return 'a masked document could not be read after the screenshot, so it is withheld';
   if (!now.placed) return 'the masks did not last through the screenshot (the page loaded another document, or removed them), so the screenshot is withheld';
   if (now.count > before.count) return 'a secure field appeared while the screenshot was taken, after its masks were placed, so the screenshot is withheld';
@@ -340,7 +358,7 @@ async function captureUnderMasks(page: CdpPage, region: Region, scale: 'css' | '
   const placing = await Promise.allSettled(frames.map((frameId) => placeInFrame(page, frameId, selector, watch, budget)));
   const placed = placing.map((result) => (result.status === 'fulfilled' ? result.value : undefined));
   const unplaced = placing.find((result) => result.status === 'rejected');
-  const masked = placed.reduce((sum, masks) => sum + (masks?.count ?? 0), 0);
+  const masked = placed.reduce((sum, masks) => sum + Math.max(masks?.count ?? 0, masks?.guard?.count ?? 0), 0);
   const main = placed[frames.indexOf(page.mainFrame)];
   let refused = placementFailure(placed, main);
   let shot: Shot | undefined;
@@ -371,8 +389,11 @@ async function captureUnderMasks(page: CdpPage, region: Region, scale: 'css' | '
   if (refused !== undefined || shot === undefined) return { masked, withheld: refused ?? 'the screenshot could not be taken' };
   if (page.frameChanges !== changes) return { masked, withheld: 'a frame attached, went away, or loaded another document while the screenshot was taken, so it is withheld' };
   for (let index = 0; index < frames.length; index += 1) {
+    const before = placed[index]!;
     const now = after[index];
-    const failed = heldFailure(placed[index]!, now) ?? watchFailure(now?.disturbed);
+    const failed = (before.guard === undefined ? undefined : heldFailure(before.guard, now?.guard))
+      ?? watchFailure(now?.disturbed)
+      ?? heldFailure(before, now);
     if (failed !== undefined) return { masked, withheld: failed };
   }
   return { masked, generation, ...shot };

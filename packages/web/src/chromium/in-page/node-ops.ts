@@ -86,7 +86,7 @@ export interface NodeOps {
   checkEnabled(enabled: boolean): Readiness;
   hitTest(x: number, y: number): Readiness;
   scrollIntoView(block?: ScrollAlign): void;
-  focus(resetSelection?: boolean): 'held' | 'moved' | 'none' | 'custom';
+  focus(resetSelection?: boolean): 'held' | 'moved' | 'none' | 'custom' | 'customReset';
   blur(): void;
   checkEditable(): Readiness;
   selectContents(allowUnfocusable: boolean): 'held' | 'lostFocus' | 'replaced';
@@ -1016,7 +1016,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (isEditableEl(target) && !wasFocused && prevActive !== null && isHtmlEl(prevActive)) {
         prevActive.blur();
       }
-      if (isHtmlEl(target) && (tagOf(target).includes('-') || elHasAttr(target, 'is'))) return 'custom';
+      if (isHtmlEl(target) && (tagOf(target).includes('-') || elHasAttr(target, 'is'))) {
+        return resetSelection && !wasFocused && isInput(target) ? 'customReset' : 'custom';
+      }
       let took = false;
       const onFocus = (event: Event): void => {
         if (event.target === target) took = true;

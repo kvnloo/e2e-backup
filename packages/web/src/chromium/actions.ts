@@ -290,16 +290,19 @@ async function focus(step: Step): Promise<void> {
   await focusNode(step, false);
 }
 
-const FOCUS_CUSTOM_ELEMENT = `function () {
+const FOCUS_CUSTOM_ELEMENT = `function (resetSelection) {
   if (typeof this.focus !== 'function') return;
   this.focus();
   if (this.focus === globalThis.HTMLElement?.prototype?.focus) this.focus();
+  if (resetSelection && typeof this.setSelectionRange === 'function') {
+    try { this.setSelectionRange(0, 0); } catch {}
+  }
 }`;
 
 async function focusNode(step: Step, resetSelection: boolean): Promise<void> {
   const outcome = await sendOp(step.budget, step, 'focus', resetSelection);
-  if (outcome !== 'custom') return;
-  await withHandle(step, (objectId) => step.page.callOnMainWorldNode(step.frameId, objectId, FOCUS_CUSTOM_ELEMENT, [], (send) => step.budget.send(send), { userGesture: true }));
+  if (outcome !== 'custom' && outcome !== 'customReset') return;
+  await withHandle(step, (objectId) => step.page.callOnMainWorldNode(step.frameId, objectId, FOCUS_CUSTOM_ELEMENT, [outcome === 'customReset'], (send) => step.budget.send(send), { userGesture: true }));
 }
 
 function replacedOnFocus(budget: CallBudget, first: boolean): EngineError {
