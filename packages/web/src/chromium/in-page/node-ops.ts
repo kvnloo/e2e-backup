@@ -3074,7 +3074,6 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
         );
         if (isTableOrNonContent) {
           if (visited.has(childEl)) return;
-          visited.add(childEl);
           let childLabel: string | null = null;
           const refTargets = inReference ? [] : labelledByTargetsOf(childEl);
           if (refTargets.length > 0) {
@@ -3085,6 +3084,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
               .join(' ');
             if (named !== '') childLabel = named;
           }
+          visited.add(childEl);
           if (childLabel === null) {
             const childAriaLabel = getAttr(childEl, 'aria-label');
             if (childAriaLabel !== null && childAriaLabel.trim() !== '') childLabel = childAriaLabel;
