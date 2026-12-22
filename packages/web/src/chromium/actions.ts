@@ -644,6 +644,7 @@ async function setInputFiles(step: Step, upload: Upload): Promise<void> {
 
 const SET_RELATIVE_PATHS = `function (paths) {
   const { files } = this;
+  if (!files || files.length !== paths.length) return;
   for (let i = 0; i < paths.length; i += 1) {
     globalThis.Reflect.defineProperty(files[i], 'webkitRelativePath', { __proto__: null, value: paths[i], enumerable: true, configurable: true });
   }

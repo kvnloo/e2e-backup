@@ -71,4 +71,33 @@ describe('onclick handlers asked for from an isolated world', () => {
     Object.defineProperty(HTMLElement.prototype, 'onclick', { get: () => { throw new Error('page getter'); } });
     expect(hasOnclick(el)).toBe(false);
   });
+
+  it('keeps the record channel out of reach when the page replaces relatedTarget or inspects the query event', () => {
+    const { isolated, performance, HTMLElement, FocusEvent, install } = isolatedReader();
+    install('secret-record', 'separate-query');
+    const hasOnclick = Reflect.get(isolated, Symbol.for('e2e.hasOnclick')) as (el: object) => boolean;
+    const el = new HTMLElement();
+    Reflect.set(el, 'onclick', () => undefined);
+    const leaked: string[] = [];
+    Object.defineProperty(FocusEvent.prototype, 'relatedTarget', {
+      configurable: true,
+      get(this: Event) {
+        leaked.push(this.type);
+        return null;
+      },
+    });
+    expect(hasOnclick(el)).toBe(true);
+    expect(leaked).toEqual([]);
+    let activeEventType: string | undefined;
+    Object.defineProperty(HTMLElement.prototype, 'onclick', {
+      configurable: true,
+      get() {
+        activeEventType = performance.currentEvent?.type;
+        return () => undefined;
+      },
+    });
+    expect(hasOnclick(el)).toBe(true);
+    expect(activeEventType).toBe('separate-query:onclick');
+    expect(activeEventType).not.toContain('secret-record');
+  });
 });

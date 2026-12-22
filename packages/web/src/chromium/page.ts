@@ -16,7 +16,9 @@ import { mayAffectGeometry, nodeOp, type NodeOps, type Readiness, type ScrollAli
 export const WORLD_NAME = '__e2e_web__';
 
 const READER_CHANNEL = `e2e:${randomUUID()}`;
+const ONCLICK_CHANNEL = `e2e:${randomUUID()}`;
 const FRAME_CHANNEL = `e2e:${randomUUID()}`;
+const READER_SCRIPTS = isolatedReaderScripts(READER_CHANNEL, ONCLICK_CHANNEL);
 
 export type WaitUntil = 'commit' | 'domcontentloaded' | 'load' | 'networkidle';
 
@@ -1885,7 +1887,7 @@ export class CdpPage {
     const offs = this.listen(session);
     this.sessions.set(session.sessionId, { session, info, offs });
     const { fonts } = await browserInfoFor(this.connection);
-    const { receiver, hook, replay } = isolatedReaderScripts(READER_CHANNEL);
+    const { receiver, hook, replay } = READER_SCRIPTS;
     const world = session.send('Page.createIsolatedWorld', { frameId: info.targetId, worldName: WORLD_NAME, grantUniveralAccess: true });
     const readerScripts = [
       session.send('Page.addScriptToEvaluateOnNewDocument', { source: receiver, worldName: WORLD_NAME, runImmediately: true }),

@@ -142,8 +142,11 @@ export interface IsolatedReaderScripts {
  * An event is the one thing that carries a node between worlds: `hook`
  * dispatches a `FocusEvent` whose `relatedTarget` is that node.
  * It goes to `performance`, since `document.open()` drops the listeners on the
- * window and the document. `channel` prefixes the event types and has to be
- * unguessable, so that no page listens in.
+ * window and the document. `channel` prefixes the record events and has to be
+ * unguessable, so that no page listens in. `queryChannel` is a second
+ * unguessable prefix for `onclick` queries: reading `target.onclick` can run
+ * page code while `window.event` holds the query event, so keeping it on a
+ * separate prefix prevents a page getter from learning `channel`.
  *
  * Both can run again on a document that has them, on another channel too: the
  * first `receiver` keeps the records, and a later one only answers for its
@@ -156,9 +159,9 @@ export interface IsolatedReaderScripts {
  * them sent again. No listener can number a dialog as it opens there, so
  * `hook` announces the openings themselves, in order.
  */
-export function isolatedReaderScripts(channel: string): IsolatedReaderScripts {
+export function isolatedReaderScripts(channel: string, queryChannel: string): IsolatedReaderScripts {
   return {
-    receiver: `((channel) => {
+    receiver: `((channel, queryChannel) => {
   const publish = (key, value) => Object.defineProperty(globalThis, Symbol.for(key), { value, enumerable: false, configurable: false, writable: false });
   const on = (kind, receive) => performance.addEventListener(channel + kind, (event) => {
     event.preventDefault();
@@ -227,7 +230,7 @@ export function isolatedReaderScripts(channel: string): IsolatedReaderScripts {
     watch(dialog);
     number(dialog);
   });
-  const hasOnclick = (el) => !performance.dispatchEvent(new FocusEvent(channel + ':onclick', { cancelable: true, relatedTarget: el }));
+  const hasOnclick = (el) => !performance.dispatchEvent(new FocusEvent(queryChannel + ':onclick', { cancelable: true, relatedTarget: el }));
   on(':ready', () => {
     publish(${JSON.stringify(CLOSED_SHADOW_ROOTS_KEY)}, roots);
     publish(${JSON.stringify(HAS_ONCLICK_KEY)}, hasOnclick);
@@ -235,13 +238,14 @@ export function isolatedReaderScripts(channel: string): IsolatedReaderScripts {
       publish(${JSON.stringify(MODAL_ORDER_KEY)}, order);
     }
   });
-})(${JSON.stringify(channel)});`,
-    hook: `((channel) => {
+})(${JSON.stringify(channel)}, ${JSON.stringify(queryChannel)});`,
+    hook: `((channel, queryChannel) => {
   const { performance, FocusEvent, Element, ShadowRoot, HTMLElement, HTMLDialogElement, EventTarget, Event, Reflect, Object } = globalThis;
   const { apply } = Reflect;
   const { getOwnPropertyDescriptor } = Object;
   const { addEventListener, dispatchEvent } = EventTarget.prototype;
   const { preventDefault } = Event.prototype;
+  const relatedTargetOf = getOwnPropertyDescriptor(FocusEvent.prototype, 'relatedTarget').get;
   const heard = (kind, relatedTarget) =>
     !apply(dispatchEvent, performance, [new FocusEvent(channel + kind, { __proto__: null, cancelable: true, relatedTarget })]);
   if (heard(':hooked', null)) return;
@@ -266,8 +270,8 @@ export function isolatedReaderScripts(channel: string): IsolatedReaderScripts {
     apply(preventDefault, event, []);
     drain();
   }]);
-  apply(addEventListener, performance, [channel + ':onclick', (event) => {
-    const target = event.relatedTarget;
+  apply(addEventListener, performance, [queryChannel + ':onclick', (event) => {
+    const target = apply(relatedTargetOf, event, []);
     try {
       if (target instanceof HTMLElement && target.onclick !== null) apply(preventDefault, event, []);
     } catch {}
@@ -317,7 +321,7 @@ export function isolatedReaderScripts(channel: string): IsolatedReaderScripts {
     };
   }
   announce(':ready');
-})(${JSON.stringify(channel)});`,
+})(${JSON.stringify(channel)}, ${JSON.stringify(queryChannel)});`,
     replay: `performance.dispatchEvent(new Event(${JSON.stringify(`${channel}:hooked`)}, { cancelable: true }));`,
   };
 }
