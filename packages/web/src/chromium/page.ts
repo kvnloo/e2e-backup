@@ -1071,26 +1071,27 @@ export class CdpPage {
     return object.objectId;
   }
 
-  async callOnMainWorldNode(
+  async callOnMainWorldNode<T = void>(
     frameId: string,
     nodeId: string,
     functionDeclaration: string,
     args: readonly unknown[],
-    dispatch: <T>(input: () => Promise<T>) => Promise<T>,
-  ): Promise<void> {
+    dispatch: <U>(input: () => Promise<U>) => Promise<U>,
+  ): Promise<T> {
     const { session } = this.live(frameId);
     const objectGroup = newObjectGroup();
     try {
       const { node: { backendNodeId } } = await session.send('DOM.describeNode', { objectId: nodeId });
       const { object: { objectId } } = await session.send('DOM.resolveNode', { backendNodeId, executionContextId: await this.mainWorld(frameId), objectGroup });
       if (objectId === undefined) throw stale(`node ${backendNodeId} is no longer in the page`);
-      const { exceptionDetails } = await dispatch(() => session.send('Runtime.callFunctionOn', {
+      const { result, exceptionDetails } = await dispatch(() => session.send('Runtime.callFunctionOn', {
         objectId,
         functionDeclaration,
         arguments: args.map((value) => ({ value })),
         returnByValue: true,
       }));
       if (exceptionDetails !== undefined) throw new PageScriptError(thrown(exceptionDetails));
+      return result.value as T;
     } finally {
       this.releaseGroup(frameId, objectGroup);
     }
