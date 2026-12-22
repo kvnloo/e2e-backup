@@ -198,8 +198,8 @@ export function isSnapshotPresentationFailure(error: unknown): boolean {
   return error instanceof Error && isPresentationFailure(error.cause);
 }
 
-export function isIncompleteAndroidCapture(error: Error): boolean {
-  const cause = error.cause;
+export function isIncompleteAndroidCapture(error: unknown): boolean {
+  const cause = error instanceof Error ? error.cause : undefined;
   if (!isAgentDeviceError(cause) || cause.code !== 'COMMAND_FAILED') return false;
   const { errorType, helper } = cause.details ?? {};
   const type = errorType ?? (typeof helper === 'object' && helper !== null && 'errorType' in helper ? helper.errorType : undefined);
@@ -322,6 +322,11 @@ export async function refusedSwipePath(
   }
 
   return new EngineError('NOT_ACTIONABLE', `${operation} failed: ${text}`, { retryable: false, cause });
+}
+
+export function afterCover(failure: Error, cover: Error): Error {
+  if (!(failure instanceof EngineError)) return failure;
+  return new EngineError(failure.code, `${failure.message} Earlier tries were refused: ${cover.message}`, { retryable: failure.retryable, cause: failure });
 }
 
 export function staleOr(cause: unknown, operation: string, where?: string): Error {

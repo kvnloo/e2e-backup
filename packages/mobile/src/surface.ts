@@ -38,7 +38,7 @@ import {
 } from '@e2e-dev/core/engine';
 import { obj } from './objects.ts';
 import type { MobileAppDeclaration } from './app.ts';
-import { appNotInstalled, daemonRequestSent, densityUnknown, isAppNotRunning, isCoveredRefusal, isDensityUnknown, isIncompleteAndroidCapture, isNoActiveRecording, isNoSession, isSessionAlreadyActive, isSnapshotPresentationFailure, isUnreadableCapture, ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING, refusedSwipePath, runCommand, staleOr, translateError } from './errors.ts';
+import { afterCover, appNotInstalled, daemonRequestSent, densityUnknown, isAppNotRunning, isCoveredRefusal, isDensityUnknown, isIncompleteAndroidCapture, isNoActiveRecording, isNoSession, isSessionAlreadyActive, isSnapshotPresentationFailure, isUnreadableCapture, ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING, refusedSwipePath, runCommand, staleOr, translateError } from './errors.ts';
 import { pointerInteraction, DEFAULT_LONG_PRESS_MS, MAX_TAP_COUNT } from './actions.ts';
 import { resolveExpression } from './locate.ts';
 import { stopProviderRecording, type ProviderRecording } from './provider-recording.ts';
@@ -2121,7 +2121,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         if (covered !== undefined && !input.hasSent && isTimeoutReason(cause)) {
           throw staleOr(covered.cause, label, this.where);
         }
-        const refusal = covered !== undefined && !input.hasSent && isUnreadableCapture(cause) ? covered.cause : cause;
+        const refusal = covered !== undefined && !input.hasSent && (isUnreadableCapture(cause) || isIncompleteAndroidCapture(cause)) ? covered.cause : cause;
         if (refusal === cause) input.reserveFirstSend(Date.now() - sendingFrom, () => staleOr(refusal, label, this.where));
         const { locatedBy } = entry;
         if (locatedBy === undefined || !this.retriesCover(refusal, action, operation, input, Date.now() - tryStartedAt)) {
@@ -2129,7 +2129,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
             this.noteGesture(operation);
             this.markAction(before);
           }
-          throw staleOr(refusal, label, this.where);
+          const failure = staleOr(refusal, label, this.where);
+          throw covered === undefined || !input.hasSent ? failure : afterCover(failure, staleOr(covered.cause, label, this.where));
         }
         covered = { cause: refusal, locatedBy };
       }

@@ -1521,6 +1521,24 @@ describe('a covered target', () => {
     expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['interactions.press', 'capture.snapshot']);
   });
 
+  it('names the cover in the error when a retried tap goes out and the timeout cuts it', async () => {
+    const h = harness({ transition: 0 });
+    await openHandle(h);
+    const about = await located(h, ABOUT);
+    let presses = 0;
+    h.fake.respond('interactions.press', () => {
+      presses += 1;
+      return new Promise((_resolve, reject) => setTimeout(() => reject(covered()), presses < 4 ? 100 : 600));
+    });
+
+    await expect(h.handle.perform!(about.ref, { kind: 'tap' }, test())).rejects.toMatchObject({
+      code: 'ACTION_MAY_HAVE_COMMITTED',
+      message: expect.stringContaining(`Earlier tries were refused: perform tap failed: ${COVERED.target_covered.text} Hint: ${COVERED.target_covered.hint}`),
+    });
+
+    expect(presses).toBe(4);
+  });
+
   it('keeps retrying a covered tap through a slow capture that cannot read the app', async () => {
     const h = harness({ platform: 'android', transition: 0 });
     await openHandle(h);
@@ -1534,6 +1552,26 @@ describe('a covered target', () => {
         androidSnapshotHelperFailureReason: 'content-poor-app-window',
       });
       return new Promise((_resolve, reject) => setTimeout(() => reject(unreadable), 375));
+    });
+    const before = h.fake.calls.length;
+
+    await h.handle.perform!(greet.ref, { kind: 'tap' }, test());
+
+    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['interactions.press', 'capture.snapshot', 'capture.snapshot', 'interactions.press']);
+  });
+
+  it('keeps retrying a covered tap through an incomplete Android capture', async () => {
+    const h = harness({ platform: 'android', transition: 0 });
+    await openHandle(h);
+    coveredFor(h, 'interactions.press', 1, covered, ANDROID_ID_SNAPSHOT);
+    const greet = await located(h, testIdQuery('greet'));
+    let captures = 0;
+    h.fake.respond('capture.snapshot', () => {
+      captures += 1;
+      if (captures > 1) return ANDROID_ID_SNAPSHOT;
+      throw new AppError('COMMAND_FAILED', 'Android accessibility capture remained incomplete after 500 ms', {
+        errorType: 'com.callstack.agentdevice.snapshothelper.AccessibilityCaptureStabilizer$IncompleteCaptureException',
+      });
     });
     const before = h.fake.calls.length;
 
@@ -1569,20 +1607,20 @@ describe('a covered target', () => {
   });
 
   it('does not report the cover for an unreadable capture after a retry sent input', async () => {
-    const h = harness({ transition: 0 });
+    const h = harness({ platform: 'android', transition: 0 });
     await openHandle(h);
-    coveredFor(h, 'interactions.swipe', 1);
-    const scroller = await located(h, { kind: 'query', query: { kind: 'label', value: { kind: 'string', value: 'Scroller', exact: true } } });
+    coveredFor(h, 'interactions.swipe', 1, covered, ANDROID_ID_SNAPSHOT);
+    const form = await located(h, testIdQuery('form'));
     let captures = 0;
     h.fake.respond('capture.snapshot', () => {
       captures += 1;
-      if (captures <= 3) return SETTINGS_SNAPSHOT;
+      if (captures <= 3) return ANDROID_ID_SNAPSHOT;
       throw new AppError('COMMAND_FAILED', 'Android snapshot helper returned insufficient foreground app content', {
         androidSnapshotHelperFailureReason: 'content-poor-app-window',
       });
     });
 
-    await expect(h.handle.perform!(scroller.ref, { kind: 'scrollTo', edge: 'bottom' }, test())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    await expect(h.handle.perform!(form.ref, { kind: 'scrollTo', edge: 'bottom' }, test())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
 
     expect(h.fake.methods().filter((method) => method === 'interactions.swipe')).toHaveLength(2);
   });
@@ -1795,13 +1833,13 @@ describe('a covered target', () => {
     expect(h.fake.methods().filter((method) => method === 'interactions.longPress').length).toBeGreaterThan(1);
   });
 
-  it('fails a covered long press with the cover when the retry\'s capture leaves too little time for the hold', async () => {
+  it('fails a covered long press with the cover when the time left after the retry\'s capture cannot fit both the hold and the refused send', async () => {
     const h = harness({ transition: 0 });
     await openHandle(h);
-    coveredFor(h, 'interactions.longPress', Infinity);
     const about = await located(h, ABOUT);
     // oxlint-disable-next-line e2e/no-test-sleep -- a fake modeling a slow capture, driven by the fake timers
-    h.fake.respond('capture.snapshot', () => new Promise((resolve) => setTimeout(() => resolve(SETTINGS_SNAPSHOT), 450)));
+    h.fake.respond('capture.snapshot', () => new Promise((resolve) => setTimeout(() => resolve(SETTINGS_SNAPSHOT), 100)));
+    h.fake.respond('interactions.longPress', () => new Promise((_resolve, reject) => setTimeout(() => reject(covered()), 200)));
     const before = h.fake.calls.length;
 
     await expect(h.handle.perform!(about.ref, { kind: 'longPress', durationMs: 500 }, test())).rejects.toMatchObject({
