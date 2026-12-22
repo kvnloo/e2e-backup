@@ -225,6 +225,9 @@ export function clockControl(call?: ClockCall): void | Promise<void> {
       configurable: true,
     });
   }
+  for (const key of ['getEntries', 'getEntriesByName', 'getEntriesByType']) {
+    Object.defineProperty(performance, key, { value: () => [], writable: true, configurable: true });
+  }
   if (typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function') {
     const proto = Intl.DateTimeFormat.prototype as Intl.DateTimeFormat;
     const nativeFormat: ((this: Intl.DateTimeFormat) => Intl.DateTimeFormat['format']) | undefined = Object.getOwnPropertyDescriptor(proto, 'format')?.get;

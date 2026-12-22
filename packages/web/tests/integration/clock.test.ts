@@ -52,12 +52,16 @@ describe('context.clock', () => {
 
   const iso = (ms: number) => new Date(ms).toISOString();
 
-  it('pauses at a time, and fires a timer only as runFor reaches it, through a navigation', async () => {
+  it('pauses at a time, and fires a timer only as runFor reaches it, through a navigation, hiding native performance entries', async () => {
     await inAttempt(async (engine, handle, clock) => {
       await clock.install({ time: T0 });
       await clock.pauseAt(T0 + HOUR);
       await open(engine, handle);
       expect(await read(handle)).toEqual({ loaded: iso(T0 + HOUR), now: T0 + HOUR, timer: 'waiting' });
+      expect(await (await testPage(handle)).evaluate(() => {
+        performance.mark('opened');
+        return [performance.getEntries(), performance.getEntriesByName('opened'), performance.getEntriesByType('mark')].map((entries) => entries.length);
+      })).toEqual([0, 0, 0]);
       await clock.runFor(999);
       expect(await read(handle)).toMatchObject({ now: T0 + HOUR + 999, timer: 'waiting' });
       await clock.runFor('00:01');
