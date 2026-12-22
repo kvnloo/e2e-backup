@@ -2137,11 +2137,12 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
 
   const readTargetOf = (el: Element): Element => {
     const editable = (at: Element): boolean => isHtml(at) && at.isContentEditable;
-    const widget = (at: Element): boolean => localOf(at) === 'button' || ['button', 'checkbox', 'switch', 'radio'].indexOf(explicitRole(at) ?? '') !== -1;
+    const climbable = (at: Element): boolean => localOf(at) === 'button' || ['button', 'checkbox', 'radio'].indexOf(explicitRole(at) ?? '') !== -1;
+    const widget = (at: Element): boolean => climbable(at) || explicitRole(at) === 'switch';
     let target = el;
     if (!elMatches(el, 'input, textarea, select') && !editable(el)) {
       for (let at: Element | null = el; at !== null; at = parentElOf(at)) {
-        if (widget(at)) {
+        if (climbable(at)) {
           target = at;
           break;
         }

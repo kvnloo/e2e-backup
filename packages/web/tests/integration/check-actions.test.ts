@@ -172,9 +172,13 @@ describe.each(KINDS)('through the %s target', (kind) => {
     });
   });
 
-  test('refuses a control that cannot be checked', async ({ page }) => {
-    await page.setContent('<button id="go">Go</button>');
+  test('refuses a control that cannot be checked, and the text inside a non-button switch', async ({ page }) => {
+    await page.setContent(`
+      <button id="go">Go</button>
+      <div role="switch" aria-checked="false" tabindex="0" onclick="this.setAttribute('aria-checked', 'true')"><span id="wifi">Wi-Fi</span></div>`);
     expect(await perform(await targetOf(page, kind, '#go'), { kind: 'check' })).toMatchObject({ code: 'NOT_ACTIONABLE' });
+    expect(await perform(await targetOf(page, kind, '#wifi'), { kind: 'check' }, REFUSAL_TIMEOUT_MS)).toMatchObject({ code: 'NOT_ACTIONABLE' });
+    expect(await page.getAttribute('[role=switch]', 'aria-checked')).toBe('false');
   });
 });
 

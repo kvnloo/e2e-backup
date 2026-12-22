@@ -269,6 +269,7 @@ describe('a label or a button around a control', () => {
       <button disabled><span data-testid="save">Save</span></button>
       <label>Plan <select><option>Any</option><option data-testid="sold-out" disabled>Sold out</option></select></label>
       <label><input type="checkbox" checked><span role="switch checkbox" aria-checked="false"><span data-testid="switch">Dark</span></span></label>
+      <div role="switch" aria-checked="false" aria-disabled="true" tabindex="0"><span data-testid="bluetooth">Bluetooth</span></div>
       <label>Country <div role="combobox" tabindex="0" data-testid="country">Japan</div><input value="Other"></label>
     `);
     const options = { testIdAttribute: 'data-testid', secureFieldSelector: SECURE_FIELD_SELECTOR, mode: { kind: 'node' as const } };
@@ -281,7 +282,8 @@ describe('a label or a button around a control', () => {
     expect((await read('password')).value).toBeNull();
     expect((await read('save')).disabled).toBe(true);
     expect(await read('sold-out')).toEqual({ value: null, checked: null, disabled: true, readonly: null });
-    expect((await read('switch')).checked).toBe(false);
+    expect(await read('bluetooth')).toMatchObject({ checked: null, disabled: false });
+    expect((await read('switch')).checked).toBe(true);
     expect((await read('country')).value).toBe('Japan');
     expect(await page.getByTestId('quantity').inputValue()).toBe('4');
     expect(await page.getByTestId('quantity').isEditable()).toBe(false);

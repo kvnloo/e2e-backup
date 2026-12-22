@@ -222,7 +222,7 @@ function checkControl(node: Element, roles: readonly string[]): Element {
   let control = node;
   if (!matches(control, 'input, textarea, select') && !editable(control)) {
     for (let at: Element | null = control; at !== null; at = parentOf(at)) {
-      if (matches(at, 'button') || ['button', 'checkbox', 'switch', 'radio'].includes(role(at))) {
+      if (matches(at, 'button') || ['button', 'checkbox', 'radio'].includes(role(at))) {
         control = at;
         break;
       }

@@ -946,6 +946,20 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('refuses to check the text inside a non-button switch, as Playwright retargets only to buttons, checkboxes, and radios', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = '<div role="switch" tabindex="0" aria-checked="false" onclick="this.setAttribute(\\'aria-checked\\', \\'true\\')"><span id="wifi">Wi-Fi</span></div>'`);
+      await expect(performOnNode(own, registry, (await onlyNode(own, '#wifi')).ref, { kind: 'check' }, call(500))).rejects.toMatchObject({
+        code: 'NOT_ACTIONABLE',
+        message: expect.stringContaining('Not a checkbox or radio button'),
+      });
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('[role=switch]').getAttribute('aria-checked')`)).toBe('false');
+    } finally {
+      await own.close();
+    }
+  });
+
   it('presses the row a re-sort moved away from a pointer that rests on the point, not the row moved under it', async () => {
     const own = await tab('/resorts');
     const hits = (): Promise<string[]> => own.evaluateMainWorld<string[]>(own.mainFrame, 'globalThis.hits');

@@ -244,7 +244,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const widgetOf = (target: Element): Element => {
     if (elMatches(target, 'input, textarea, select') || isEditableEl(target)) return target;
     for (let at: Element | null = target; at !== null; at = parentElOf(at)) {
-      if (elMatches(at, 'button') || ['button', 'checkbox', 'switch', 'radio'].includes(explicitRole(at))) return at;
+      if (elMatches(at, 'button') || ['button', 'checkbox', 'radio'].includes(explicitRole(at))) return at;
     }
     return target;
   };
