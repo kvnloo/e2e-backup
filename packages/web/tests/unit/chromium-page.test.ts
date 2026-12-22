@@ -1377,6 +1377,17 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('taps a fixed inline link at its visible text when its leading icon is clipped offscreen', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = ${JSON.stringify('<div style="position:fixed;top:0;left:-40px;white-space:nowrap"><a id="more" href="#more"><span style="display:inline-block;width:30px;height:16px"></span> Read more</a></div>')}`);
+      await performOnNode(own, registry, (await onlyNode(own, '#more')).ref, { kind: 'tap' }, call(2_000));
+      expect(await own.evaluateMainWorld(own.mainFrame, 'location.hash')).toBe('#more');
+    } finally {
+      await own.close();
+    }
+  });
+
   it('cancels a touch tap whose lift the browser refuses, and fails the tap', async () => {
     const own = await tab('/plain');
     try {

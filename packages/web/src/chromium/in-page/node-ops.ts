@@ -287,8 +287,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     return null;
   };
   const replacedTags = new Set(['img', 'video', 'audio', 'canvas', 'iframe', 'embed', 'object', 'input', 'textarea', 'select', 'button', 'meter', 'progress']);
-  const firstContentArea = (element: Element): { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null => {
-    const own = (): ReturnType<typeof firstArea> => firstArea(Array.from(clientRectsOf(element)));
+  const contentArea = (element: Element, keep: (rect: DOMRect) => boolean): ReturnType<typeof firstArea> => {
+    const own = (): ReturnType<typeof firstArea> => firstArea(Array.from(clientRectsOf(element)).filter(keep));
     if (!isHtmlEl(element) || replacedTags.has(tagOf(element).toLowerCase()) || getComputedStyle(element).display !== 'inline') return own();
     const doc = ownerDocOf(element);
     const visit = (container: Element | ShadowRoot): ReturnType<typeof firstArea> => {
@@ -298,19 +298,24 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         if (child.nodeType === 3) {
           const range = doc.createRange();
           range.selectNode(child);
-          const box = firstArea(Array.from(range.getClientRects()));
+          const box = firstArea(Array.from(range.getClientRects()).filter(keep));
           if (box !== null) return box;
           continue;
         }
         if (!(child instanceof Element)) continue;
         const { display, position } = getComputedStyle(child);
         if (display === 'none' || position === 'absolute' || position === 'fixed') continue;
-        const box = display === 'contents' ? visit(shadowOf(child) ?? child) : firstContentArea(child);
+        const box = display === 'contents' ? visit(shadowOf(child) ?? child) : contentArea(child, keep);
         if (box !== null) return box;
       }
       return null;
     };
     return visit(shadowOf(element) ?? element) ?? own();
+  };
+  const firstContentArea = (element: Element): ReturnType<typeof firstArea> => {
+    const width = viewWidth();
+    const height = viewHeight();
+    return contentArea(element, (rect) => rect.x < width && rect.y < height && rect.x + rect.width > 0 && rect.y + rect.height > 0) ?? contentArea(element, () => true);
   };
   const contentsBox = (element: Element): { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null => {
     if (clientRectsOf(element).length > 0 || getComputedStyle(element).display !== 'contents') return null;
