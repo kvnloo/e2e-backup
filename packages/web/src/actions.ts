@@ -200,29 +200,46 @@ async function setChecked(target: ActionTarget, checked: boolean, operation: Con
 }
 
 async function elementInShownFrame(target: ActionTarget, deadline: Deadline, signal: AbortSignal, verb: string): Promise<ElementHandle<Element>> {
-  const resolve = (): Promise<ElementHandle<Element>> =>
-    target.kind === 'element' ? Promise.resolve(target.element) : target.locator.elementHandle({ timeout: Math.max(1, deadline.remaining()) });
-  if (target.kind === 'locator') {
-    const first = await resolve();
-    const frame = await first.ownerFrame();
-    if (frame === null || frame.parentFrame() === null) return first;
-    void first.dispose().catch(() => undefined);
+  if (target.kind === 'element') {
+    await pollCondition({
+      deadline,
+      signal,
+      negated: false,
+      evaluate: () => frameShown(target.element),
+      onTimeout: () => new EngineError('NOT_ACTIONABLE', `${verb}: the frame it is in is not visible`, { retryable: false }),
+    });
+    return target.element;
   }
+  const resolve = (): Promise<ElementHandle<Element>> => target.locator.elementHandle({ timeout: Math.max(1, deadline.remaining()) });
+  const first = await resolve();
+  const frame = await first.ownerFrame();
+  if (frame === null || frame.parentFrame() === null) return first;
+  void first.dispose().catch(() => undefined);
+  const inShownFrame = async (): Promise<ElementHandle<Element> | undefined> => {
+    const element = await resolve();
+    let shown = false;
+    try {
+      shown = await frameShown(element);
+    } finally {
+      if (!shown) void element.dispose().catch(() => undefined);
+    }
+    return shown ? element : undefined;
+  };
+  let found: ElementHandle<Element> | undefined;
   await pollCondition({
     deadline,
     signal,
     negated: false,
     evaluate: async () => {
-      const element = await resolve();
-      try {
-        return await frameShown(element);
-      } finally {
-        if (target.kind === 'locator') void element.dispose().catch(() => undefined);
-      }
+      const probe = await inShownFrame();
+      if (probe === undefined) return false;
+      void probe.dispose().catch(() => undefined);
+      found = await inShownFrame();
+      return found !== undefined;
     },
     onTimeout: () => new EngineError('NOT_ACTIONABLE', `${verb}: the frame it is in is not visible`, { retryable: false }),
   });
-  return resolve();
+  return found!;
 }
 
 async function frameShown(element: ElementHandle<Element>): Promise<boolean> {

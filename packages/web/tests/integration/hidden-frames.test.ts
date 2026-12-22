@@ -92,6 +92,16 @@ describe('a node inside a hidden frame', () => {
     expect(matches).toHaveLength(1);
     expect(matches[0]!.states?.hidden).toBeUndefined();
   });
+
+  it('reports a stale match before it waits on a hidden frame the locator no longer picks', async () => {
+    await page.setContent('<iframe id="first" data-active hidden srcdoc="<button>Go</button>"></iframe><iframe id="second" srcdoc="<button>Go</button>"></iframe>');
+    const [node] = await handle.locate(withinFrames(['iframe[data-active]'], BUTTON), operation);
+    await page.evaluate(() => {
+      document.getElementById('first')!.removeAttribute('data-active');
+      document.getElementById('second')!.setAttribute('data-active', '');
+    });
+    await expect(handle.perform(node!.ref, { kind: 'tap' }, operation)).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+  });
 });
 
 const SHOWN_LATER = `<!doctype html>

@@ -132,7 +132,10 @@ export function performOnNode(page: CdpPage, registry: CdpRefRegistry, ref: Node
     const home = registry.lookup(ref);
     const step: Step = { page, frameId: home.frameId, registryId: home.registryId, call: budget.call, deadline: budget.waits, registry, home, budget, remote: options?.remote === true, touchscreen };
     if (action.kind === 'scrollTo' && ref.id === ROOT_NODE_ID) return scrollTo(step, action, true);
-    if (FRAME_SHOWN_ACTIONS.has(action.kind)) await waitFrameShown(step);
+    if (FRAME_SHOWN_ACTIONS.has(action.kind) && home.frameId !== page.mainFrame) {
+      await verifyUnique(page, registry, home, budget.waits, budget.call.signal);
+      await waitFrameShown(step);
+    }
     await verifyUnique(page, registry, home, budget.waits, budget.call.signal);
     return act(step, action);
   });
