@@ -1802,10 +1802,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     return this.bind(this.onlyMatch(entry.locatedBy, entry, latest.index, false), latest);
   }
 
-  private retriesCover(cause: unknown, action: LocatorAction, operation: EngineCall, input: InputBudget, nextTryMs: number): boolean {
+  private retriesCover(cause: unknown, operation: EngineCall, input: InputBudget, nextTryMs: number): boolean {
     if (operation.origin !== 'test' || !isCoveredRefusal(cause) || input.hasSent) return false;
-    if (input.remainingMs() <= COVER_POLL_MS + nextTryMs) return false;
-    return action.kind !== 'dragTo' || this.resolveRef(action.target).locatedBy !== undefined;
+    return input.remainingMs() > COVER_POLL_MS + nextTryMs;
   }
 
   private async waitOutTransition(operation: EngineCall, budget: InputBudget, interval = this.transitionMs): Promise<void> {
@@ -2127,9 +2126,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
             throw staleOr(covered.cause, label, this.where);
           }
           const refusal = covered !== undefined && !input.hasSent && (isUnreadableCapture(cause) || isIncompleteAndroidCapture(cause)) ? covered.cause : cause;
-          if (refusal === cause) input.reserveFirstSend(Date.now() - sendingFrom, () => staleOr(refusal, label, this.where));
           const { locatedBy } = entry;
-          if (locatedBy === undefined || !this.retriesCover(refusal, action, operation, input, Date.now() - tryStartedAt)) {
+          if (locatedBy === undefined || !this.retriesCover(refusal, operation, input, Date.now() - tryStartedAt)) {
             if ((action.kind === 'swipe' || action.kind === 'scrollIntoView') && input.hasSent) {
               this.noteGesture(operation);
               this.markAction(before);
@@ -2138,6 +2136,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
             throw afterCover(staleOr(input.settle(refusal), label, this.where), staleOr(covered.cause, label, this.where));
           }
           covered = { cause: refusal, locatedBy };
+          if (refusal === cause) input.reserveFirstSend(Date.now() - sendingFrom, () => staleOr(refusal, label, this.where));
         }
         await sleep(COVER_POLL_MS, operation.signal);
       }

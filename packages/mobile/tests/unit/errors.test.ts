@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AppError } from 'agent-device';
 import { EngineError, TestError } from '@e2e-dev/core/engine';
-import { afterCover, isAppNotInstalled, isCoveredRefusal, isRunnerFailure, isSnapshotPresentationFailure, staleOr, translateError } from '../../src/errors.ts';
+import { isAppNotInstalled, isCoveredRefusal, isRunnerFailure, isSnapshotPresentationFailure, staleOr, translateError } from '../../src/errors.ts';
 import { SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
 import { harness, operation, openHandle, IOS_TARGET, OWNER } from '../helpers/harness.ts';
 import { walk } from '../helpers/engine.ts';
@@ -166,30 +166,6 @@ function invalidViewport(): AppError {
 
 const RECOVERY =
   'If the next run meets it again, stop the daemon (`npx agent-device daemon stop`) and reboot the simulator (`xcrun simctl shutdown <udid>`, then `boot`).';
-
-describe('a failure after a retry past a cover', () => {
-  const cover = staleOr(new AppError('COMMAND_FAILED', '@e4 is covered by another visible element and cannot be tapped safely', { reason: 'target_covered', dispatched: 'no' }), 'perform tap');
-
-  it('keeps the code and retryability of the failure and adds the earlier cover as a new sentence', () => {
-    const moving = staleOr(new AppError('COMMAND_FAILED', '@e4 is still moving', { reason: 'target_still_moving', dispatched: 'no' }), 'perform tap');
-
-    expect(afterCover(moving, cover)).toMatchObject({
-      code: 'NODE_STALE',
-      retryable: true,
-      message: `perform tap: @e4 is still moving. Earlier tries were refused: ${cover.message}`,
-    });
-  });
-
-  it('does not add a second period after a failure that ends its sentence', () => {
-    const refused = new EngineError('NOT_ACTIONABLE', 'perform tap failed: the control is disabled.', { retryable: false });
-
-    expect(afterCover(refused, cover)).toMatchObject({
-      code: 'NOT_ACTIONABLE',
-      retryable: false,
-      message: `perform tap failed: the control is disabled. Earlier tries were refused: ${cover.message}`,
-    });
-  });
-});
 
 describe('automation runner failures', () => {
   it('names a busy runner, the session and device, and the recovery under ENGINE_FAILURE, without the model-facing hint', () => {

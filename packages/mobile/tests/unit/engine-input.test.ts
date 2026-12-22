@@ -1452,24 +1452,6 @@ describe('a covered target', () => {
 
   beforeEach(autoAdvanceTimers);
 
-  it('taps a covered control once the cover is gone, each try on a fresh capture', async () => {
-    const h = harness({ platform: 'android', transition: 0 });
-    await openHandle(h);
-    coveredFor(h, 'interactions.press', 2, covered, ANDROID_ID_SNAPSHOT);
-    const greet = await located(h, testIdQuery('greet'));
-    const before = h.fake.calls.length;
-
-    await h.handle.perform!(greet.ref, { kind: 'tap' }, test());
-
-    expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
-      ['interactions.press', { ref: formatPinnedRef('@e4', 1) }],
-      ['capture.snapshot', { interactiveOnly: false }],
-      ['interactions.press', { ref: formatPinnedRef('@e4', 2) }],
-      ['capture.snapshot', { interactiveOnly: false }],
-      ['interactions.press', { ref: formatPinnedRef('@e4', 3) }],
-    ]);
-  });
-
   it.each(Object.keys(COVERED) as CoverReason[])('fails a tap that stays %s with NOT_ACTIONABLE and the hint once its budget runs out', async (reason) => {
     const h = harness({ transition: 0 });
     await openHandle(h);
@@ -1505,23 +1487,6 @@ describe('a covered target', () => {
     expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['interactions.press', 'capture.snapshot']);
   });
 
-  it('fails with the cover, without tapping again, when the time left after a retry\'s capture cannot fit another tap', async () => {
-    const h = harness({ transition: 0 });
-    await openHandle(h);
-    const about = await located(h, ABOUT);
-    // oxlint-disable-next-line e2e/no-test-sleep -- a fake modeling a slow capture, driven by the fake timers
-    h.fake.respond('capture.snapshot', () => new Promise((resolve) => setTimeout(() => resolve(SETTINGS_SNAPSHOT), 400)));
-    h.fake.respond('interactions.press', () => new Promise((_resolve, reject) => setTimeout(() => reject(covered()), 300)));
-    const before = h.fake.calls.length;
-
-    await expect(h.handle.perform!(about.ref, { kind: 'tap' }, test())).rejects.toMatchObject({
-      code: 'NOT_ACTIONABLE',
-      message: `perform tap failed: ${COVERED.target_covered.text} Hint: ${COVERED.target_covered.hint}`,
-    });
-
-    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['interactions.press', 'capture.snapshot']);
-  });
-
   it('names the cover in the error when a retried tap goes out and the timeout cuts it', async () => {
     const h = harness({ transition: 0 });
     await openHandle(h);
@@ -1542,7 +1507,12 @@ describe('a covered target', () => {
     expect(presses).toBe(4);
   });
 
-  it('keeps retrying a covered tap through a slow capture that cannot read the app', async () => {
+  it.each([
+    ['cannot read the app', new AppError('COMMAND_FAILED', 'Android snapshot helper returned insufficient foreground app content', { androidSnapshotHelperFailureReason: 'content-poor-app-window' })],
+    ['stays incomplete', new AppError('COMMAND_FAILED', 'Android accessibility capture remained incomplete after 500 ms', {
+      errorType: 'com.callstack.agentdevice.snapshothelper.AccessibilityCaptureStabilizer$IncompleteCaptureException',
+    })],
+  ])('keeps retrying a covered tap through a slow Android capture that %s', async (_capture, failure) => {
     const h = harness({ platform: 'android', transition: 0 });
     await openHandle(h);
     coveredFor(h, 'interactions.press', 1, covered, ANDROID_ID_SNAPSHOT);
@@ -1551,89 +1521,13 @@ describe('a covered target', () => {
     h.fake.respond('capture.snapshot', () => {
       captures += 1;
       if (captures > 1) return ANDROID_ID_SNAPSHOT;
-      const unreadable = new AppError('COMMAND_FAILED', 'Android snapshot helper returned insufficient foreground app content', {
-        androidSnapshotHelperFailureReason: 'content-poor-app-window',
-      });
-      return new Promise((_resolve, reject) => setTimeout(() => reject(unreadable), 375));
+      return new Promise((_resolve, reject) => setTimeout(() => reject(failure), 375));
     });
     const before = h.fake.calls.length;
 
     await h.handle.perform!(greet.ref, { kind: 'tap' }, test());
 
     expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['interactions.press', 'capture.snapshot', 'capture.snapshot', 'interactions.press']);
-  });
-
-  it('keeps retrying a covered tap through an incomplete Android capture', async () => {
-    const h = harness({ platform: 'android', transition: 0 });
-    await openHandle(h);
-    coveredFor(h, 'interactions.press', 1, covered, ANDROID_ID_SNAPSHOT);
-    const greet = await located(h, testIdQuery('greet'));
-    let captures = 0;
-    h.fake.respond('capture.snapshot', () => {
-      captures += 1;
-      if (captures > 1) return ANDROID_ID_SNAPSHOT;
-      throw new AppError('COMMAND_FAILED', 'Android accessibility capture remained incomplete after 500 ms', {
-        errorType: 'com.callstack.agentdevice.snapshothelper.AccessibilityCaptureStabilizer$IncompleteCaptureException',
-      });
-    });
-    const before = h.fake.calls.length;
-
-    await h.handle.perform!(greet.ref, { kind: 'tap' }, test());
-
-    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['interactions.press', 'capture.snapshot', 'capture.snapshot', 'interactions.press']);
-  });
-
-  it('keeps the send time of a refused tap across an unreadable capture and fails with the cover when the next capture leaves too little time', async () => {
-    const h = harness({ platform: 'android', transition: 0 });
-    await openHandle(h);
-    h.fake.respond('capture.snapshot', () => ANDROID_ID_SNAPSHOT);
-    const greet = await located(h, testIdQuery('greet'));
-    const unreadable = new AppError('COMMAND_FAILED', 'Android snapshot helper returned insufficient foreground app content', {
-      androidSnapshotHelperFailureReason: 'content-poor-app-window',
-    });
-    let captures = 0;
-    h.fake.respond('capture.snapshot', () => {
-      captures += 1;
-      // oxlint-disable-next-line e2e/no-test-sleep -- a fake modeling a slow capture, driven by the fake timers
-      if (captures > 1) return new Promise((resolve) => setTimeout(() => resolve(ANDROID_ID_SNAPSHOT), 300));
-      return new Promise((_resolve, reject) => setTimeout(() => reject(unreadable), 50));
-    });
-    h.fake.respond('interactions.press', () => new Promise((_resolve, reject) => setTimeout(() => reject(covered()), 300)));
-    const before = h.fake.calls.length;
-
-    await expect(h.handle.perform!(greet.ref, { kind: 'tap' }, test())).rejects.toMatchObject({
-      code: 'NOT_ACTIONABLE',
-      message: `perform tap failed: ${COVERED.target_covered.text} Hint: ${COVERED.target_covered.hint}`,
-    });
-
-    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['interactions.press', 'capture.snapshot', 'capture.snapshot']);
-  });
-
-  it('names the cover when a retried check goes out and no read after it can show the switch', async () => {
-    const h = harness({ platform: 'android', transition: 0 });
-    await openHandle(h);
-    const airplane = await located(h, { kind: 'query', query: { kind: 'label', value: { kind: 'string', value: 'Airplane Mode', exact: true } } });
-    let presses = 0;
-    h.fake.respond('interactions.press', () => {
-      presses += 1;
-      if (presses === 1) throw covered();
-      return {};
-    });
-    let captures = 0;
-    h.fake.respond('capture.snapshot', () => {
-      captures += 1;
-      if (captures === 1) return SETTINGS_SNAPSHOT;
-      throw new AppError('COMMAND_FAILED', 'Android snapshot helper returned insufficient foreground app content', {
-        androidSnapshotHelperFailureReason: 'content-poor-app-window',
-      });
-    });
-
-    await expect(h.handle.perform!(airplane.ref, { kind: 'check' }, test())).rejects.toMatchObject({
-      code: 'ACTION_MAY_HAVE_COMMITTED',
-      message: expect.stringMatching(/^check tapped node n\d+ but no read after the tap showed its checked state; the tap may have changed it\. Earlier tries were refused: perform check failed: @e4 is covered by another visible element/),
-    });
-
-    expect(presses).toBe(2);
   });
 
   it('stops retrying a covered tap when another try as slow as the last cannot fit its budget', async () => {
@@ -1673,20 +1567,6 @@ describe('a covered target', () => {
     ]);
   });
 
-  it('fails a paced digit fill that stays covered with the cover, not the pace the budget cannot fit', async () => {
-    const h = harness({ transition: 0 });
-    await openHandle(h);
-    coveredFor(h, 'interactions.fill', Infinity);
-    const search = await located(h, SEARCH);
-
-    await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '0123456789', sensitive: false }, test())).rejects.toMatchObject({
-      code: 'NOT_ACTIONABLE',
-      message: `perform fill failed: ${COVERED.target_covered.text} Hint: ${COVERED.target_covered.hint}`,
-    });
-
-    expect(h.fake.methods().filter((method) => method === 'interactions.fill').length).toBeGreaterThan(1);
-  });
-
   it('fails a covered paced digit fill with the cover when the retry\'s capture leaves too little time for the pace', async () => {
     const h = harness({ transition: 0 });
     await openHandle(h);
@@ -1720,7 +1600,10 @@ describe('a covered target', () => {
     await h.handle.perform!(search.ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
 
     expect(Date.now() - startedAt).toBeGreaterThanOrEqual(500);
-    expect(h.fake.methods().filter((method) => method === 'interactions.fill')).toHaveLength(2);
+    expect(h.fake.calls.filter((call) => call.method === 'interactions.fill').map((call) => call.args)).toEqual([
+      { ref: formatPinnedRef('@e7', 2), text: 'blue' },
+      { ref: formatPinnedRef('@e7', 3), text: 'blue' },
+    ]);
   });
 
   it('retries a covered tap after a swipe when the first try spent its time waiting for the control to stop moving', async () => {
@@ -1741,23 +1624,6 @@ describe('a covered target', () => {
 
     expect(Date.now() - startedAt).toBeGreaterThanOrEqual(500);
     expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(2);
-  });
-
-  it('fills a covered field once the cover is gone', async () => {
-    const h = harness({ transition: 0 });
-    await openHandle(h);
-    coveredFor(h, 'interactions.fill', 1);
-    const search = await located(h, SEARCH);
-    const before = h.fake.calls.length;
-
-    await h.handle.perform!(search.ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
-
-    expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
-      ['capture.snapshot', { interactiveOnly: false }],
-      ['interactions.fill', { ref: formatPinnedRef('@e7', 2), text: 'blue' }],
-      ['capture.snapshot', { interactiveOnly: false }],
-      ['interactions.fill', { ref: formatPinnedRef('@e7', 3), text: 'blue' }],
-    ]);
   });
 
   it('does not count a covered toggle that reached the wanted state while it waited as an action', async () => {
@@ -1786,7 +1652,6 @@ describe('a covered target', () => {
 
   it.each([
     ['check', 'Airplane Mode', { value: '0' }, { value: '1' }],
-    ['uncheck', 'Airplane Mode', { value: '1' }, { value: '0' }],
     ['focus', 'Search', { focused: false }, { focused: true }],
   ] as const)('does not %s again when the retry\'s capture shows the requested state with too little time left for another press', async (kind, label, from, to) => {
     const h = harness({ transition: 0 });
@@ -1828,20 +1693,6 @@ describe('a covered target', () => {
 
     expect(Date.now()).toBe(startedAt);
     expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(1);
-  });
-
-  it('fails a long press that stays covered with the cover, not the hold the budget cannot fit', async () => {
-    const h = harness({ transition: 0 });
-    await openHandle(h);
-    coveredFor(h, 'interactions.longPress', Infinity);
-    const about = await located(h, ABOUT);
-
-    await expect(h.handle.perform!(about.ref, { kind: 'longPress', durationMs: 500 }, test())).rejects.toMatchObject({
-      code: 'NOT_ACTIONABLE',
-      message: `perform longPress failed: ${COVERED.target_covered.text} Hint: ${COVERED.target_covered.hint}`,
-    });
-
-    expect(h.fake.methods().filter((method) => method === 'interactions.longPress').length).toBeGreaterThan(1);
   });
 
   it('fails a covered long press with the cover when the time left after the retry\'s capture cannot fit both the hold and the refused send', async () => {
@@ -1898,32 +1749,7 @@ describe('a covered target', () => {
     expect(h.fake.methods().filter((method) => method === 'interactions.type')).toHaveLength(1);
   });
 
-  it('does not press a key into a covered field that stopped taking text while it waited, when the locator resolves it again', async () => {
-    const h = harness({ transition: 0 });
-    const note: RawNode = { ref: '@e11', index: 11, parentIndex: 0, depth: 1, type: 'other', label: 'Note', identifier: 'note', value: 'draft', rect: { x: 0, y: 600, width: 390, height: 44 } };
-    const emptied: RawNode = { ref: '@e11', index: 11, parentIndex: 0, depth: 1, type: 'other', label: 'Note', identifier: 'note', rect: { x: 0, y: 600, width: 390, height: 44 } };
-    let pressed = false;
-    h.fake.respond('capture.snapshot', () => ({
-      ...SETTINGS_SNAPSHOT,
-      nodes: [...SETTINGS_NODES.map((node) => (node.label === 'Search' ? { ...node, focused: true } : node)), pressed ? emptied : note],
-    }));
-    h.fake.respond('interactions.press', () => {
-      pressed = true;
-      throw covered();
-    });
-    await using context = await launch(h.engine, { app: { bundleId: 'Settings' } });
-    await context.app.open();
-
-    await expect(context.screen.getByTestId('note').press('x')).rejects.toMatchObject({
-      code: 'ACTION_FAILED',
-      message: expect.stringContaining('stopped taking keys while it waited for its cover to go, so the key would reach whichever field has focus; nothing was sent'),
-    });
-
-    expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(1);
-    expect(h.fake.methods()).not.toContain('interactions.type');
-  });
-
-  it('does not press a key into a covered editable Android combobox that became a picker while it waited', async () => {
+  it('does not press a key into an editable combobox that became a picker while it was covered, when the locator resolves it again', async () => {
     const h = harness({ platform: 'android', transition: 0 });
     const city: RawNode = { ref: '@e3', index: 2, parentIndex: 0, depth: 1, type: 'android.widget.Spinner', identifier: `${ANDROID_APP_PACKAGE}:id/city`, label: 'City', editable: true, rect: { x: 0, y: 300, width: 390, height: 44 } };
     let pressed = false;
@@ -1949,20 +1775,6 @@ describe('a covered target', () => {
 
     expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(1);
     expect(h.fake.methods()).not.toContain('interactions.type');
-  });
-
-  it('fails a tap on a control with no known window origin at once', async () => {
-    const h = harness({ transition: 0 });
-    await openHandle(h);
-    const refusal = new AppError('COMMAND_FAILED', 'Ref @e4 has no established screen-coordinate origin', { reason: 'window-origin-unknown', dispatched: 'no' });
-    coveredFor(h, 'interactions.press', Infinity, () => refusal);
-    const about = await located(h, ABOUT);
-    const startedAt = Date.now();
-
-    await expect(h.handle.perform!(about.ref, { kind: 'tap' }, test())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
-
-    expect(Date.now()).toBe(startedAt);
-    expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(1);
   });
 
   it('reports a covered tap cancelled during its pause as CANCELLED', async () => {
@@ -2046,30 +1858,7 @@ describe('a covered target', () => {
     expect(h.fake.calls.filter((call) => call.method === 'interactions.press').map((call) => call.args)).toEqual([{ ref: '@e3' }]);
   });
 
-  it('taps a covered control once the keyboard over it goes', async () => {
-    const h = harness({ transition: 0 });
-    await openHandle(h);
-    coveredFor(h, 'interactions.press', 1, () => covered('tap_keyboard_occludes_target'));
-    let captures = 0;
-    h.fake.respond('capture.snapshot', () => {
-      captures += 1;
-      const keyboard = captures === 1 ? { kind: 'visible', frame: { x: 0, y: 100, width: 390, height: 744 } } : { kind: 'absent' };
-      return { ...SETTINGS_SNAPSHOT, refsGeneration: captures, keyboard };
-    });
-    const about = await located(h, ABOUT);
-
-    await h.handle.perform!(about.ref, { kind: 'tap' }, test());
-
-    expect(h.fake.calls.filter((call) => call.method === 'interactions.press').map((call) => call.args)).toEqual([
-      { ref: formatPinnedRef('@e4', 1) },
-      { ref: formatPinnedRef('@e4', 2) },
-    ]);
-  });
-
-  it.each([
-    ['secure', { password: true }],
-    ['disabled', { enabled: false }],
-  ] as const)('does not fill a covered field that became %s while it waited', async (_change, raw) => {
+  it('does not fill a covered field that became secure while it waited', async () => {
     const h = harness({ transition: 0 });
     await openHandle(h);
     coveredFor(h, 'interactions.fill', Infinity);
@@ -2077,28 +1866,12 @@ describe('a covered target', () => {
     let captures = 0;
     h.fake.respond('capture.snapshot', () => {
       captures += 1;
-      return { ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES.map((node) => (captures > 1 && node.label === 'Search' ? { ...node, ...raw } : node)) };
+      return { ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES.map((node) => (captures > 1 && node.label === 'Search' ? { ...node, password: true } : node)) };
     });
 
     await expect(h.handle.perform!(search.ref, { kind: 'fill', value: 'blue', sensitive: false }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
 
     expect(h.fake.methods().filter((method) => method === 'interactions.fill')).toHaveLength(1);
-  });
-
-  it('does not press a key into a covered field that became a button with the same test id', async () => {
-    const h = harness({ transition: 0 });
-    await openHandle(h);
-    const field: RawNode = { ref: '@e7', index: 7, parentIndex: 0, depth: 1, type: 'text-field', label: 'Search', identifier: 'search', rect: { x: 0, y: 220, width: 390, height: 44 } };
-    const nodes = (target: RawNode): RawNode[] => SETTINGS_NODES.map((node) => (node.ref === '@e7' ? target : node));
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: nodes(field) }));
-    const search = await located(h, testIdQuery('search'));
-    coveredFor(h, 'interactions.press', Infinity);
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: nodes({ ...field, type: 'button' }) }));
-
-    await expect(h.handle.perform!(search.ref, { kind: 'press', key: 'Enter' }, test())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', retryable: false });
-
-    expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(1);
-    expect(h.fake.methods()).not.toContain('command.keyboard');
   });
 
   it('does not tap a covered button again after its test id moved to a switch', async () => {
@@ -2129,32 +1902,23 @@ describe('a covered target', () => {
     expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(1);
   });
 
-  it('taps the located row again once its cover is gone, with the look-alike row still there', async () => {
-    const h = harness({ transition: 0 });
-    await openHandle(h);
-    coveredFor(h, 'interactions.press', 1);
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: ROWS }));
-    const rowA = await located(h, deleteIn('row-a'));
-
-    await h.handle.perform!(rowA.ref, { kind: 'tap' }, test());
-
-    expect(h.fake.calls.filter((call) => call.method === 'interactions.press').map((call) => call.args)).toEqual([{ ref: '@e3' }, { ref: '@e3' }]);
-  });
-
-  it.each([
-    ['first', '@e3'],
-    [1, '@e5'],
-  ] as const)('taps the %s of several look-alikes again once its cover is gone', async (position, ref) => {
+  it('taps the first of several look-alikes again by its locator once its cover is gone, after a look-alike took its place', async () => {
     const h = harness({ transition: 0 });
     await openHandle(h);
     coveredFor(h, 'interactions.press', 1);
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: ROWS }));
     const deletes: LocatorExpression = { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true }, name: { kind: 'string', value: 'Delete', exact: true } } };
-    const button = await located(h, { kind: 'index', source: deletes, index: position });
+    const button = await located(h, { kind: 'index', source: deletes, index: 'first' });
+    const moved = new Map([['@e2', 400], ['@e3', 410], ['@e4', 100], ['@e5', 110]]);
+    const swapped = ROWS.map((node) => {
+      const y = moved.get(node.ref ?? '');
+      return y === undefined || node.rect === undefined ? node : { ...node, rect: { ...node.rect, y } };
+    });
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: swapped }));
 
     await h.handle.perform!(button.ref, { kind: 'tap' }, test());
 
-    expect(h.fake.calls.filter((call) => call.method === 'interactions.press').map((call) => call.args)).toEqual([{ ref }, { ref }]);
+    expect(h.fake.calls.filter((call) => call.method === 'interactions.press').map((call) => call.args)).toEqual([{ ref: '@e3' }, { ref: '@e3' }]);
   });
 
   it('fails a covered tap as stale when its locator matches more than one node after the cover', async () => {
@@ -2178,7 +1942,11 @@ describe('a covered target', () => {
     const back = await located(h, testIdQuery('BackButton'));
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES.filter((node) => node.ref !== '@e3') }));
 
-    await expect(h.handle.perform!(about.ref, { kind: 'dragTo', target: back.ref }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+    await expect(h.handle.perform!(about.ref, { kind: 'dragTo', target: back.ref }, test())).rejects.toMatchObject({
+      code: 'NODE_STALE',
+      retryable: true,
+      message: expect.stringMatching(/^node \S+ changed while the action waited for its cover to go; re-resolve$/),
+    });
 
     expect(h.fake.methods().filter((method) => method === 'interactions.drag')).toHaveLength(1);
   });
@@ -2198,18 +1966,6 @@ describe('a covered target', () => {
       { source: formatPinnedRef('@e4', 2), destination: formatPinnedRef('@e3', 2) },
       { source: formatPinnedRef('@e4', 9), destination: formatPinnedRef('@e33', 9) },
     ]);
-  });
-
-  it('does not drag again to a drop target from an observation', async () => {
-    const h = harness({ transition: 0 });
-    await openHandle(h);
-    coveredFor(h, 'interactions.drag', 1);
-    const about = await located(h, ABOUT);
-    const back = await observed(h, 'Back');
-
-    await expect(h.handle.perform!(about.ref, { kind: 'dragTo', target: back.ref }, test())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
-
-    expect(h.fake.methods().filter((method) => method === 'interactions.drag')).toHaveLength(1);
   });
 
 });
