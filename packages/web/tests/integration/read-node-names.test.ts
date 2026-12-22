@@ -420,6 +420,7 @@ describe('names from content and precedence', () => {
       <button data-testid="cycle"><span id="c1" aria-labelledby="c2">A</span><span id="c2" aria-labelledby="c1">B</span></button>
       <button id="ancestor" data-testid="ancestor-reference"><span aria-labelledby="ancestor">A</span>B</button>
       <button id="me" aria-labelledby="me" data-testid="self-reference">Self</button>
+      <button data-testid="descendant-self-reference"><span id="act" aria-labelledby="act p1">Download</span></button>
       <button aria-labelledby="r1" data-testid="nested-reference">x</button>
       <span id="r1"><span aria-labelledby="r2">Ref text</span></span><span id="r2">Nested</span>
     `);
@@ -434,6 +435,7 @@ describe('names from content and precedence', () => {
       ['cycle', 'B'],
       ['ancestor-reference', 'AB'],
       ['self-reference', 'Self'],
+      ['descendant-self-reference', 'Download One'],
       ['nested-reference', 'Ref text'],
     ];
     for (const [testId, name] of cases) {

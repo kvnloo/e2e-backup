@@ -695,6 +695,16 @@ describe('Chromium CDP selector and role-query parity', () => {
     expect(await handle.locate({ kind: 'filter', source: ticket, has: lastReply }, op)).toHaveLength(1);
   });
 
+  it('aligns raw role= names that hold a nested element listing itself in aria-labelledby', async () => {
+    await setBoth(`
+      <span id="file">Report</span>
+      <ul role="menu"><li role="menuitem" data-testid="dl"><a id="action" href="/report" aria-labelledby="action file">Download</a></li></ul>
+    `);
+    expect((await handle.locate(byRole('menuitem'), op)).map((node) => [node.testId, node.name])).toEqual([['dl', 'Download Report']]);
+    await expectSameAsPlaywright('role=menuitem[name="Download Report"s]', ['dl']);
+    await expectSameAsPlaywright('role=menuitem[name="Report"s]', []);
+  });
+
   it("lists a scope host's own shadow matches before its slotted children's shadow matches", async () => {
     await setBoth('<x-drawer><button data-testid="light">Light</button><x-action></x-action></x-drawer>', () => {
       const drawer = document.querySelector('x-drawer')!;
