@@ -146,7 +146,9 @@ export interface IsolatedReaderScripts {
  * unguessable, so that no page listens in. `queryChannel` is a second
  * unguessable prefix for `onclick` queries: reading `target.onclick` can run
  * page code while `window.event` holds the query event, so keeping it on a
- * separate prefix prevents a page getter from learning `channel`.
+ * separate prefix prevents a page getter from learning `channel`. The channel
+ * assumes the browser engine does not retarget `FocusEvent.relatedTarget` when
+ * dispatching a `ShadowRoot` on `performance`; Chromium and Lightpanda do not.
  *
  * Both can run again on a document that has them, on another channel too: the
  * first `receiver` keeps the records, and a later one only answers for its

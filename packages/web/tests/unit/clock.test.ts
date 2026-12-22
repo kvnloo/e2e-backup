@@ -252,4 +252,12 @@ describe('running clock', () => {
     await vm.runInContext('__pwClock.controller.runFor(16)', context);
     await framed;
   });
+
+  it('installs at the asked time after the page replaced performance with a plain object', () => {
+    const context: Record<string, unknown> = { performance: { now: () => 0 }, EventTarget, Event, MessageChannel, setTimeout, clearTimeout, requestAnimationFrame: () => 0, cancelAnimationFrame: () => undefined };
+    context['window'] = context;
+    vm.createContext(context);
+    vm.runInContext(`(${clockControl.toString()})({ method: 'install', ms: 1_000 }, 'frames');`, context);
+    expect(vm.runInContext('Date.now()', context)).toBe(1_000);
+  });
 });

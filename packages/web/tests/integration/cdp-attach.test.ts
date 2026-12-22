@@ -75,12 +75,20 @@ describe('web engine over CDP', () => {
       expect(await browser.shown.url()).toBe(`${app.url}/next`);
 
       await browser.shown.navigate('/form#section');
-      await browser.shown.evaluate("window.marker = 'form'");
+      await browser.shown.evaluate(() => {
+        Reflect.set(window, 'marker', 'form');
+        const host = document.createElement('div');
+        document.body.append(host);
+        host.attachShadow({ mode: 'closed' }).innerHTML = '<button>Closed pay</button>';
+        return null;
+      });
       await browser.shown.navigate('/login');
       await browser.shown.evaluate("window.marker = 'login'");
       await browser.shown.back();
       expect(await browser.shown.url()).toBe(`${app.url}/form#section`);
       expect(await browser.shown.evaluate('window.marker')).toBe('form');
+      const closed = await handle.locate({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value: 'Closed pay', exact: true } } }, operation());
+      expect(closed.map((node) => node.name)).toEqual(['Closed pay']);
       await browser.shown.forward();
       expect(await browser.shown.url()).toBe(`${app.url}/login`);
       expect(await browser.shown.evaluate('window.marker')).toBe('login');

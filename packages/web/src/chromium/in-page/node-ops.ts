@@ -57,6 +57,14 @@ type FileInputState =
   | { readonly kind: 'invalid'; readonly reason: string }
   | { readonly kind: 'ready' };
 
+interface AttachedFile {
+  readonly name: string;
+  readonly size: number;
+  readonly type: string;
+  readonly lastModified: number;
+  readonly relativePath: string;
+}
+
 export interface NodeOps {
   isVisible(): boolean;
   isHidden(): boolean;
@@ -66,14 +74,14 @@ export interface NodeOps {
   checkControlEnabled(): Readiness;
   readCheckedAsLeft(): boolean | null;
   fileInputKind(): { readonly directory: boolean; readonly multiple: boolean };
-  setFiles(files: readonly { readonly name: string; readonly mimeType: string; readonly base64: string; readonly lastModified?: number }[], inDocument?: boolean, fireEvents?: boolean): void;
-  fireInputEvents(inDocument?: boolean): void;
+  setFiles(files: readonly { readonly name: string; readonly mimeType: string; readonly base64: string; readonly lastModified?: number; readonly relativePath?: string }[], inDocument?: boolean, fireEvents?: boolean): readonly AttachedFile[] | undefined;
+  fireInputEvents(inDocument?: boolean): boolean;
   checkVisible(): Readiness;
   checkConnected(): Readiness;
   checkEnabled(enabled: boolean): Readiness;
   hitTest(x: number, y: number): Readiness;
   scrollIntoView(block?: ScrollAlign): void;
-  focus(resetSelection?: boolean): 'held' | 'moved' | 'none';
+  focus(resetSelection?: boolean): 'held' | 'moved' | 'none' | 'custom';
   blur(): void;
   checkEditable(): Readiness;
   selectContents(allowUnfocusable: boolean): 'held' | 'lostFocus' | 'replaced';
@@ -156,6 +164,14 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     const known = Reflect.get(globalThis, key) as WeakMap<Element, { reached: boolean; readonly stop: () => void }> | undefined;
     if (known !== undefined) return known;
     const created = new WeakMap<Element, { reached: boolean; readonly stop: () => void }>();
+    Reflect.set(globalThis, key, created);
+    return created;
+  };
+  const pendingUploads = (): WeakMap<HTMLInputElement, FileList> => {
+    const key = Symbol.for('e2e.pendingUploadFiles');
+    const known = Reflect.get(globalThis, key) as WeakMap<HTMLInputElement, FileList> | undefined;
+    if (known !== undefined) return known;
+    const created = new WeakMap<HTMLInputElement, FileList>();
     Reflect.set(globalThis, key, created);
     return created;
   };
@@ -995,6 +1011,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (isEditableEl(target) && !wasFocused && prevActive !== null && isHtmlEl(prevActive)) {
         prevActive.blur();
       }
+      if (isHtmlEl(target) && tagOf(target).includes('-')) return 'custom';
       let took = false;
       const onFocus = (event: Event): void => {
         if (event.target === target) took = true;
@@ -1123,6 +1140,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const input = fileInput(inDocument);
       if (files.length > 1 && !input.multiple && !input.webkitdirectory) throw new Error('Non-multiple file input can only accept single file');
       const transfer = new globalThis.DataTransfer();
+      const attached: AttachedFile[] = [];
       for (const file of files) {
         const entry = new globalThis.File(
           [globalThis.Uint8Array.from(globalThis.atob(file.base64), (character) => character.charCodeAt(0))],
@@ -1130,12 +1148,27 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
           { type: file.mimeType, ...(file.lastModified === undefined ? {} : { lastModified: file.lastModified }) },
         );
         transfer.items.add(entry);
+        attached.push({ name: entry.name, size: entry.size, type: entry.type, lastModified: entry.lastModified, relativePath: file.relativePath ?? '' });
       }
-      input.files = transfer.files;
-      if (fireEvents) fire(input);
+      const selection = transfer.files;
+      input.files = selection;
+      if (!fireEvents) {
+        pendingUploads().set(input, selection);
+        return attached;
+      }
+      fire(input);
+      return undefined;
     },
     fireInputEvents(inDocument = true) {
-      fire(fileInput(inDocument));
+      const pending = pendingUploads();
+      try {
+        const input = fileInput(inDocument);
+        if (input.files !== pending.get(input)) return false;
+        fire(input);
+        return true;
+      } finally {
+        if (owner instanceof HTMLInputElement) pending.delete(owner);
+      }
     },
     isNativeRadio() {
       const target = live();

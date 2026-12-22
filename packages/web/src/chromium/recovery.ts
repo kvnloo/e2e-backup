@@ -1,12 +1,14 @@
-import { callAborted, EngineError } from '@e2e-dev/core/engine';
+import { callAborted, EngineError, sleep } from '@e2e-dev/core/engine';
 import { CLOSED_SHADOW_ROOTS_KEY, REGISTRY_KEY } from '@e2e-dev/dom';
 import type { Protocol } from 'devtools-protocol';
 import type { CdpTarget } from '../browser-connection.ts';
 import { withConnectionBudget, type ConnectionBudget } from '../operation-budget.ts';
 import type { Connection, Session } from './cdp/connection.ts';
-import { isDisconnectedError } from './errors.ts';
+import { closedWhileAttaching, isDisconnectedError, isNavigationRaceError } from './errors.ts';
 import { connectChromium, type LaunchedChromium } from './launch.ts';
-import { WORLD_NAME } from './page.ts';
+import { paintsWithoutWorld, WORLD_NAME, type CdpPage } from './page.ts';
+
+const FRAME_RETRY_MS = 10;
 
 export type CdpEndpointResolver = (signal: AbortSignal) => string | CdpTarget | Promise<string | CdpTarget>;
 
@@ -31,6 +33,10 @@ export interface CdpSessionBinding {
 
 export function recoveryFailed(detail: string): EngineError {
   return new EngineError('ENGINE_FAILURE', `CDP recovery failed: ${detail}`, { retryable: false });
+}
+
+function trackingLost(): EngineError {
+  return recoveryFailed('closed shadow root tracking is unavailable after a document changed while disconnected; locators and secure-field masks need it');
 }
 
 function recoverDocument(shadowKey: string, registryKey: string): boolean {
@@ -70,11 +76,31 @@ async function verifyFrames(connection: Connection, session: Session): Promise<v
     });
     if (tracked && tracked.exceptionDetails) throw recoveryFailed('the document could not clear stale node references');
     if (!tracked || tracked.result.value !== true) {
-      throw recoveryFailed('closed shadow root tracking is unavailable after a document changed while disconnected; locators and secure-field masks need it');
+      throw trackingLost();
     }
     await Promise.all((childFrames ?? []).map(check));
   };
   await Promise.all([check(frameTree), ...children.map((child) => verifyFrames(connection, child))]);
+}
+
+export async function verifyRecoveredPage(page: CdpPage, signal: AbortSignal): Promise<void> {
+  const verify = async (frameId: string): Promise<void> => {
+    for (;;) {
+      if (page.isClosed()) throw closedWhileAttaching();
+      const frame = page.frame(frameId);
+      if (frame === undefined || (frame.mainWorldId === undefined && !paintsWithoutWorld(frame))) return;
+      try {
+        const tracked = await page.evaluateIsolated<boolean>(frameId, (key: string) => Symbol.for(key) in globalThis, [CLOSED_SHADOW_ROOTS_KEY]);
+        if (tracked) return;
+      } catch (cause) {
+        if (!isNavigationRaceError(cause) && !isDisconnectedError(cause)) throw cause;
+        await sleep(FRAME_RETRY_MS, signal);
+        continue;
+      }
+      throw trackingLost();
+    }
+  };
+  await Promise.all(page.frames().map(({ frameId }) => verify(frameId)));
 }
 
 export function attachPersistentChromium(

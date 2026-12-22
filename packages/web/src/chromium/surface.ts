@@ -76,7 +76,7 @@ import { CdpNetworkManager } from './network.ts';
 import { CdpPage, clockScript, NavigationError, userAgentOverride, type ChildSessionInfo } from './page.ts';
 import { chromiumScreenHooks } from './page-members.ts';
 import { CdpRefRegistry, measureCdpViewportIntersection, observePage, type ReadSettings } from './read.ts';
-import { attachPersistentChromium, recoveryFailed, type CdpPersistentIdentity } from './recovery.ts';
+import { attachPersistentChromium, recoveryFailed, verifyRecoveredPage, type CdpPersistentIdentity } from './recovery.ts';
 import { chromiumScreensOf } from './screens.ts';
 import { exportStorageState, importStorageState } from './storage.ts';
 import { releaseTarget, TargetRouter } from './targets.ts';
@@ -921,6 +921,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
           found.delete(tab.page.targetId);
           try {
             tab.page = await this.setUpPage(binding, tab.page.targetId, sessionId, { recovered: true, childSettleDeadline, childSettleSignal: budget.signal });
+            await verifyRecoveredPage(tab.page, budget.signal);
           } catch (cause) {
             if (binding.browser.connection.isClosed() || !isTabClosedError(cause)) throw cause;
             if (tab.page.targetId === attached.targetId) throw recoveryFailed('the original page no longer exists');

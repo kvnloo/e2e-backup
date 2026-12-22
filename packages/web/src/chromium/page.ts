@@ -1077,6 +1077,7 @@ export class CdpPage {
     functionDeclaration: string,
     args: readonly unknown[],
     dispatch: <U>(input: () => Promise<U>) => Promise<U>,
+    { userGesture = false }: { readonly userGesture?: boolean } = {},
   ): Promise<T> {
     const { session } = this.live(frameId);
     const objectGroup = newObjectGroup();
@@ -1089,6 +1090,7 @@ export class CdpPage {
         functionDeclaration,
         arguments: args.map((value) => ({ value })),
         returnByValue: true,
+        userGesture,
       }));
       if (exceptionDetails !== undefined) throw new PageScriptError(thrown(exceptionDetails));
       return result.value as T;

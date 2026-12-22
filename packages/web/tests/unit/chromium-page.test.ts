@@ -2010,6 +2010,40 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it.each([
+    ['before its relative paths are set', 'before', 'before relative paths were set'],
+    ['before its events fire', 'after', 'before events were dispatched'],
+  ])('leaves a file the page put in place of a directory upload %s without a path or events', async (_, replaced, reason) => {
+    const own = await tab('/directory-upload');
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'e2e-upload-'));
+    try {
+      writeFileSync(path.join(directory, 'a.csv'), 'ID');
+      const { ref } = await onlyNode(own, '#d');
+      const replace = () => own.evaluateMainWorld<void>(own.mainFrame, `{
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(['ID'], 'b.csv', { type: 'text/csv' }));
+        document.querySelector('#d').files = transfer.files;
+      }`);
+      const send = own.session.send.bind(own.session) as (method: string, params?: { readonly functionDeclaration?: string }) => Promise<unknown>;
+      own.session.send = (async (method: string, params?: { readonly functionDeclaration?: string }) => {
+        const setsPaths = params?.functionDeclaration?.includes('webkitRelativePath') === true;
+        if (setsPaths && replaced === 'before') await replace();
+        const answer = await send(method, params);
+        if (setsPaths && replaced === 'after') await replace();
+        return answer;
+      }) as typeof own.session.send;
+      await expect(performOnNode(own, registry, ref, { kind: 'setInputFiles', paths: [directory] }, call(), { remote: true }))
+        .rejects.toMatchObject({ cause: { code: 'NODE_STALE', message: expect.stringContaining(reason) } });
+      expect(await own.evaluateMainWorld(own.mainFrame, `(() => {
+        const [file] = document.querySelector('#d').files;
+        return [file.name, file.webkitRelativePath, globalThis.imported ?? 'no events'];
+      })()`)).toEqual(['b.csv', '', 'no events']);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+      await own.close();
+    }
+  });
+
   it('lets a tap that opens a file chooser no upload waits for cancel it, also after an upload through a chooser', async () => {
     const own = await tab('/cancel-upload');
     try {
@@ -3585,6 +3619,33 @@ describe('CdpPage regressions on real Chromium', () => {
       expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#inner').value`)).toBe('Jean');
       await performOnNode(own, registry, (await onlyNode(own, '#deep')).ref, { kind: 'fill', value: 'Jean', sensitive: false }, call());
       expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#shell').shadowRoot.querySelector('#deep').value`)).toBe('Jean');
+    } finally {
+      await own.close();
+    }
+  });
+
+  it.each(['', 'tabindex="0"'])('focuses and presses the field that the focus() of a custom element focuses, with attributes "%s"', async (attributes) => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `{
+        customElements.define('my-field', class extends HTMLElement {
+          constructor() {
+            super();
+            this.attachShadow({ mode: 'open' }).innerHTML = '<input>';
+          }
+          focus() {
+            this.shadowRoot.querySelector('input').focus();
+          }
+        });
+        document.body.innerHTML = '<my-field ${attributes}></my-field><input id="other">';
+        document.querySelector('#other').focus();
+      }`);
+      const { ref } = await onlyNode(own, 'my-field');
+      await performOnNode(own, registry, ref, { kind: 'focus' }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('my-field').shadowRoot.activeElement?.localName`)).toBe('input');
+      await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#other').focus()`);
+      await performOnNode(own, registry, ref, { kind: 'press', key: 'a' }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('my-field').shadowRoot.querySelector('input').value`)).toBe('a');
     } finally {
       await own.close();
     }

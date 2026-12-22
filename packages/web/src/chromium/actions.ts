@@ -290,8 +290,16 @@ async function focus(step: Step): Promise<void> {
   await focusNode(step, false);
 }
 
+const FOCUS_CUSTOM_ELEMENT = `function () {
+  if (typeof this.focus !== 'function') return;
+  this.focus();
+  if (this.focus === globalThis.HTMLElement?.prototype?.focus) this.focus();
+}`;
+
 async function focusNode(step: Step, resetSelection: boolean): Promise<void> {
-  await sendOp(step.budget, step, 'focus', resetSelection);
+  const outcome = await sendOp(step.budget, step, 'focus', resetSelection);
+  if (outcome !== 'custom') return;
+  await withHandle(step, (objectId) => step.page.callOnMainWorldNode(step.frameId, objectId, FOCUS_CUSTOM_ELEMENT, [], (send) => step.budget.send(send), { userGesture: true }));
 }
 
 function replacedOnFocus(budget: CallBudget, first: boolean): EngineError {
@@ -642,11 +650,16 @@ async function setInputFiles(step: Step, upload: Upload): Promise<void> {
   await withHandle(target, (objectId) => attach(step.budget, { page: target.page, frameId: target.frameId, objectId }, upload, true));
 }
 
-const SET_RELATIVE_PATHS = `function (paths) {
+const SET_RELATIVE_PATHS = `function (expected) {
   const { files } = this;
-  if (!files || files.length !== paths.length) return false;
-  for (let i = 0; i < paths.length; i += 1) {
-    if (!globalThis.Reflect.defineProperty(files[i], 'webkitRelativePath', { __proto__: null, value: paths[i], enumerable: true, configurable: true })) return false;
+  if (!files || files.length !== expected.length) return false;
+  for (let i = 0; i < expected.length; i += 1) {
+    const file = files[i];
+    const { name, size, type, lastModified } = expected[i];
+    if (file.name !== name || file.size !== size || file.type !== type || file.lastModified !== lastModified) return false;
+  }
+  for (let i = 0; i < expected.length; i += 1) {
+    if (!globalThis.Reflect.defineProperty(files[i], 'webkitRelativePath', { __proto__: null, value: expected[i].relativePath, enumerable: true, configurable: true })) return false;
   }
   return true;
 }`;
@@ -670,12 +683,11 @@ async function attach(budget: CallBudget, input: { page: CdpPage; frameId: strin
   const { carried } = upload;
   if (carried !== undefined) {
     const inDirectory = carried.some((file) => file.relativePath !== undefined);
-    await sendOp(budget, input, 'setFiles', carried, inDocument, !inDirectory);
-    if (!inDirectory) return;
-    const relativePaths = carried.map((file) => file.relativePath ?? '');
-    const stamped = await input.page.callOnMainWorldNode<boolean>(input.frameId, input.objectId, SET_RELATIVE_PATHS, [relativePaths], (send) => budget.send(send));
+    const attached = await sendOp(budget, input, 'setFiles', carried, inDocument, !inDirectory);
+    if (attached === undefined) return;
+    const stamped = await input.page.callOnMainWorldNode<boolean>(input.frameId, input.objectId, SET_RELATIVE_PATHS, [attached], (send) => budget.send(send));
     if (stamped !== true) throw stale('the file input selection changed before relative paths were set');
-    await sendOp(budget, input, 'fireInputEvents', inDocument);
+    if (!(await sendOp(budget, input, 'fireInputEvents', inDocument))) throw stale('the file input selection changed before events were dispatched');
     return;
   }
   const frame = input.page.frame(input.frameId);

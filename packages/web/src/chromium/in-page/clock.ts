@@ -359,21 +359,24 @@ export function clockControl(call?: ClockCall, frameChannel?: string): void | Pr
     const listen = (kind: string, listener: (event: Event) => void): void => {
       apply(addEventListener, clockPerformance, [`${frameChannel}:${kind}`, listener]);
     };
-    listen('frame', (event) => {
-      if (!controller.running()) return;
-      const nativePrototype = getPrototypeOf(event) as Event;
-      const captured = nativePrototype === pagePrototype;
-      const NativeEvent = captured ? Event : nativePrototype.constructor as typeof Event;
-      apply(captured ? pagePreventDefault : nativePrototype.preventDefault, event, []);
-      pendingFrame ??= scheduleFrame(() => {
-        pendingFrame = undefined;
-        apply(dispatchEvent, clockPerformance, [new NativeEvent(`${frameChannel}:framed`)]);
+    try {
+      listen('frame', (event) => {
+        if (!controller.running()) return;
+        const nativePrototype = getPrototypeOf(event) as Event;
+        const captured = nativePrototype === pagePrototype;
+        const NativeEvent = captured ? Event : nativePrototype.constructor as typeof Event;
+        apply(captured ? pagePreventDefault : nativePrototype.preventDefault, event, []);
+        pendingFrame ??= scheduleFrame(() => {
+          pendingFrame = undefined;
+          apply(dispatchEvent, clockPerformance, [new NativeEvent(`${frameChannel}:framed`)]);
+        });
       });
-    });
-    listen('cancel', () => {
-      clear(pendingFrame);
-      pendingFrame = undefined;
-    });
+      listen('cancel', () => {
+        clear(pendingFrame);
+        pendingFrame = undefined;
+      });
+    } catch {
+    }
   }
   if (call !== undefined) return call.method === 'resume' ? controller.resume() : controller[call.method](call.ms);
 }
