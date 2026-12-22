@@ -127,4 +127,29 @@ describe('Chromium page screencast', () => {
     sessionScreencast(session).seed(JPEG, 32);
     expect(streamed).toHaveLength(1);
   });
+
+  it('clears cached frames and reports an error to active streams when the browser disconnects', async () => {
+    const { session, paint } = chromiumSession();
+    const frames = chromiumLiveFrames();
+    const streamed: EngineFrame[] = [];
+    const errors: unknown[] = [];
+    let cleared = 0;
+    await frames.follow(session, async () => undefined);
+    await frames.start({
+      onFrame: (frame) => streamed.push(frame),
+      onClear: () => {
+        cleared += 1;
+      },
+      onError: (cause) => errors.push(cause),
+    });
+    paint();
+    expect(streamed).toHaveLength(1);
+
+    const failure = new Error('browser disconnected while streaming live frames');
+    frames.disconnect(failure);
+    expect(cleared).toBe(1);
+    expect(errors).toEqual([failure]);
+    paint();
+    expect(streamed).toHaveLength(1);
+  });
 });

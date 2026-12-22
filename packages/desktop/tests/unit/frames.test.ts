@@ -154,4 +154,39 @@ describe('DesktopSurface: live frames', () => {
     await surface.close(signal, 10_000);
     expect(fake.streamedWindows()).toEqual([]);
   });
+
+  it('survives a window-server stop during a normal window close even if the closing window briefly fails with WINDOW_NOT_FOUND', async () => {
+    const { surface, fake, app } = await launched([MAIN], {
+      startFrameStream: [
+        ok({ stream_id: 1 }),
+        failure('WINDOW_NOT_FOUND', 'not_delivered', 'window 101 is closing'),
+        ok({ stream_id: 2 }),
+      ],
+    });
+    const errors: unknown[] = [];
+    const clears: number[] = [];
+    await surface.startFrames(
+      {
+        onFrame: () => undefined,
+        onClear: () => clears.push(1),
+        onError: (cause) => errors.push(cause),
+      },
+      operation(),
+    );
+
+    fake.failStream('101', 'the window server stopped the frame stream: the window closed');
+    await vi.waitFor(() => expect(fake.of('startFrameStream')).toHaveLength(2), { timeout: 1_000 });
+    app.open = [];
+    await vi.waitFor(() => expect(fake.streamedWindows()).toEqual([]), { timeout: 1_000 });
+    expect(errors).toEqual([]);
+
+    app.open = [{ ...PANEL, is_focused: true }];
+    await vi.waitFor(() => expect(fake.streamedWindows()).toEqual(['102']), { timeout: 1_500 });
+    app.open = [];
+    fake.failStream('102', 'the window server stopped the frame stream: the window closed');
+    await vi.waitFor(() => expect(fake.streamedWindows()).toEqual([]), { timeout: 1_000 });
+    expect(errors).toEqual([]);
+    expect(clears.length).toBeGreaterThanOrEqual(1);
+    await surface.stopFrames(operation());
+  });
 });

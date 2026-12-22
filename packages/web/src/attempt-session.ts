@@ -73,6 +73,7 @@ export class AttemptSession {
   private readonly creating = new Set<Promise<Page>>();
   private readonly ownPages = new WeakSet<Page>();
   private readonly claimed = new WeakSet<Page>();
+  private disconnectHook: { readonly browser: Browser; readonly off: () => void } | undefined;
   private readonly pageLogs = new PageLogTracker((page) => this.options.persistent !== undefined && !this.ownPages.has(page) && !this.claimed.has(page));
 
   constructor(private readonly options: SessionOptions) {
@@ -213,6 +214,7 @@ export class AttemptSession {
           this.tabs.dropAll();
         }
         this.state = { kind: 'ready', binding: candidate };
+        this.watchDisconnect(candidate.browser);
       } catch (cause) {
         await this.release(candidate).catch(() => undefined);
         throw cause;
@@ -702,6 +704,8 @@ export class AttemptSession {
     const budget = { signal, timeoutMs: CLOSE_FALLBACK_MS };
     const state = this.state;
     this.state = { kind: 'closed' };
+    this.disconnectHook?.off();
+    this.disconnectHook = undefined;
     this.lifetime.abort();
     this.video.closeFrames();
     this.generation = {};
@@ -711,6 +715,28 @@ export class AttemptSession {
     if (binding === undefined) return;
     await withinCleanupBudget(this.video.abandon(budget.signal), budget);
     await withinCleanupBudget(this.release(binding), budget);
+  }
+
+  private watchDisconnect(browser: Browser): void {
+    this.disconnectHook?.off();
+    this.disconnectHook = undefined;
+    const notify = (): void => {
+      if (this.state.kind === 'ready' && this.state.binding.browser === browser) {
+        this.video.disconnectFrames(new EngineError('ENGINE_FAILURE', 'browser disconnected while streaming live frames', { retryable: false }));
+      }
+    };
+    if (typeof browser.isConnected === 'function' && !browser.isConnected()) {
+      notify();
+      return;
+    }
+    if (typeof browser.once !== 'function') return;
+    browser.once('disconnected', notify);
+    this.disconnectHook = {
+      browser,
+      off: () => {
+        if (typeof browser.off === 'function') browser.off('disconnected', notify);
+      },
+    };
   }
 
   private release(binding: SessionBinding): Promise<void> {

@@ -137,6 +137,17 @@ export class LiveFrames<K extends object, S> {
     this.touched.clear();
   }
 
+  disconnect(cause: unknown): void {
+    const previous = this.target;
+    const clear = this.clearShown;
+    const report = this.reportError;
+    this.target = undefined;
+    this.close();
+    if (previous !== undefined) this.parts.gone?.(previous);
+    clear?.();
+    report?.(cause);
+  }
+
   private async settle(): Promise<void> {
     const touched = [...this.touched];
     this.touched.clear();

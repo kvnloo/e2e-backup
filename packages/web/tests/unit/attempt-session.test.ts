@@ -23,6 +23,7 @@ function remote(identity?: string, response?: Promise<Contexts>) {
   let connected = true;
   const pages: Page[] = [];
   const appeared: Array<(page: Page) => void> = [];
+  const disconnected = new Set<() => void>();
   const send = vi.fn(async () => response ?? { browserContextIds: [], ...(identity === undefined ? {} : { defaultBrowserContextId: identity }) });
   const close = vi.fn(async () => { connected = false; });
   const browser = {
@@ -34,10 +35,28 @@ function remote(identity?: string, response?: Promise<Contexts>) {
       _channel: { registerSelectorEngine: async () => undefined },
     }],
     isConnected: () => connected,
+    once: (event: string, listener: () => void) => {
+      if (event === 'disconnected') disconnected.add(listener);
+    },
+    off: (event: string, listener: () => void) => {
+      if (event === 'disconnected') disconnected.delete(listener);
+    },
     close,
   } as unknown as Browser;
   const popup = (page: Page) => { pages.push(page); for (const listener of appeared) listener(page); };
-  return { browser, send, close, pages, popup, disconnect: () => { connected = false; } };
+  return {
+    browser,
+    send,
+    close,
+    pages,
+    popup,
+    disconnect: () => {
+      connected = false;
+      const listeners = Array.from(disconnected);
+      disconnected.clear();
+      for (const listener of listeners) listener();
+    },
+  };
 }
 
 function target(id: string, response?: Promise<{ targetId: string }>) {
@@ -591,6 +610,36 @@ describe('AttemptSession', () => {
       await first.close(cleanup());
       await next.close(cleanup());
       rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('clears cached frames and notifies live frame streams when the browser disconnects', async () => {
+    const host = remote('ctx');
+    const { page } = target('p1');
+    Object.assign(page, { screencast: { start: async () => undefined, stop: async () => undefined } });
+    host.pages.push(page);
+    vi.mocked(connectCdp).mockResolvedValue(host.browser);
+    const active = session();
+    let cleared = 0;
+    const errors: unknown[] = [];
+    try {
+      await active.start(new AbortController().signal);
+      await active.ensurePage();
+      await active.startFrames(
+        {
+          onFrame: () => undefined,
+          onClear: () => {
+            cleared += 1;
+          },
+          onError: (cause) => errors.push(cause),
+        },
+        new AbortController().signal,
+      );
+      host.disconnect();
+      expect(cleared).toBe(1);
+      expect(errors).toEqual([expect.objectContaining({ code: 'ENGINE_FAILURE', message: expect.stringContaining('disconnected') })]);
+    } finally {
+      await active.close(cleanup());
     }
   });
 });

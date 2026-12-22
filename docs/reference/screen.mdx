@@ -463,7 +463,10 @@ calls fail with `UNSUPPORTED_CAPABILITY`.
 Nothing opens the app on its own. A test calls
 [`app.open()`](/reference/app#open) or `screen.navigate()` first; every
 screen read or action before that, and after `app.close()`, fails with
-`APP_NOT_OPEN`.
+`APP_NOT_OPEN`, except [`screen.stream.frames()`](#screen-stream-frames)
+and [`screen.stream.video()`](#screen-stream-video), which may be opened
+before `app.open()` (waiting for a screen on web, Electron, and desktop,
+or streaming the device screen immediately on mobile).
 
 <Fold>
 

@@ -136,6 +136,7 @@ export interface FramedVideo extends AttemptVideo {
   startFrames(options: EngineFramesOptions, signal?: AbortSignal): Promise<void>;
   stopFrames(): Promise<void>;
   closeFrames(): void;
+  disconnectFrames(cause: unknown): void;
 }
 
 export function withLiveFrames(video: AttemptVideo): FramedVideo {
@@ -158,5 +159,6 @@ export function withLiveFrames(video: AttemptVideo): FramedVideo {
     startFrames: (options, signal) => frames.start(options, signal),
     stopFrames: () => frames.stop(),
     closeFrames: () => frames.close(),
+    disconnectFrames: (cause) => frames.disconnect(cause),
   };
 }

@@ -7,6 +7,10 @@ const FOLLOW_MS = 500;
 
 const RETRY_MS = 2_000;
 
+const TRANSIENT_RETRY_MS = 100;
+
+const MAX_TRANSIENT_RETRIES = 3;
+
 const BACKGROUND_MS = 10_000;
 
 const LATE_STOP_MS = 5_000;
@@ -37,7 +41,8 @@ export class FrameStream {
   private running: Promise<void> | undefined;
   private rerun = false;
   private selection = 0;
-  private lost: string | undefined;
+  private lost: { readonly windowId: string; readonly error: string } | undefined;
+  private transientRetries = 0;
   private failed = false;
   private readonly lifetime = new AbortController();
   private readonly closing = new Set<Promise<void>>();
@@ -115,7 +120,13 @@ export class FrameStream {
     this.running = this.follow().then(
       () => FOLLOW_MS,
       (cause: unknown) => {
-        if (this.lost !== undefined) this.fail(this.lost, cause);
+        if (this.lost !== undefined) {
+          if (cause instanceof EngineError && cause.code === 'NOT_ACTIONABLE' && this.transientRetries < MAX_TRANSIENT_RETRIES) {
+            this.transientRetries += 1;
+            return TRANSIENT_RETRY_MS;
+          }
+          this.fail(this.lost.error, cause);
+        }
         return RETRY_MS;
       },
     ).then((delay) => {
@@ -130,10 +141,19 @@ export class FrameStream {
     const operation: EngineCall = { signal: this.lifetime.signal, timeoutMs: BACKGROUND_MS, origin: 'test' };
     const selection = this.selection;
     const window = await this.host.window(operation);
+    let cleared = false;
+    if (this.lost !== undefined && this.lost.windowId !== window?.id) {
+      this.lost = undefined;
+      this.transientRetries = 0;
+      this.options.onClear?.();
+      cleared = true;
+    }
     if (this.stopped || (this.source?.stopped !== true && sameWindow(this.source?.window, window))) return;
     const previous = this.source;
     this.source = undefined;
-    if (previous !== undefined && previous.window.id !== window?.id) this.options.onClear?.();
+    if (!cleared && previous !== undefined && previous.window.id !== window?.id) {
+      this.options.onClear?.();
+    }
     if (previous !== undefined) await this.close(previous, operation);
     if (window !== undefined && !this.stopped && this.selection === selection) await this.open(window, operation);
   }
@@ -148,6 +168,7 @@ export class FrameStream {
         return;
       }
       this.lost = undefined;
+      this.transientRetries = 0;
       const data = new Uint8Array(frame.data.buffer, frame.data.byteOffset, frame.data.byteLength);
       this.options.onFrame({ data, mediaType: 'image/jpeg', width: frame.width, height: frame.height, scale: frame.scale, timestamp: frame.timestamp });
     };
@@ -168,16 +189,18 @@ export class FrameStream {
 
   private ended(source: Source, error: string): void {
     source.stopped = true;
-    if (this.lost !== undefined) {
+    if (this.lost !== undefined && this.lost.windowId === source.window.id) {
       this.fail(error);
       return;
     }
-    this.lost = error;
+    this.lost = { windowId: source.window.id, error };
+    this.transientRetries = 0;
     this.refresh();
   }
 
   private fail(error: string, restart?: unknown): void {
     this.lost = undefined;
+    this.transientRetries = 0;
     if (this.stopped) return;
     this.failed = true;
     clearTimeout(this.timer);

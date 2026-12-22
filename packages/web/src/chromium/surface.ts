@@ -460,6 +460,9 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       remaining?.();
       if (this.disposed) throw invalidState('the context this browser belongs to has closed');
       this.binding = binding;
+      if (!binding.browser.isConnected()) {
+        this.frames.disconnect(new EngineError('ENGINE_FAILURE', 'browser disconnected while streaming live frames', { retryable: false }));
+      }
     } catch (cause) {
       void this.release(binding).catch(() => undefined);
       throw cause;
@@ -534,6 +537,11 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     };
     const router = TargetRouter.of(connection);
     binding.offs.push(router.own(contextId, (event) => this.attached(binding, event)));
+    binding.offs.push(connection.onClose(() => {
+      if (this.binding === binding && !this.disposed) {
+        this.frames.disconnect(new EngineError('ENGINE_FAILURE', 'browser disconnected while streaming live frames', { retryable: false }));
+      }
+    }));
     try {
       if (identity !== undefined) await this.replayRoutes(network);
       if (this.offline) await network.setOffline(true);
