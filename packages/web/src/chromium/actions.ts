@@ -1187,9 +1187,9 @@ async function touchTapNode(step: Step, count: number, modifiers: readonly KeyMo
   const group = newObjectGroup();
   let watch: TouchWatch | undefined;
   try {
+    const target = await actionableTarget(step, true);
+    if (skip !== undefined && (await skip())) return;
     await touchGesture(page, budget, modifiers, async (touch) => {
-      const target = await actionableTarget(step, true);
-      if (skip !== undefined && (await skip())) return;
       await confirmUnderPointer(step, target);
       const first = !budget.sent;
       const objectId = await page.callNodeOpForObject(step.frameId, { registryId: step.registryId }, 'watchTouch', group);

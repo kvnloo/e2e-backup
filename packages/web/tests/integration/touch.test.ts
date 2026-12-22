@@ -55,7 +55,9 @@ const ROUTES: Record<string, string> = {
   '/pane-past-centre': `<!doctype html><style>body{margin:0}</style><div role="list" style="height:calc(50vh + 40px);overflow:auto"><div style="height:4000px">Rows</div></div><div style="height:3000px"></div>`,
   '/blocked-list': `<!doctype html><div role="list" style="height:200px;overflow:auto;margin-top:50px"><div style="height:2000px">Row</div></div><div role="dialog" style="position:fixed;inset:0;background:rgba(0,0,0,0.5)">Modal</div>${LISTEN}`,
   '/blocked-swipe-start': `<!doctype html><style>body{margin:0}</style><div role="list" style="height:200px;overflow:auto"><div style="height:2000px">Row</div></div><div style="position:fixed;left:0;right:0;top:140px;height:80px;background:rgba(0,0,0,0.5)">Bar</div>${LISTEN}`,
-  '/aria-disabled': `<!doctype html><button aria-disabled="true" style="width:120px;height:60px">Direct</button>${LISTEN}`,
+  '/aria-disabled': `<!doctype html><button aria-disabled="true" style="width:120px;height:60px">Direct</button>${LISTEN}<script>
+    document.addEventListener('keydown', (e) => { if (e.key === 'Shift') document.querySelector('button').ariaDisabled = 'false'; });
+  </script>`,
   '/swipe-navigates': `<!doctype html><style>body{margin:0}</style><div role="list" ontouchstart="location.href = '/swiped'" style="height:200px;overflow:auto"><div style="height:2000px">Rows</div></div>`,
   '/frame-swipe-navigates': `<!doctype html><style>body{margin:0}</style><iframe src="/swipe-navigates" style="border:0;width:300px;height:400px"></iframe>`,
   '/swiped': `<!doctype html><style>body{margin:0;height:3000px}</style><script>window.touches = 0; document.addEventListener('touchstart', () => { window.touches += 1; }, { passive: true })</script>`,
@@ -467,10 +469,10 @@ describe('web({ touchscreen })', () => {
     expect(await session.screen.evaluate<string[]>('window.events')).toContain('dblclick');
   });
 
-  it('waits for an element and its frame as a click does: refuses a disabled element, a covered frame, and a frame that never stops moving', async () => {
+  it('waits for an element and its frame as a click does: refuses a disabled element before it presses the modifiers, a covered frame, and a frame that never stops moving', async () => {
     await using session = await launch(touchHost);
     await session.screen.navigate('/aria-disabled');
-    await expect(session.screen.getByRole('button', 'Direct').tap({ timeout: 1_500 })).rejects.toMatchObject({
+    await expect(session.screen.getByRole('button', 'Direct').tap({ modifiers: ['Shift'], timeout: 1_500 })).rejects.toMatchObject({
       code: 'ACTION_FAILED',
       message: expect.stringContaining('is disabled'),
     });
@@ -752,7 +754,7 @@ describe('web({ touchscreen })', () => {
     await expect.poll(() => session.screen.evaluate<string>('location.pathname')).toBe('/');
   });
 
-  it('presses the modifiers before it finds where to tap', async () => {
+  it('taps the element where a held modifier moves it', async () => {
     await using session = await launch(touchHost);
     await session.screen.navigate('/shift-moves');
     await session.screen.getByRole('button', 'Go').doubleTap({ modifiers: ['Shift'] });
