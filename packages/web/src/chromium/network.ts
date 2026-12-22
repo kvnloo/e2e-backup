@@ -794,12 +794,12 @@ export class CdpNetworkManager {
       if (!setCookies.length) return;
       const targetUrl = new URL(url);
       const cookies = setCookies.map((header) => parseSetCookie(header, targetUrl)).filter((cookie): cookie is Protocol.Network.CookieParam => cookie !== undefined);
-      if (cookies.length > 0) await Promise.all(cookies.map((cookie) => session.send('Network.setCookie', cookie).catch(() => undefined)));
+      if (cookies.length > 0) await raceAbort(() => Promise.all(cookies.map((cookie) => session.send('Network.setCookie', cookie).catch(() => undefined))), signal, 'route.fetch');
     };
     const authorize = async (credential: NonNullable<typeof basicAuth>): Promise<void> => {
       headers['authorization'] = `Basic ${Buffer.from(`${credential.username}:${credential.password}`).toString('base64')}`;
       if (headers['cookie'] !== undefined) return;
-      const { cookies } = await session.send('Network.getCookies', { urls: [request.url] }).catch(() => ({ cookies: [] }));
+      const { cookies } = await raceAbort(() => session.send('Network.getCookies', { urls: [request.url] }).catch(() => ({ cookies: [] })), signal, 'route.fetch');
       if (cookies.length > 0) headers['cookie'] = cookies.map(({ name, value }) => `${name}=${value}`).join('; ');
     };
     if (globalThis.fetch === NATIVE_FETCH && /^https?:/i.test(request.url)) {
