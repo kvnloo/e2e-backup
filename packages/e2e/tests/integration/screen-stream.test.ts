@@ -147,17 +147,21 @@ describe('screen.stream on Chromium', () => {
   let app: FixtureApp;
   let outcome: RunOutcome;
   let project: FixtureProject;
+  const previousFfmpegPath = process.env['E2E_FFMPEG_PATH'];
 
   beforeAll(async () => {
     const resolvedFfmpeg = await ensureX264Ffmpeg();
+    if (resolvedFfmpeg !== undefined) process.env['E2E_FFMPEG_PATH'] = resolvedFfmpeg;
     app = await startFixtureApp();
     ({ outcome, project } = await runProject(
       { 'tests/suite.e2e.ts': SUITE },
-      { appUrl: app.url, config: { cache: 'off', video: 'off' }, ...(resolvedFfmpeg === undefined ? {} : { env: { E2E_FFMPEG_PATH: resolvedFfmpeg } }) },
+      { appUrl: app.url, config: { cache: 'off', video: 'off' } },
     ));
   }, 180_000);
 
   afterAll(async () => {
+    if (previousFfmpegPath === undefined) delete process.env['E2E_FFMPEG_PATH'];
+    else process.env['E2E_FFMPEG_PATH'] = previousFfmpegPath;
     project?.cleanup();
     await app?.close();
   });

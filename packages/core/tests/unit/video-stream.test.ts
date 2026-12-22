@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Engine, EngineFrame, EngineRuntime, EngineSessionHandle, EngineVideoChunk, EngineVideoConfig } from '../../src/engine/index.ts';
 import { createFrameCapture } from '../../src/engine/frame-route.ts';
 import { createHandleSession } from '../../src/engine/session.ts';
@@ -322,9 +322,16 @@ function decodes(chunks: readonly ScreenVideoChunk[]): Promise<{ readonly frames
 }
 
 describe.skipIf(!hasLocalX264 && process.env['CI'] !== 'true')('screen.stream.video over live frames (real ffmpeg)', () => {
+  const previousFfmpegPath = process.env['E2E_FFMPEG_PATH'];
+
   beforeAll(async () => {
     await ensureX264Ffmpeg();
   }, 60_000);
+
+  afterAll(() => {
+    if (previousFfmpegPath === undefined) delete process.env['E2E_FFMPEG_PATH'];
+    else process.env['E2E_FFMPEG_PATH'] = previousFfmpegPath;
+  });
 
   it('fails a live video at once, without throwing, when its frames already ended', async () => {
     const frames = createFrameCapture({ supported: () => true, start: async () => undefined, stop: async () => undefined });
