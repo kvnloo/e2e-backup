@@ -32,6 +32,7 @@ const MIN_ANSWER_MS = 250;
 export class InputBudget {
   private readonly endsAt: number;
   private sent = false;
+  private firstSendReserve: { readonly ms: number; readonly failure: () => Error } | undefined;
 
   constructor(
     private readonly label: string,
@@ -46,6 +47,10 @@ export class InputBudget {
     return this.send((signal) => client.interactions.press({ ...options, signal }));
   }
 
+  reserveFirstSend(ms: number, failure: () => Error): void {
+    this.firstSendReserve = { ms, failure };
+  }
+
   swipe<T>(dispatch: () => Promise<T>, holdMs = 0): Promise<T> {
     return this.send(dispatch, holdMs, 'swipe');
   }
@@ -53,6 +58,9 @@ export class InputBudget {
   send<T>(dispatch: (signal: AbortSignal) => Promise<T>, minimumMs = 0, kind: 'input' | 'swipe' = 'input'): Promise<T> {
     const remaining = this.remainingMs();
     if (remaining <= 0) return Promise.reject(this.spent());
+    if (!this.sent && this.firstSendReserve !== undefined && minimumMs + this.firstSendReserve.ms >= remaining) {
+      return Promise.reject(this.firstSendReserve.failure());
+    }
     if (minimumMs >= remaining) {
       const left = `needs more than ${minimumMs} ms, but only ${Math.floor(remaining)} ms of its timeout are left`;
       return Promise.reject(
