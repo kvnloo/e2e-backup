@@ -1,5 +1,6 @@
 ---
 '@e2e-dev/dom': patch
+'@e2e-dev/electron': patch
 '@e2e-dev/web': patch
 ---
 
