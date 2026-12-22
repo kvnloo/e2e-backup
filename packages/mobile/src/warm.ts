@@ -151,6 +151,7 @@ export async function warmSession(
   const where = deviceSelection(platform, binding);
   const at = `session ${session} on ${label}`;
   sessions.hold(session, client);
+  if (platform === 'harmonyos') return;
   info.log(`booting ${label} (${warm.slot + 1} of ${warm.slots})`);
   const took: string[] = [];
   let boot: Promise<unknown> | undefined;

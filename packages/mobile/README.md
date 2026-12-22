@@ -8,6 +8,8 @@ on a device target unchanged; neither `e2e` nor `@e2e-dev/core` imports this pac
 To drive a device from a program without the test runner, import `mobile` from
 `@e2e-dev/mobile/engine` with [`@e2e-dev/core`](https://www.npmjs.com/package/@e2e-dev/core).
 
+For a local HarmonyOS phone, follow the [HarmonyOS setup and counter test](https://e2e.com/docs/mobile#local-harmonyos-phone) to configure an installed app by bundle name and run it over HDC.
+
 ## Install
 
 Run `npx e2e init` and choose **Mobile (iOS/Android)** for a Settings
@@ -72,10 +74,10 @@ changes between runs, such as with a versioned file name.
 
 | Option | Meaning |
 | --- | --- |
-| `platform` | `'ios'` or `'android'`. |
-| `device` | Simulator or emulator name or UDID, or a paired iPhone or iPad's name or a connected Android phone's name. A list is a pool: at most one worker per entry. `E2E_DEVICE` in the environment (`e2e run --device`) names one local device in its place. Omitted, every booted device of the platform is the pool, as many as the run has slots, a reachable paired iPhone or iPad included; with none booted, agent-device boots one (on iOS an iPhone over an iPad over an Apple TV, on Android a phone or tablet over a TV, then the newest OS, then name order). |
+| `platform` | `'ios'`, `'android'` or `'harmonyos'`. |
+| `device` | On HarmonyOS, one local phone by HDC serial or name. On iOS and Android, simulator or emulator name or UDID, or a paired iPhone or iPad's name or a connected Android phone's name. A list is a pool: at most one worker per entry. `E2E_DEVICE` in the environment (`e2e run --device`) names one local device in its place. Omitted, every booted device of the platform is the pool, as many as the run has slots, a reachable paired iPhone or iPad included; with none booted, agent-device boots one (on iOS an iPhone over an iPad over an Apple TV, on Android a phone or tablet over a TV, then the newest OS, then name order). |
 | `session` | agent-device session name prefix, `e2e` by default: worker `n` drives its device under `<session>-h<host>-p<pid>-<run id>-t<target hash>-<n>`, so every run and every `launch()` program drives sessions of its own. When an agent-device session of that exact name or address is already open on the target's platform (or named in `AGENT_DEVICE_SESSION`), a local target attaches to it instead: one worker on its device, nothing booted or closed, and `app.close()` refused. See [`session`](https://e2e.com/docs/reference/mobile#session). |
-| `snapshot` | `'full'` (default, includes static text) or `'interactive'` (actionable nodes only). |
+| `snapshot` | `'full'` (default, includes static text) or `'interactive'` (actionable nodes only). HarmonyOS requires `'full'`. |
 | `coordinates` | Android only, `'dp'` (default) or `'px'`. `'dp'` uses density-independent pixels for element boxes, `screen.viewport()`, screenshot clips, points, `context.unstable_raw`, and `unstable_deviceSession()`, matching iOS points (needs agent-device 0.21.47 or newer). `'px'` keeps the same surfaces in physical pixels for devices without display density (such as Revyl Android), older daemons, or existing suites. Passing `coordinates` on iOS fails to type-check and throws `INVALID_CONFIG`. |
 | `settle` | Milliseconds the UI must hold still after an agent action before the agent observes again, default `150`; `false` skips the wait. A test's steps do not settle, except `screen.back()`; `expect` verifies their outcome. |
 | `transition` | For a test's steps: milliseconds a control that appeared or moved with the last action gets to finish arriving before it is acted on, default `500`. Unmoved controls are acted on immediately only when keyboard visibility is unchanged. Opening or closing the keyboard also uses the remaining budget. Screen swipes in tests wait out the remaining budget before scrolling. Point actions (`screen.tapAt`, `screen.doubleTapAt`, `screen.swipe({ from, to })`) wait out the remaining budget before input is sent, even on a still screen, unless the screen was read since the last action (a percentage point, `tap({ position })`, `click({ position })`, and a replayed `tap_at` or `swipe_at` are placed from such a read and go out at once), within the action's timeout; if the timeout cannot fit the wait, the action sends nothing and fails. |

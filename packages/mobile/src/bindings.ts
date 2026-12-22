@@ -32,7 +32,7 @@ export type DeviceConnection = Pick<SlotBinding, 'daemon' | 'client'>;
 export interface SlotBinding {
   /** Device to select by name; absent, `deviceId` selects one, or the daemon picks a booted one. */
   readonly device?: string | undefined;
-  /** Device to select by the id agent-device lists it under: a simulator UDID or an Android serial. */
+  /** Device to select by the id agent-device lists it under: a simulator UDID, an Android serial, or a HarmonyOS HDC serial. */
   readonly deviceId?: string | undefined;
   /** The agent-device daemon to connect to; absent, the local one. */
   readonly daemon?: DeviceDaemon | undefined;
@@ -112,7 +112,7 @@ export function deviceSelection(
   const { device, deviceId } = binding ?? {};
   const id = deviceId ?? (device !== undefined && readsAsDeviceId(device) ? device : undefined);
   if (id === undefined) return obj({ platform, device });
-  return platform === 'android' ? { platform, serial: id } : { platform, udid: id };
+  return platform === 'ios' ? { platform, udid: id } : { platform, serial: id };
 }
 
 export function pinnedApp(app: Pick<MobileAppDeclaration, 'bundleId'>, installedApp: string | undefined): string | undefined {

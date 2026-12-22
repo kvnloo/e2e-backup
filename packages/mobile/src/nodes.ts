@@ -446,17 +446,118 @@ type MutableNode = { -readonly [Key in keyof SemanticNode]: SemanticNode[Key] };
 type NodeStates = NonNullable<SemanticNode['states']>;
 type MutableStates = { -readonly [Key in keyof NodeStates]: NodeStates[Key] };
 
+const ARK_INPUT_KINDS = new Set(['text-input', 'text-area', 'search']);
+const ARK_TEXT_KEYS = ['value', 'text', 'label', 'contentDescription', 'placeholder'] as const;
+
+function isArkInput(source: RawNode): boolean {
+  const kind = kindOf(source);
+  const android = isAndroidClass(source.type);
+  const spelled = !android && kind === 'other' ? reactNativeValue(source.value)?.role : undefined;
+  const role = spelled ?? describedRole(source, false) ?? roleOf(kind, android, undefined);
+  return source.password === true || source.editable === true || SECURE_KINDS.has(kind) ||
+    ARK_INPUT_KINDS.has(kind) || (role !== undefined && TEXT_INPUT_ROLES.has(role));
+}
+
+function redactArkInputText(raw: readonly RawNode[], parents: readonly (number | undefined)[], inputs: readonly boolean[]): readonly RawNode[] {
+  const privateNodes = new Set<number>();
+  const privateText = new Set<string>();
+  const unknownInputRows = new Set<number>();
+  const aggregateValues = new Set<number>();
+  raw.forEach((source, position) => {
+    const parent = parents[position];
+    if (!inputs[position] && !(parent !== undefined && privateNodes.has(parent))) return;
+    privateNodes.add(position);
+    if (!source.value?.trim() && !source.text?.trim()) {
+      for (let ancestor = parent; ancestor !== undefined; ancestor = parents[ancestor]) {
+        aggregateValues.add(ancestor);
+        unknownInputRows.add(ancestor);
+      }
+    }
+    for (const text of [source.value, source.text]) {
+      const term = text?.trim();
+      if (!term) continue;
+      privateText.add(term);
+      for (let ancestor = parent; ancestor !== undefined; ancestor = parents[ancestor]) {
+        const value = raw[ancestor]?.value;
+        if (value?.includes(term)) {
+          aggregateValues.add(ancestor);
+          privateText.add(value.trim());
+        }
+      }
+    }
+  });
+  if (privateNodes.size === 0) return raw;
+  const ambiguousLabels = new Set<number>();
+  for (let position = 0; position < raw.length; position += 1) {
+    const source = raw[position]!;
+    if (source.hittable === false || source.value?.trim() || source.text?.trim() || source.rect === undefined) continue;
+    let row: number | undefined;
+    for (let ancestor = parents[position]; ancestor !== undefined; ancestor = parents[ancestor]) {
+      const bounds = raw[ancestor]?.rect;
+      if (bounds === undefined || !rectContains(bounds, source.rect) || bounds.height > 4 * Math.max(source.rect.height, 1)) break;
+      const controls = raw.reduce((count, candidate, child) => count + (candidate.hittable === true && (child === position || isAncestor(ancestor, child, parents)) ? 1 : 0), 0);
+      if (controls !== 1) break;
+      row = ancestor;
+    }
+    if (row !== undefined && [...unknownInputRows].some((inputRow) => row === inputRow || isAncestor(row, inputRow, parents))) ambiguousLabels.add(position);
+  }
+  return raw.map((source, position) => {
+    const copy = { ...source };
+    if (privateNodes.has(position)) {
+      for (const key of ARK_TEXT_KEYS) delete copy[key];
+    } else {
+      if (aggregateValues.has(position)) delete copy.value;
+      const borrowedLabel = privateText.has(source.label?.trim() ?? '') || ambiguousLabels.has(position) || (source.hittable === true && unknownInputRows.has(position));
+      if (source.label && source.hittable !== false && borrowedLabel) delete copy.label;
+    }
+    return copy;
+  });
+}
+
+function rectContains(outer: Rect | undefined, inner: Rect | undefined): boolean {
+  return outer !== undefined && inner !== undefined && inner.x >= outer.x && inner.y >= outer.y &&
+    inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
+}
+
+function isAncestor(ancestor: number, node: number, parents: readonly (number | undefined)[]): boolean {
+  for (let parent = parents[node]; parent !== undefined; parent = parents[parent]) if (parent === ancestor) return true;
+  return false;
+}
+
+function statesFor(source: RawNode, facts: {
+  readonly disabled: boolean;
+  readonly covered: boolean;
+  readonly secure: boolean;
+  readonly checked: boolean | undefined;
+  readonly expanded: boolean | undefined;
+  readonly readonly: boolean | undefined;
+}): MutableStates {
+  const states: MutableStates = {};
+  if (facts.disabled) states.disabled = true;
+  if (source.selected === true) states.selected = true;
+  if (source.focused === true) states.focused = true;
+  if (source.visibleToUser === false || facts.covered) states.hidden = true;
+  if (facts.secure) states.secure = true;
+  if (facts.checked !== undefined) states.checked = facts.checked;
+  if (facts.expanded !== undefined) states.expanded = facts.expanded;
+  if (facts.readonly !== undefined) states.readonly = facts.readonly;
+  return states;
+}
+
 export function projectSnapshot(
-  raw: readonly RawNode[],
+  nodes: readonly RawNode[],
   options: {
     readonly mintId: () => string;
+    readonly arkUI?: boolean;
     readonly viewport?: ViewportSize | undefined;
     readonly refsGeneration?: number | undefined;
     readonly keyboard?: Rect | undefined;
   },
 ): ProjectedSnapshot {
-  const viewport = options.viewport ?? viewportOf(raw);
-  const parents = parentPositions(raw);
+  const viewport = options.viewport ?? viewportOf(nodes);
+  const parents = parentPositions(nodes);
+  const arkInputs = options.arkUI ? nodes.map(isArkInput) : undefined;
+  const raw = arkInputs ? redactArkInputText(nodes, parents, arkInputs) : nodes;
   const echoes = echoedLinks(raw, parents);
   const echoedTexts = new Set(echoes.values());
   const children = new Map<number, number[]>();
@@ -483,8 +584,9 @@ export function projectSnapshot(
     const role = editableRole(spelled?.role ?? describedRole(source, echoedTexts.has(position)) ?? roleOf(kind, android, containerKind(parent)), source.editable);
     const editable = source.editable === true || (role !== undefined && TEXT_INPUT_ROLES.has(role));
     const fieldValue = spelled === undefined ? source.value : spelled.value;
-    const value = showsHint(source, android, editable) ? '' : fieldValue;
-    const secure = SECURE_KINDS.has(kind) || source.password === true;
+    const arkInput = arkInputs?.[position] === true;
+    const secure = SECURE_KINDS.has(kind) || source.password === true || arkInput;
+    const value = arkInput || showsHint(source, android, editable) ? '' : fieldValue;
     const checked = spelled?.states.checked ?? (source.checked === 'mixed' ? undefined : source.checked ?? checkedOf(role, value));
     const identifier = nonEmpty(source.identifier);
     const kids = children.get(position) ?? [];
@@ -510,16 +612,14 @@ export function projectSnapshot(
     const covered = !onKeyboard && source.focused !== true && underKeyboard(source.rect, options.keyboard) && childNodes.every((child) => child.states?.hidden === true);
     const echoedText = echoes.get(position);
     const disabled = source.enabled === false || (echoedText !== undefined && (raw[echoedText] as RawNode).enabled === false);
-    const states: MutableStates = {};
-    if (disabled) states.disabled = true;
-    if (source.selected === true) states.selected = true;
-    if (source.focused === true) states.focused = true;
-    if (source.visibleToUser === false || covered) states.hidden = true;
-    if (secure) states.secure = true;
-    if (checked !== undefined) states.checked = checked;
-    if (spelled?.states.expanded !== undefined) states.expanded = spelled.states.expanded;
-    const readonly = readOnlyState(role, source.editable, android);
-    if (readonly !== undefined) states.readonly = readonly;
+    const states = statesFor(source, {
+      disabled,
+      covered,
+      secure,
+      checked,
+      expanded: spelled?.states.expanded,
+      readonly: readOnlyState(role, source.editable, android),
+    });
     const node: MutableNode = { ref: { id, revision: '' } };
     if (role !== undefined) node.role = role;
     if (name !== undefined) node.name = name;

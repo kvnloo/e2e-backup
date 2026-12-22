@@ -12,6 +12,7 @@ export interface MobileAppDeclaration extends Omit<MobileAppOptions, 'launchArgu
 export type NamedMobileApp = MobileAppDeclaration & ({ readonly bundleId: string } | { readonly bundleId?: undefined; readonly appPath: string });
 
 const LOOPBACK_NOTES: Readonly<Record<MobilePlatform, string>> = {
+  harmonyos: "a connected HarmonyOS phone uses its own loopback",
   ios: "a simulator shares this machine's loopback, and a hosted device cannot reach it at all",
   android: "127.0.0.1 on an Android emulator is the emulator itself (this machine is 10.0.2.2), and a hosted device cannot reach this machine's loopback at all",
 };
@@ -50,6 +51,10 @@ export function validateApp(declared: MobileAppOptions, platform: MobilePlatform
   nonBlank(declared, 'appPath');
   const { bundleId, appPath, linkBase, permissions } = declared;
   const launchArguments = checkLaunchArguments('app.launchArguments', declared.launchArguments);
+  if (platform === 'harmonyos') {
+    if (appPath !== undefined || bundleId === undefined) throw new ConfigurationError('INVALID_CONFIG', 'Set app.bundleId to an installed HarmonyOS app and omit app.appPath.');
+    if (permissions !== undefined || launchArguments !== undefined) throw new ConfigurationError('INVALID_CONFIG', 'HarmonyOS supports launching an installed app by bundleId only. Omit permissions and launchArguments.');
+  }
   if (bundleId !== undefined && isLink(bundleId)) {
     throw new ConfigurationError(
       'INVALID_CONFIG',

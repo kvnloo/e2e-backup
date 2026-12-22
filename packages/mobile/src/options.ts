@@ -16,7 +16,7 @@ export type MobileAppOptions = (
   readonly linkBase?: string | undefined;
 };
 
-export type MobilePlatform = 'ios' | 'android';
+export type MobilePlatform = 'ios' | 'android' | 'harmonyos';
 
 /** Every permission agent-device can grant, deny, or reset on an app: what an engine's `app.permissions` and `app.open` may name. */
 export const DEVICE_PERMISSIONS = [
@@ -54,7 +54,8 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
   /** Platform the target's device runs. */
   readonly platform: Platform;
   /**
-   * Device to use: a simulator or emulator by name, simulator UDID, or
+   * A HarmonyOS target accepts one HDC serial or phone name. Omit it when exactly one phone is connected.
+   * On iOS and Android, device to use: a simulator or emulator by name, simulator UDID, or
    * emulator serial (`emulator-5554`), or a connected phone by name, by its
    * UDID on iOS or its adb serial on Android, the id
    * `agent-device devices --platform <platform>` lists it under. A list
@@ -83,7 +84,7 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    * held until run end. At run end, the engine closes its sessions and the
    * provider releases its leases.
    */
-  readonly device?: string | readonly string[] | DeviceProvider | undefined;
+  readonly device?: string | (Platform extends 'harmonyos' ? never : readonly string[] | DeviceProvider) | undefined;
   /**
    * agent-device session name prefix: worker `n` drives its device under
    * `<session>-h<host>-p<pid>-<run id>-t<target hash>-<n>` (`e2e-` by
@@ -101,9 +102,10 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
   /**
    * What an observation captures. `full` (default) includes static text, so
    * judgments can read values; `interactive` keeps only actionable nodes and
-   * is cheaper on screens with long lists.
+   * is cheaper on screens with long lists. HarmonyOS requires `full` because
+   * interactive captures omit screen bounds and text inputs used for masking.
    */
-  readonly snapshot?: 'full' | 'interactive' | undefined;
+  readonly snapshot?: 'full' | (Platform extends 'harmonyos' ? never : 'interactive') | undefined;
   /**
    * The unit of element boxes, the viewport, and points on Android. `dp`
    * (default) uses density-independent pixels, like points on iOS. `px`

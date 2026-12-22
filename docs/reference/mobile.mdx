@@ -86,8 +86,8 @@ Every optional value also accepts `undefined`, so values read straight from
 | --- | --- |
 | `INVALID_CONFIG` | An empty `device` list, a blank `device` name, or a blank or non-string list entry. |
 | `INVALID_CONFIG` | A `device` value that is neither a string, a list, nor a valid provider: a provider without a non-empty `name`, without `acquire()` or `release()`, or with a `record` that is not a function. |
-| `INVALID_CONFIG` | `platform` is missing or not `'ios'` or `'android'`; the match is case-sensitive. |
-| `INVALID_CONFIG` | A provided `snapshot` value is not `'full'` or `'interactive'`, or a provided `videoTouches` value is not a boolean. |
+| `INVALID_CONFIG` | `platform` is missing or outside `'ios'`, `'android'` and `'harmonyos'`; the match is case-sensitive. |
+| `INVALID_CONFIG` | A provided `snapshot` value is not `'full'` or `'interactive'`, HarmonyOS uses `'interactive'`, or a provided `videoTouches` value is not a boolean. |
 | `INVALID_CONFIG` | A provided `coordinates` value is set on `platform: 'ios'`, or is not `'dp'` or `'px'` on Android. |
 | `INVALID_CONFIG` | An option `mobile()` does not take, such as `bundleId` outside `app`. The message names the nearest known option for a likely typo, or lists every option. |
 | `INVALID_CONFIG` | `settle` or `transition` is not a non-negative integer of milliseconds (`settle` may also be `false`). |
@@ -96,7 +96,7 @@ Every optional value also accepts `undefined`, so values read straight from
 
 | Option | Type | Default |
 | --- | --- | --- |
-| [`platform`](#platform) | `'ios' \| 'android'` | required |
+| [`platform`](#platform) | `'ios' \| 'android' \| 'harmonyos'` | required |
 | [`app`](#the-app-under-test) | `MobileAppOptions` | required |
 | [`device`](#device-option) | `string \| readonly string[] \| DeviceProvider` | every booted device |
 | [`session`](#session) | `string` | `'e2e'` |
@@ -114,6 +114,7 @@ readonly platform: MobilePlatform;
 
 ```ts
 mobile({ platform: 'android', app: { bundleId: 'com.example.app' } });
+mobile({ platform: 'harmonyos', app: { bundleId: 'com.example.app' }, device: 'HDC-A' });
 ```
 
 #### `device` option
@@ -131,7 +132,9 @@ mobile({ platform: 'android', app, device: 'emulator-5554' });
 mobile({ platform: 'ios', app, device: ['iPhone 17', 'iPhone 17 Pro'] });
 ```
 
-- A name picks a simulator or emulator by name, simulator UDID, or emulator
+- HarmonyOS accepts one local physical phone by HDC serial or name and uses
+  one worker. It accepts neither a device list nor a `DeviceProvider`.
+- On iOS and Android, a name picks a simulator or emulator by name, simulator UDID, or emulator
   serial (`emulator-5554`), or a connected phone by name or by the id
   `agent-device devices --platform <platform>` lists it under: its UDID on
   iOS, its adb serial on Android.
@@ -273,6 +276,21 @@ mobile({ platform: 'android', snapshot: 'interactive' }); // default: 'full'
 What an observation captures. `'full'` includes static text, so judgments
 can read values. `'interactive'` keeps only actionable nodes and is cheaper
 on screens with long lists.
+
+HarmonyOS requires `'full'`, the default. Setting `'interactive'` throws
+`INVALID_CONFIG` when the config loads: the driver omits screen bounds and
+text inputs from interactive captures, so those captures cannot place screenshot
+masks correctly. TypeScript rejects `'interactive'` for `MobileOptions<'harmonyos'>`
+and for `mobile({ platform: 'harmonyos', app: { bundleId: 'com.example.app' }, snapshot: 'interactive' })`.
+
+The local HarmonyOS target supports taps, `app.open()`, `app.close()`, and
+screenshots. Navigation, keyboard input, HAP installation, launch arguments,
+permission presets, video recording, emulators, and hosted devices return
+`UNSUPPORTED_CAPABILITY` or fail config validation. The driver cannot
+distinguish plain inputs from password inputs, so it masks both in screenshots
+and omits their contents and internal labels from model observations. An
+incomplete ArkUI snapshot or a screenshot whose dimensions don't exactly match
+the display is withheld.
 
 #### `coordinates`
 
