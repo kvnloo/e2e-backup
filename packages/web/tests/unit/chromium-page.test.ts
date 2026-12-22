@@ -3069,6 +3069,21 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('fills a date input whose focus handler opens a modal calendar, as Playwright does', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        document.body.innerHTML = '<input id="in" type="date"><dialog><button>Today</button></dialog><output id="out">None</output>';
+        document.querySelector('#in').addEventListener('focus', () => document.querySelector('dialog').showModal());
+        document.querySelector('#in').addEventListener('change', (event) => { document.querySelector('#out').textContent = event.target.value; });
+      })()`);
+      await performOnNode(own, registry, (await onlyNode(own, '#in')).ref, { kind: 'fill', value: '2026-04-12', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `[document.querySelector('#in').value, document.querySelector('#out').textContent, document.querySelector('dialog').open]`)).toEqual(['2026-04-12', '2026-04-12', true]);
+    } finally {
+      await own.close();
+    }
+  });
+
   it('waits one frame in stableBox for paint-only CSS animations while keeping two frames for geometric, opacity, filter, SVG hit-region, and throwing animations', async () => {
     const own = await tab('/plain');
     try {

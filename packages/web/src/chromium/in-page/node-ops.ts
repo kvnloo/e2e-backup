@@ -1506,9 +1506,6 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (!checked.ok) return checked;
       element.focus();
       live(false);
-      modalState = undefined;
-      const stillEditable = ops.checkEditable();
-      if (!stillEditable.ok) return stillEditable;
       const nativeSet = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
       if (nativeSet !== undefined) nativeSet.call(element, checked.value);
       else element.value = checked.value;
