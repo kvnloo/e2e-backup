@@ -198,7 +198,7 @@ function act(step: Step, action: LocatorAction): Promise<void> {
     case 'press':
       return press(step, action.key);
     case 'selectOption':
-      return followLabel(step).then((target) => selectOption(target, action));
+      return selectOption(step, action);
     case 'setInputFiles':
       return step.remote ? readForRemote(resolvePaths(action.paths)).then((upload) => setInputFiles(step, upload)) : setInputFiles(step, resolvePaths(action.paths));
     case 'setInputFilePayloads':
