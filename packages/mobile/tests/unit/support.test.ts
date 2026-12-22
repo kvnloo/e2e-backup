@@ -41,6 +41,10 @@ describe('support helpers', () => {
       await expect(unsent.send(covered('no'))).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
       const unknown = new InputBudget('press', 100, (pending) => pending, new AbortController().signal);
       await expect(unknown.send(covered('unknown'))).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+      const partial = new InputBudget('press', 100, (pending) => pending, new AbortController().signal);
+      await partial.send(async () => undefined);
+      await expect(partial.send(covered('no'))).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+      expect(partial.hasSent).toBe(true);
       await vi.advanceTimersByTimeAsync(100);
       await expect(unsent.send(async () => undefined)).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
       await expect(unknown.send(async () => undefined)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
