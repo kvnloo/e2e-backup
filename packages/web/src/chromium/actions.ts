@@ -4,7 +4,7 @@ import path from 'node:path';
 import { CLOSED_SHADOW_ROOTS_KEY } from '../closed-shadow.ts';
 import { scrollTimeout } from '../scroll-to.ts';
 import { scrollDelta, scrollExtent } from '../support.ts';
-import { uploadMimeTypeForName } from './mime.ts';
+import { mimeTypeForPath, uploadMimeTypeForName } from './mime.ts';
 import {
   CallBudget,
   EngineError,
@@ -601,7 +601,7 @@ async function readForRemote(upload: Upload & { readonly kind: 'paths' }): Promi
     if (bytes > MAX_REMOTE_UPLOAD_BYTES) throw tooLarge();
     carried.push({
       name: path.basename(file),
-      mimeType: uploadMimeTypeForName(path.basename(file)) ?? '',
+      mimeType: mimeTypeForPath(file) ?? '',
       base64: content.toString('base64'),
       lastModified: Math.trunc(info.mtimeMs),
       ...(relativePath === undefined ? {} : { relativePath }),
