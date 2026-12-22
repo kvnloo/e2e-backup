@@ -391,7 +391,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
 
   private async start(signal: AbortSignal): Promise<void> {
     const { worker } = this;
-    if (this.settings.dedicatedProcess) this.dedicated = new ChromiumConnection();
+    if (this.settings.dedicatedProcess) this.dedicated = new ChromiumConnection(this.settings.viewport);
     this.persistentBinding = await worker.persistentBinding(this.attemptId, signal, this.leaseLog);
     this.lease = this.persistentBinding?.lease;
     const recorder = this.lease !== undefined || !worker.shares(this) ? worker.leases?.recorder(this.attemptId, () => this.leaseInUse()) : undefined;

@@ -249,7 +249,7 @@ describe('shared Chromium browser', () => {
   }
 
   it('keeps the launch alive when the first caller cancels', async () => {
-    const shared = new ChromiumConnection();
+    const shared = new ChromiumConnection(null);
     const first = new AbortController();
     const { open, finish, browser } = launch();
     const canceled = shared.acquire(open, first.signal);
@@ -265,7 +265,7 @@ describe('shared Chromium browser', () => {
   });
 
   it('shares disposal and waits for a late browser to close, including a close failure', async () => {
-    const shared = new ChromiumConnection();
+    const shared = new ChromiumConnection(null);
     const { open, finish, close } = launch();
     let fail!: (error: Error) => void;
     close.mockReturnValue(new Promise<void>((_, reject) => { fail = reject; }));

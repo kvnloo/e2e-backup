@@ -1,4 +1,5 @@
 import { EngineError, raceAbort } from '@e2e-dev/core/engine';
+import type { WebSettings } from '../worker.ts';
 import type { LaunchedChromium } from './launch.ts';
 
 export class ChromiumConnection {
@@ -6,6 +7,8 @@ export class ChromiumConnection {
   private pending: Promise<LaunchedChromium> | undefined;
   private readonly lifetime = new AbortController();
   private closing: Promise<void> | undefined;
+
+  constructor(readonly viewport: WebSettings['viewport']) {}
 
   acquire(open: (signal: AbortSignal) => Promise<LaunchedChromium>, signal: AbortSignal): Promise<LaunchedChromium> {
     return raceAbort(async () => {

@@ -39,7 +39,7 @@ export class ChromiumWorker implements EngineRuntime<WebExtension, WebLaunchOpti
   readonly credentialScope: ReadonlySet<string>;
   readonly leases: WorkerLeases | undefined;
   readonly ffmpeg = new Ffmpeg();
-  private readonly connection = new ChromiumConnection();
+  private readonly connection: ChromiumConnection;
   private readonly initScripts: ConfiguredInitScripts;
   private readonly usedContexts = new Set<string>();
   private readonly handles = new Set<ChromiumSurface>();
@@ -50,6 +50,7 @@ export class ChromiumWorker implements EngineRuntime<WebExtension, WebLaunchOpti
     this.app = app;
     this.projectRoot = options.projectRoot;
     this.headed = options.headed;
+    this.connection = new ChromiumConnection(settings.viewport);
     this.credentialScope = credentialOrigins(app.origin, settings.credentialOrigins);
     this.initScripts = new ConfiguredInitScripts(settings.initScripts);
     this.leases = settings.provider === undefined ? undefined : new WorkerLeases(settings.provider, options.resource, (line) => options.onEvent({ type: 'notice', message: line }));
@@ -60,10 +61,11 @@ export class ChromiumWorker implements EngineRuntime<WebExtension, WebLaunchOpti
   }
 
   static async start(settings: WebSettings, options: EngineStartOptions<unknown>, app: ResolvedWebApp): Promise<ChromiumWorker> {
-    const worker = new ChromiumWorker(settings, options, app);
+    const resolved = contextSettings(settings, options.overrides);
+    const worker = new ChromiumWorker(resolved, options, app);
     const settled = await Promise.allSettled([
       worker.initScripts.load(options.projectRoot),
-      isPersistent(settings) || contextSettings(settings, options.overrides).dedicatedProcess ? undefined : worker.acquireBrowser(options.signal),
+      isPersistent(resolved) || resolved.dedicatedProcess ? undefined : worker.acquireBrowser(options.signal),
     ]);
     const failed = settled.find((outcome) => outcome.status === 'rejected');
     if (failed !== undefined) {
@@ -135,7 +137,7 @@ export class ChromiumWorker implements EngineRuntime<WebExtension, WebLaunchOpti
     const verb = source === undefined ? 'launch' : 'connect';
     if (signal.aborted) throw cancelled(`browser ${verb} cancelled`);
     try {
-      return await connection.acquire((shared) => source === undefined ? this.launchLocal(shared) : this.connectRemote(source, shared), signal);
+      return await connection.acquire((shared) => source === undefined ? this.launchLocal(connection, shared) : this.connectRemote(source, shared), signal);
     } catch (cause) {
       if (verb === 'connect' && isClassified(cause)) throw cause;
       if (cause instanceof EngineError && (verb !== 'launch' || cause.code !== 'ENGINE_FAILURE' || cause.message.includes('web({ chromiumSandbox: false })'))) {
@@ -152,12 +154,12 @@ export class ChromiumWorker implements EngineRuntime<WebExtension, WebLaunchOpti
     }
   }
 
-  private launchLocal(signal: AbortSignal): Promise<LaunchedChromium> {
+  private launchLocal({ viewport }: ChromiumConnection, signal: AbortSignal): Promise<LaunchedChromium> {
     const { settings } = this;
     return launchChromium({
       headed: this.headed,
       chromiumSandbox: settings.chromiumSandbox,
-      deviceScaleFactor: settings.viewport === null ? undefined : (settings.deviceScaleFactor ?? 1),
+      deviceScaleFactor: viewport === null ? undefined : (settings.deviceScaleFactor ?? 1),
       launch: settings.launch,
       timeoutMs: BROWSER_LAUNCH_TIMEOUT_MS,
       signal,
