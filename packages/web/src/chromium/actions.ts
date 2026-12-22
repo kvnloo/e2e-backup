@@ -471,9 +471,7 @@ async function setChecked(step: Step, want: boolean): Promise<void> {
         try {
           return (await op(current, 'readChecked')) === want;
         } catch (cause) {
-          if (current.frameId !== page.mainFrame && !page.isClosed() && (isStaleProtocolError(cause) || isDisconnectedError(cause))) {
-            await page.session.send('Runtime.evaluate', { expression: '0', returnByValue: true }).catch(() => undefined);
-          }
+          await noticeTabClosed(current, cause);
           if (tabClosed()) {
             if (!firstRead) throw unchanged(' before its tab closed');
             if (watch?.reported() === want) return true;
@@ -494,6 +492,11 @@ async function setChecked(step: Step, want: boolean): Promise<void> {
   } finally {
     watch?.stop();
   }
+}
+
+async function noticeTabClosed({ page, frameId }: Step, cause: unknown): Promise<void> {
+  if (frameId === page.mainFrame || page.isClosed() || !(isStaleProtocolError(cause) || isDisconnectedError(cause))) return;
+  await page.session.send('Runtime.evaluate', { expression: '0', returnByValue: true }).catch(() => undefined);
 }
 
 async function replacementOf(step: Step): Promise<Step | undefined> {
@@ -918,11 +921,8 @@ async function clickNode(step: Step, target: ActionableTarget, options: ClickOpt
     const inMainFrame = step.frameId === page.mainFrame;
     let at = target;
     for (;;) {
-      if (!inMainFrame && !page.mouse.isAt(at.point.x, at.point.y)) {
-        budget.check();
-        await page.mouse.move(at.point.x, at.point.y, gesture(budget));
-      }
-      let missed = await missedUnderPointer(step, at, true, true);
+      let missed = inMainFrame || page.mouse.isAt(at.point.x, at.point.y) ? undefined : await moveOnto(step, at);
+      missed ??= await missedUnderPointer(step, at, true, true);
       if (missed === undefined) {
         const settledBefore = page.mouse.pressInputsSettled;
         const guarded = await guardPress(step);
@@ -1010,9 +1010,10 @@ async function hover(step: Step): Promise<void> {
     const objectId = await step.page.callNodeOpForObject(step.frameId, { registryId: step.registryId }, 'watchPointer', group);
     if (objectId === null) throw stale('the element left the document before the pointer moved');
     watched = { page: step.page, frameId: step.frameId, objectId };
-    await step.page.mouse.move(target.point.x, target.point.y, gesture(step.budget));
-    const after = await op(watched, 'pointerReached');
+    const missed = await moveOnto(step, target);
+    const after = await op(watched, 'pointerReached').catch((cause: unknown) => frameDetached(step, cause));
     watched = undefined;
+    if (missed !== undefined && !after.reached) throw stale(missed);
     if (!after.connected) {
       if (after.reached) return;
       throw stale('the element left the document before the pointer reached it');
@@ -1039,11 +1040,62 @@ function sameBox(a: Box, b: Box): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 
+async function moveOnto(step: Step, target: ActionableTarget): Promise<string | undefined> {
+  const { page, budget, deadline } = step;
+  for (;;) {
+    budget.check();
+    if (!(await parentCaughtMove(step, target.point))) return undefined;
+    page.mouse.clearPlaced();
+    const missed = await missedUnderPointer(step, target, false, true);
+    if (missed !== undefined) return missed;
+    if (deadline.remaining() < 2 * FRAME_MS) throw notActionable('the element cannot take the action: the browser does not send the pointer to its frame yet');
+    await sleep(FRAME_MS, budget.call.signal);
+  }
+}
+
+async function parentCaughtMove(step: Step, point: ViewportPoint): Promise<boolean> {
+  const { page, budget } = step;
+  const group = newObjectGroup();
+  const parents: string[] = [];
+  const owners: { readonly page: CdpPage; readonly frameId: string; readonly objectId: string }[] = [];
+  const stop = () => Promise.all(owners.map((owner) => op(owner, 'pointerReached')));
+  let stopped: ReturnType<typeof stop> | undefined;
+  try {
+    let frame = page.mouse.pressed().length > 0 ? undefined : page.frame(step.frameId);
+    while (frame?.parentId !== undefined) {
+      const parent = page.frame(frame.parentId);
+      if (parent !== undefined && parent.session !== frame.session) {
+        parents.push(parent.frameId);
+        const { backendNodeId } = await parent.session.send('DOM.getFrameOwner', { frameId: frame.frameId });
+        const owner = await page.resolveBackendNode(parent.frameId, backendNodeId, group);
+        const objectId = await page.callNodeOpForObject(parent.frameId, owner, 'watchPointer', group);
+        if (objectId !== null) owners.push({ page, frameId: parent.frameId, objectId });
+      }
+      frame = parent;
+    }
+    await page.mouse.move(point.x, point.y, gesture(budget));
+    stopped = stop();
+    return (await stopped).some(({ reached }) => reached);
+  } catch (cause) {
+    return await frameDetached(step, cause);
+  } finally {
+    void (stopped ?? stop()).catch(() => undefined).finally(() => {
+      for (const frameId of parents) page.releaseGroup(frameId, group);
+    });
+  }
+}
+
+async function frameDetached(step: Step, cause: unknown): Promise<never> {
+  await noticeTabClosed(step, cause);
+  if (step.frameId !== step.page.mainFrame && !step.page.isClosed() && isDisconnectedError(cause)) throw stale('the frame the element is in went away', cause);
+  throw cause;
+}
+
 async function moveOverNode(step: Step, target: ActionableTarget, enabled: boolean): Promise<void> {
   const { point } = target;
   if (step.page.mouse.isAt(point.x, point.y)) return;
-  step.budget.check();
-  await step.page.mouse.move(point.x, point.y, gesture(step.budget));
+  const missed = await moveOnto(step, target);
+  if (missed !== undefined) throw stale(missed);
   await confirmUnderPointer(step, target, enabled);
 }
 
