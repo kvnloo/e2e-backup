@@ -2282,6 +2282,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     }
     return { css: cssText.trim() === '' ? '*' : cssText, pseudos };
   };
+  const widenForScope = (root: QueryRoot): QueryRoot => (nodeTypeOf(root) === 1 ? (parentOf(root as Element) ?? root) : root);
   const matchesSelectorList = (
     element: Element,
     listText: string,
@@ -2299,10 +2300,10 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       for (const parsed of compounds) {
         document.createDocumentFragment().querySelector(replaceScopePseudo(parsed.css));
       }
-      return { compounds, combinators: raw.combinators, scoped: hasScopePseudo(trimmedItem) };
+      return { compounds, combinators: raw.combinators, scoped: hasScopePseudo(trimmedItem), widensRoot: compounds.some((parsed) => hasScopePseudo(parsed.css)) };
     });
-    return items.some(({ compounds, combinators, scoped }) =>
-      matchesFrom(element, compounds, combinators, compounds.length - 1, scope, limit, allowLimit || scoped, queryRoot, light));
+    return items.some(({ compounds, combinators, scoped, widensRoot }) =>
+      matchesFrom(element, compounds, combinators, compounds.length - 1, scope, limit, allowLimit || scoped, widensRoot ? widenForScope(queryRoot) : queryRoot, light));
   };
   const anchorCache = new WeakMap<QueryRoot, Map<string, Element[]>>();
   const layoutAnchors = (queryRoot: QueryRoot, innerSelector: string, light: boolean): Element[] => {
@@ -2521,10 +2522,12 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       const terminal = compounds.at(-1)!;
       const terminalLight = !light && terminal.css === '*'
         && terminal.pseudos.find((p) => p.kind === 'is' || p.kind === 'light' || p.kind === 'nth-match')?.kind === 'light';
-      return { compounds, combinators: raw.combinators, scoped: hasOuterScope(compounds), leadingSibling, terminalLight };
+      const widensRoot = compounds.some((parsed) => hasScopePseudo(parsed.css));
+      return { compounds, combinators: raw.combinators, scoped: hasOuterScope(compounds), leadingSibling, terminalLight, widensRoot };
     });
     const scoped = items.some((item) => item.scoped);
     const isElementScope = nodeTypeOf(scope) === 1;
+    const widenedRoot = widenForScope(scope);
     const scopeRootNode = isElementScope ? rootNodeOf(scope) : scope;
     const from = isElementScope ? (scope as Element) : ((scope as Partial<Document>).documentElement ?? null);
     if (scoped && from !== null && nodeTypeOf(rootNodeOf(from)) === 11 && (rootNodeOf(from) as ShadowRoot).mode === 'closed') return [];
@@ -2560,18 +2563,19 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       return items.some((item) => {
         if (fromSibling && !item.leadingSibling) return false;
         if (item.terminalLight && rootNodeOf(element) !== scopeRootNode) return false;
-        return matchesFrom(element, item.compounds, item.combinators, item.compounds.length - 1, from, limit, item.scoped, scope, light);
+        return matchesFrom(element, item.compounds, item.combinators, item.compounds.length - 1, from, limit, item.scoped, item.widensRoot ? widenedRoot : scope, light);
       });
     });
     const layoutPseudos = items.length === 1
       ? items[0]!.compounds.at(-1)!.pseudos.filter(isLayoutPseudo)
       : [];
+    const layoutRoot = items.length === 1 && items[0]!.widensRoot ? widenedRoot : scope;
     let ordered = matched;
     if (layoutPseudos.length > 0) {
       const scoreOf = (el: Element): number => {
         let total = 0;
         for (const p of layoutPseudos) {
-          total += layoutScore(p.kind, el, layoutAnchors(scope, p.arg, light), p.maxDistance) ?? Number.MAX_SAFE_INTEGER;
+          total += layoutScore(p.kind, el, layoutAnchors(layoutRoot, p.arg, light), p.maxDistance) ?? Number.MAX_SAFE_INTEGER;
         }
         return total;
       };

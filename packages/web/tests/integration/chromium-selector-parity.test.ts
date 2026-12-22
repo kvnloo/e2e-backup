@@ -303,6 +303,19 @@ describe('Chromium CDP selector and role-query parity', () => {
     expect((await handle.locate(byRole('banner'), op)).map((node) => node.testId)).toEqual(['feed-header']);
   });
 
+  it("evaluates :nth-match and layout anchors in a :scope selector after >> from the scope's parent, not once per scope", async () => {
+    await setBoth(`
+      <table>
+        <tr><td data-testid="rent">Rent</td><td data-testid="rent-amount">$20</td></tr>
+        <tr><td data-testid="fee">Fee</td><td data-testid="fee-amount">$2</td></tr>
+      </table>
+    `);
+    await expectSameAsPlaywright('tr >> :scope > :nth-match(td, 2)', ['rent-amount']);
+    await expectSameAsPlaywright('tr >> :is(:scope > :nth-match(td, 2))', ['rent-amount']);
+    await expectSameAsPlaywright('tr >> :scope > td:below(td:text-is("$20"))', ['fee-amount', 'fee']);
+    await expectSameAsPlaywright('tr >> :nth-match(td, 1)', ['rent', 'fee']);
+  });
+
   it('validates CSS syntax up front while matching Playwright on empty-prefix non-CSS chains, shorthand quotes, and uppercase pseudo-classes', async () => {
     await setBoth(`
       <article data-testid="art">First</article>
