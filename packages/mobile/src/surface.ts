@@ -2129,8 +2129,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
             this.noteGesture(operation);
             this.markAction(before);
           }
-          const failure = staleOr(refusal, label, this.where);
-          throw covered === undefined || !input.hasSent ? failure : afterCover(failure, staleOr(covered.cause, label, this.where));
+          if (covered === undefined || !input.hasSent) throw staleOr(refusal, label, this.where);
+          throw afterCover(staleOr(input.settle(refusal), label, this.where), staleOr(covered.cause, label, this.where));
         }
         covered = { cause: refusal, locatedBy };
       }

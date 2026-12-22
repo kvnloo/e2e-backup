@@ -1530,10 +1530,12 @@ describe('a covered target', () => {
       presses += 1;
       return new Promise((_resolve, reject) => setTimeout(() => reject(covered()), presses < 4 ? 100 : 600));
     });
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its 1000ms budget', { retryable: false })), 1_000);
 
-    await expect(h.handle.perform!(about.ref, { kind: 'tap' }, test())).rejects.toMatchObject({
+    await expect(h.handle.perform!(about.ref, { kind: 'tap' }, { ...test(), signal: controller.signal })).rejects.toMatchObject({
       code: 'ACTION_MAY_HAVE_COMMITTED',
-      message: expect.stringContaining(`Earlier tries were refused: perform tap failed: ${COVERED.target_covered.text} Hint: ${COVERED.target_covered.hint}`),
+      message: `tap timed out before the device answered; its input may have been dispatched. Earlier tries were refused: perform tap failed: ${COVERED.target_covered.text} Hint: ${COVERED.target_covered.hint}`,
     });
 
     expect(presses).toBe(4);
@@ -1899,6 +1901,29 @@ describe('a covered target', () => {
 
     expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(2);
     expect(h.fake.methods().filter((method) => method === 'interactions.type')).toHaveLength(1);
+  });
+
+  it('keeps a stale key refusal retryable after a retried focus tap went out, and names the cover', async () => {
+    const h = harness({ transition: 0 });
+    await openHandle(h);
+    const search = await located(h, SEARCH);
+    let presses = 0;
+    h.fake.respond('interactions.press', () => {
+      presses += 1;
+      if (presses === 1) throw covered();
+      return {};
+    });
+    h.fake.respond('interactions.type', () => {
+      throw new AppError('COMMAND_FAILED', 'Ref @e7 is still moving.', { reason: 'target_still_moving', dispatched: 'no' });
+    });
+
+    await expect(h.handle.perform!(search.ref, { kind: 'press', key: 'a' }, test())).rejects.toMatchObject({
+      code: 'NODE_STALE',
+      retryable: true,
+      message: `perform press: Ref @e7 is still moving. Earlier tries were refused: perform press failed: ${COVERED.target_covered.text} Hint: ${COVERED.target_covered.hint}`,
+    });
+
+    expect(presses).toBe(2);
   });
 
   it('fails a tap on a control with no known window origin at once', async () => {

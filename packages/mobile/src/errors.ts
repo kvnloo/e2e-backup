@@ -326,7 +326,8 @@ export async function refusedSwipePath(
 
 export function afterCover(failure: Error, cover: Error): Error {
   if (!(failure instanceof EngineError)) return failure;
-  return new EngineError(failure.code, `${failure.message} Earlier tries were refused: ${cover.message}`, { retryable: failure.retryable, cause: failure });
+  const stop = /[.!?]$/.test(failure.message) ? '' : '.';
+  return new EngineError(failure.code, `${failure.message}${stop} Earlier tries were refused: ${cover.message}`, { retryable: failure.retryable, cause: failure });
 }
 
 export function staleOr(cause: unknown, operation: string, where?: string): Error {
