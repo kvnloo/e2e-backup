@@ -1990,14 +1990,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     let covered: { readonly cause: unknown; readonly locatedBy: LocatorExpression } | undefined;
     let tryStartedAt = 0;
     let sendingFrom = 0;
-    let sendMs = 0;
-    let pacedMs = 0;
     const run = async (): Promise<unknown> => {
       let target = entry;
       if (covered !== undefined) {
         const { locatedBy } = covered;
         target = await this.relocated(entry, operation, input, filling, (index) => this.onlyMatch(locatedBy, entry, index));
-        if (input.remainingMs() <= hold + pacedMs + sendMs) throw staleOr(covered.cause, label, this.where);
         before = this.latestScreen;
       } else if (filling) {
         if (deterministic) await this.waitForTransition(entry, operation, input);
@@ -2035,8 +2032,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           const paced = this.options.platform === 'ios' && (provider === undefined || !PROVIDER_TEXT_BACKENDS.has(provider))
             && action.kind === 'fill' && !action.sensitive && !target.node.states?.secure && /^\d{2,}$/.test(text);
           const options = obj({ ...this.actionTarget(target), text, delayMs: paced ? IOS_DIGIT_DELAY_MS : undefined, ...settle });
-          pacedMs = paced ? (text.length - 1) * IOS_DIGIT_DELAY_MS : 0;
-          return input.send(() => client.interactions.fill(options), pacedMs);
+          return input.send(() => client.interactions.fill(options), paced ? (text.length - 1) * IOS_DIGIT_DELAY_MS : 0);
         }
         case 'check':
         case 'uncheck': {
@@ -2125,10 +2121,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         if (covered !== undefined && !input.hasSent && isTimeoutReason(cause)) {
           throw staleOr(covered.cause, label, this.where);
         }
-        const refusal = covered !== undefined && isUnreadableCapture(cause) ? covered.cause : cause;
-        if (refusal === cause) sendMs = Date.now() - sendingFrom;
+        const refusal = covered !== undefined && !input.hasSent && isUnreadableCapture(cause) ? covered.cause : cause;
+        if (refusal === cause) input.reserveFirstSend(Date.now() - sendingFrom, () => staleOr(refusal, label, this.where));
         const { locatedBy } = entry;
-        if (locatedBy === undefined || !this.retriesCover(refusal, action, operation, input, hold + pacedMs + Date.now() - tryStartedAt)) {
+        if (locatedBy === undefined || !this.retriesCover(refusal, action, operation, input, Date.now() - tryStartedAt)) {
           if ((action.kind === 'swipe' || action.kind === 'scrollIntoView') && input.hasSent) {
             this.noteGesture(operation);
             this.markAction(before);
