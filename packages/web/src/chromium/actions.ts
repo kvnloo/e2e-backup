@@ -275,12 +275,13 @@ async function tap(step: Step, action: ActionOf<'tap' | 'doubleTap' | 'secondary
   const clickCount = action.kind === 'doubleTap' ? 2 : taps;
   const { modifiers } = action;
   if (step.touchscreen && action.kind !== 'secondaryTap' && action.pointer !== 'mouse') return touchTapNode(step, clickCount, modifiers);
-  await clickNode(step, await actionableTarget(step, true), { clickCount, button: action.kind === 'secondaryTap' ? 'right' : 'left', modifiers });
+  const options: ClickOptions = { clickCount, button: action.kind === 'secondaryTap' ? 'right' : 'left', modifiers };
+  await clickNode(step, await actionableTarget(step, true, { settle: !singleClick(options) }), options);
 }
 
 async function primaryTap(step: Step, skip?: () => Promise<boolean>): Promise<void> {
   if (step.touchscreen) return touchTapNode(step, 1, undefined, skip);
-  const target = await actionableTarget(step, true);
+  const target = await actionableTarget(step, true, { settle: false });
   if (skip !== undefined && (await skip())) return;
   await clickNode(step, target, {}, skip);
 }
@@ -916,15 +917,17 @@ async function click(page: CdpPage, budget: CallBudget, at: ViewportPoint, optio
 async function clickNode(step: Step, target: ActionableTarget, options: ClickOptions, skip?: () => Promise<boolean>): Promise<void> {
   const { page, budget } = step;
   const { modifiers } = options;
+  const single = singleClick(options);
   const run = async (): Promise<void> => {
     const inMainFrame = step.frameId === page.mainFrame;
     let at = target;
     for (;;) {
+      const unsettled = single && at.scrolled === true;
       if (!inMainFrame && !page.mouse.isAt(at.point.x, at.point.y)) {
         budget.check();
         await page.mouse.move(at.point.x, at.point.y, gesture(budget));
       }
-      let missed = await missedUnderPointer(step, at);
+      let missed = unsettled ? undefined : await missedUnderPointer(step, at);
       if (missed === undefined) {
         const guarded = await guardPress(step);
         const first = !budget.sent;
@@ -936,16 +939,20 @@ async function clickNode(step: Step, target: ActionableTarget, options: ClickOpt
         }
         if (verdict.ok) return;
         missed = `the element moved, was covered, or stopped taking the action as the pointer pressed it: ${verdict.reason}`;
-        if (!first) throw stale(missed);
-        budget.withdraw();
+        if (first) budget.withdraw();
+        if (unsettled || !first) throw stale(missed);
       }
       if (step.deadline.expired()) throw notActionable(`the element cannot take the action: ${missed}`);
-      at = await actionableTarget(step, true);
+      at = await actionableTarget(step, true, { settle: !single });
       if (skip !== undefined && (await skip())) return;
     }
   };
   if (modifiers === undefined) return run();
   await page.keyboard.withModifiers(modifiers, gesture(budget), run, true);
+}
+
+function singleClick(options: ClickOptions): boolean {
+  return (options.clickCount ?? 1) === 1 && (options.button ?? 'left') === 'left';
 }
 
 async function guardPress(step: Step): Promise<() => Promise<Readiness>> {

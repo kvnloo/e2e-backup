@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { EngineCall, LocatorExpression, SemanticNode } from '@e2e-dev/core/engine';
 import { dispatchTypeText as typeText, performAtPoint, performOnNode } from '../../src/chromium/actions.ts';
 import { captureScreenshot } from '../../src/chromium/capture.ts';
@@ -271,6 +271,28 @@ const PAGES: Readonly<Record<string, string>> = {
     const src = document.querySelector('#src');
     src.addEventListener('dragend', () => { globalThis.ended += 1; });
     src.addEventListener('dragstart', () => { src.remove(); document.querySelector('#dst').style.display = 'none'; });
+  </script></body>`,
+  '/recycled-rows': `<!doctype html><body style="margin:0"><div id="vp" style="position:relative;height:400px;width:600px;overflow-y:auto"><div id="spacer" style="position:relative;height:400000px"></div></div><script>
+    const vp = document.querySelector('#vp');
+    const spacer = document.querySelector('#spacer');
+    const render = () => {
+      const first = Math.max(0, Math.floor(vp.scrollTop / 40) - 3);
+      const last = Math.ceil((vp.scrollTop + vp.clientHeight) / 40) + 3;
+      while (spacer.children.length > last - first + 1) spacer.lastElementChild.remove();
+      for (let j = 0; j <= last - first; j += 1) {
+        let row = spacer.children[j];
+        if (row === undefined) {
+          row = spacer.appendChild(document.createElement('button'));
+          row.style.cssText = 'position:absolute;left:0;height:40px;width:200px';
+          row.onclick = () => { globalThis.opened = row.textContent; };
+        }
+        row.style.top = (first + j) * 40 + 'px';
+        row.textContent = 'Open ' + (first + j);
+      }
+    };
+    vp.addEventListener('scroll', render);
+    vp.scrollTop = 2000;
+    render();
   </script></body>`,
 };
 
@@ -1058,6 +1080,32 @@ describe('CdpPage regressions on real Chromium', () => {
       const [button] = await nodesOn(own, role('button', 'Save'));
       await performOnNode(own, registry, button!.ref, { kind: 'tap' }, call());
       expect(await own.evaluateMainWorld<number>(own.mainFrame, 'globalThis.taps')).toBe(1);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('taps the row it located, not the row a list that reuses its row elements renders there after the scroll the tap made', async () => {
+    const own = await tab('/recycled-rows');
+    try {
+      await vi.waitFor(async () => {
+        const [row] = await nodesOn(own, role('button', 'Open 48'));
+        await performOnNode(own, registry, row!.ref, { kind: 'tap' }, call(3_000));
+      }, { timeout: 15_000 });
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, 'globalThis.opened')).toBe('Open 48');
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('does not double or right click the element under a below-the-fold target that the page hides when the pointer reaches it', async () => {
+    const own = await tab('/plain');
+    try {
+      for (const kind of ['doubleTap', 'secondaryTap'] as const) {
+        await own.evaluateMainWorld(own.mainFrame, `scrollTo(0, 0); globalThis.pressed = []; document.body.innerHTML = '<div style="height:1200px"></div><div style="position:relative;height:40px"><button id="danger" style="position:absolute;top:0;height:40px;width:200px">Delete</button><button id="target" style="position:absolute;top:0;height:40px;width:200px">Open</button></div><div style="height:1200px"></div>'; for (const type of ['mousedown', 'click', 'dblclick', 'contextmenu']) document.querySelector('#danger').addEventListener(type, () => pressed.push(type)); document.querySelector('#target').addEventListener('pointerover', (event) => { if (event.isTrusted) event.target.hidden = true; })`);
+        await expect(performOnNode(own, registry, (await onlyNode(own, '#target')).ref, { kind }, call(1_500))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+        expect(await own.evaluateMainWorld<string[]>(own.mainFrame, 'globalThis.pressed')).toEqual([]);
+      }
     } finally {
       await own.close();
     }

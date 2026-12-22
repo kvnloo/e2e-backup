@@ -21,6 +21,7 @@ type ActionableProbe =
       readonly ok: true;
       readonly point: { readonly x: number; readonly y: number };
       readonly ownBox: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null;
+      readonly scrolled?: true;
     }
   | {
       readonly ok: false;
@@ -98,7 +99,7 @@ export interface NodeOps {
   scrollBy(dx: number, dy: number): { readonly moved: boolean };
   findScrollContainer(edge: 'top' | 'bottom' | 'left' | 'right', fromCenter?: boolean): Element | null;
   scrollToEdge(edge: 'top' | 'bottom' | 'left' | 'right'): Promise<{ readonly state: 'settled' | 'moved' | 'detached'; readonly from: number; readonly extent: number }>;
-  probeActionable(enabled: boolean, scrolls: boolean, align?: ScrollAlign): Promise<ActionableProbe>;
+  probeActionable(enabled: boolean, scrolls: boolean, settles: boolean, align?: ScrollAlign): Promise<ActionableProbe>;
   swipeBox(vertical: boolean, align?: ScrollAlign): ActionableProbe;
   swipeArea(align?: ScrollAlign): Promise<SwipeArea>;
   aimWithin(left: number, top: number, right: number, bottom: number): ActionableProbe;
@@ -1453,18 +1454,19 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (isInput(active)) return TEXT_INPUT_TYPES.has(typeOf(active)) || TYPED_PICKER_TYPES.has(typeOf(active));
       return !(active instanceof HTMLButtonElement || active instanceof HTMLAnchorElement || active instanceof SVGAElement);
     },
-    async probeActionable(enabled, scrolls, align) {
+    async probeActionable(enabled, scrolls, settles, align) {
       const ready = ops.checkEnabled(enabled);
       if (!ready.ok) return { ok: false, reason: ready.reason };
       if (align !== undefined) ops.scrollIntoView(align);
       else if (scrolls) ops.scrollIntoViewIfNeeded(true);
-      const { box, moving } = await ops.stableBox(scrolled);
+      const { box, moving } = await ops.stableBox(settles && scrolled);
       if (box === null) return { ok: false, reason: 'it has no box on screen (hidden, or empty)' };
       if (moving) return { ok: false, reason: 'it is still moving' };
       modalState = undefined;
       const settledState = ops.checkEnabled(enabled);
       if (!settledState.ok) return { ok: false, reason: settledState.reason };
-      return aim(box);
+      const aimed = aim(box);
+      return aimed.ok && scrolled && !settles ? { ...aimed, scrolled: true } : aimed;
     },
     aimWithin(left, top, right, bottom) {
       const box = ops.box();

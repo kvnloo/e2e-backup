@@ -22,6 +22,7 @@ export interface ActionableTarget {
   readonly point: ViewportPoint;
   readonly local: ViewportPoint;
   readonly ownBox: Box | null;
+  readonly scrolled?: boolean;
 }
 
 type ReadinessCheck = { [K in keyof NodeOps]: ReturnType<NodeOps[K]> extends Readiness ? K : never }[keyof NodeOps];
@@ -121,7 +122,7 @@ export async function waitFrames(page: CdpPage, frameIds: readonly string[]): Pr
   await Promise.all(frameIds.map((id) => page.evaluateMainWorld<void>(id, nextFrame).catch(() => undefined)));
 }
 
-export async function actionableTarget(target: NodeTarget, enabled: boolean | { readonly swipe: ScrollDirection }, { scroll = true }: { readonly scroll?: boolean } = {}): Promise<ActionableTarget> {
+export async function actionableTarget(target: NodeTarget, enabled: boolean | { readonly swipe: ScrollDirection }, { scroll = true, settle = true }: { readonly scroll?: boolean; readonly settle?: boolean } = {}): Promise<ActionableTarget> {
   let reason = 'it never became actionable';
   let found: ActionableTarget | undefined;
   let covered = false;
@@ -140,10 +141,10 @@ export async function actionableTarget(target: NodeTarget, enabled: boolean | { 
     }
     const check = typeof enabled === 'object'
       ? op(target, 'swipeBox', enabled.swipe === 'up' || enabled.swipe === 'down', ...alignment)
-      : op(target, 'probeActionable', enabled, scroll, ...alignment);
+      : op(target, 'probeActionable', enabled, scroll, settle, ...alignment);
     const probed = await beforeDeadline(target, check);
     if (probed === ENDED || target.call.signal.aborted) return reason;
-    let checked: { readonly point: ViewportPoint; readonly ownBox: Box | null };
+    let checked: { readonly point: ViewportPoint; readonly ownBox: Box | null; readonly scrolled?: boolean };
     if (probed.ok) {
       checked = probed;
     } else {
@@ -157,7 +158,7 @@ export async function actionableTarget(target: NodeTarget, enabled: boolean | { 
       checked = aimed;
     }
     if (target.frameId === target.page.mainFrame) {
-      return { point: whole(checked.point), local: checked.point, ownBox: checked.ownBox };
+      return { point: whole(checked.point), local: checked.point, ownBox: checked.ownBox, scrolled: checked.scrolled === true };
     }
     const scrollUncoveredFrame = async (): Promise<string> => {
       if (!scroll) return 'the frame it is in is hidden, or something covers the frame there';
