@@ -2305,31 +2305,37 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     return items.some(({ compounds, combinators, scoped, widensRoot }) =>
       matchesFrom(element, compounds, combinators, compounds.length - 1, scope, limit, allowLimit || scoped, widensRoot ? widenForScope(queryRoot) : queryRoot, light));
   };
-  const anchorCache = new WeakMap<QueryRoot, Map<string, Element[]>>();
-  const layoutAnchors = (queryRoot: QueryRoot, innerSelector: string, light: boolean): Element[] => {
-    let byKey = anchorCache.get(queryRoot);
+  const cacheFor = <T>(cache: WeakMap<QueryRoot, WeakMap<object, Map<string, T>>>, queryRoot: QueryRoot, bound: Element | null): Map<string, T> => {
+    let byBound = cache.get(queryRoot);
+    if (byBound === undefined) {
+      byBound = new WeakMap();
+      cache.set(queryRoot, byBound);
+    }
+    const boundKey = bound ?? queryRoot;
+    let byKey = byBound.get(boundKey);
     if (byKey === undefined) {
       byKey = new Map();
-      anchorCache.set(queryRoot, byKey);
+      byBound.set(boundKey, byKey);
     }
+    return byKey;
+  };
+  const anchorCache = new WeakMap<QueryRoot, WeakMap<object, Map<string, Element[]>>>();
+  const layoutAnchors = (queryRoot: QueryRoot, bound: Element | null, innerSelector: string, light: boolean): Element[] => {
+    const byKey = cacheFor(anchorCache, queryRoot, bound);
     const cacheKey = `${light ? 'L:' : 'D:'}${innerSelector}`;
     let cached = byKey.get(cacheKey);
     if (cached === undefined) {
-      cached = css(queryRoot, innerSelector, light);
+      cached = css(queryRoot, innerSelector, light, bound);
       byKey.set(cacheKey, cached);
     }
     return cached;
   };
-  const nthMatchCache = new WeakMap<QueryRoot, Map<string, Element | null>>();
-  const nthMatchPick = (queryRoot: QueryRoot, innerSelector: string, index: number, light: boolean): Element | null => {
-    let byKey = nthMatchCache.get(queryRoot);
-    if (byKey === undefined) {
-      byKey = new Map();
-      nthMatchCache.set(queryRoot, byKey);
-    }
+  const nthMatchCache = new WeakMap<QueryRoot, WeakMap<object, Map<string, Element | null>>>();
+  const nthMatchPick = (queryRoot: QueryRoot, bound: Element | null, innerSelector: string, index: number, light: boolean): Element | null => {
+    const byKey = cacheFor(nthMatchCache, queryRoot, bound);
     const key = `${light ? 'L' : 'D'}:${index}:${innerSelector}`;
     if (byKey.has(key)) return byKey.get(key)!;
-    const picked = css(queryRoot, innerSelector, light)[index - 1] ?? null;
+    const picked = css(queryRoot, innerSelector, light, bound)[index - 1] ?? null;
     byKey.set(key, picked);
     return picked;
   };
@@ -2365,9 +2371,9 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       } else if (pseudo.kind === 'light') {
         if (!matchesSelectorList(element, pseudo.arg, scope, limit, allowLimit, queryRoot, true)) return false;
       } else if (pseudo.kind === 'nth-match') {
-        if (element !== nthMatchPick(queryRoot, pseudo.arg, pseudo.index, light)) return false;
+        if (element !== nthMatchPick(queryRoot, scope, pseudo.arg, pseudo.index, light)) return false;
       } else if (isLayoutPseudo(pseudo)) {
-        if (layoutScore(pseudo.kind, element, layoutAnchors(queryRoot, pseudo.arg, light), pseudo.maxDistance) === undefined) return false;
+        if (layoutScore(pseudo.kind, element, layoutAnchors(queryRoot, scope, pseudo.arg, light), pseudo.maxDistance) === undefined) return false;
       }
     }
     return true;
@@ -2474,12 +2480,12 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     });
     validateItems(parsed);
   };
-  const css = (scope: QueryRoot, text: string, light = false): Element[] => {
+  const css = (scope: QueryRoot, text: string, light = false, bound?: Element | null): Element[] => {
     const trimmed = text.trim();
     const topNth = parseTopLevelNthMatch(trimmed);
     if (topNth !== null) {
       if (!/^[1-9]\d*$/.test(topNth.indexText)) throw new Error(`Invalid :nth-match index ${JSON.stringify(topNth.indexText)}`);
-      const picked = css(scope, topNth.inner, light)[Number(topNth.indexText) - 1];
+      const picked = css(scope, topNth.inner, light, bound)[Number(topNth.indexText) - 1];
       return picked === undefined ? [] : [picked];
     }
     const items = split(text, (index) => (text[index] === ',' ? 1 : 0)).map((item) => {
@@ -2529,7 +2535,8 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     const isElementScope = nodeTypeOf(scope) === 1;
     const widenedRoot = widenForScope(scope);
     const scopeRootNode = isElementScope ? rootNodeOf(scope) : scope;
-    const from = isElementScope ? (scope as Element) : ((scope as Partial<Document>).documentElement ?? null);
+    const ownScope = isElementScope && (bound === undefined || bound === scope);
+    const from = bound ?? (isElementScope ? (scope as Element) : ((scope as Partial<Document>).documentElement ?? null));
     if (scoped && from !== null && nodeTypeOf(rootNodeOf(from)) === 11 && (rootNodeOf(from) as ShadowRoot).mode === 'closed') return [];
     const limit = isElementScope ? (scope as Element) : null;
     const useDocOrder = !light && (items.length > 1 || items.some((item) => {
@@ -2537,12 +2544,12 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       return terminal.css === '*' && terminal.pseudos.some((p) => p.kind === 'is');
     }));
     const candidates: Element[] = [];
-    if (scoped && isElementScope) candidates.push(scope as Element);
+    if (scoped && ownScope) candidates.push(scope as Element);
     const deepTraversal = useDocOrder ? deepDocOrder : deep;
     const traverse = light ? shallow : deepTraversal;
     for (const el of traverse(scope)) candidates.push(el);
     const siblingCandidates = new Set<Element>();
-    if (isElementScope && items.some((item) => item.leadingSibling)) {
+    if (ownScope && items.some((item) => item.leadingSibling)) {
       for (let sibling = nextElSibling(scope as Element); sibling !== null; sibling = nextElSibling(sibling)) {
         candidates.push(sibling);
         siblingCandidates.add(sibling);
@@ -2575,7 +2582,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       const scoreOf = (el: Element): number => {
         let total = 0;
         for (const p of layoutPseudos) {
-          total += layoutScore(p.kind, el, layoutAnchors(layoutRoot, p.arg, light), p.maxDistance) ?? Number.MAX_SAFE_INTEGER;
+          total += layoutScore(p.kind, el, layoutAnchors(layoutRoot, from, p.arg, light), p.maxDistance) ?? Number.MAX_SAFE_INTEGER;
         }
         return total;
       };
