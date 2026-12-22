@@ -241,7 +241,7 @@ function endsCapture(cause: unknown): boolean {
 }
 
 function inFrame<T>(page: CdpPage, frameId: string, source: string, args: readonly unknown[], timeoutMs: number, signal?: AbortSignal): Promise<T | undefined> {
-  const evaluated = page.evaluateIsolated<T>(frameId, source, args);
+  const evaluated = page.evaluateEngineWorld<T>(frameId, source, args);
   const work = signal === undefined ? evaluated : raceAbort(evaluated, signal, 'screenshot masks');
   return withTimeout(work, Math.max(1, timeoutMs), busy).catch((cause: unknown) => {
     if (page.isClosed() || endsCapture(cause)) throw cause;

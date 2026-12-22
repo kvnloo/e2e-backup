@@ -350,16 +350,16 @@ export function clockControl(call?: ClockCall, frameChannel?: string): void | Pr
   };
   window.cancelIdleCallback = clear;
   if (frameChannel !== undefined) {
-    const clockPerformance = performance;
-    const { apply, getPrototypeOf } = Reflect;
-    const { addEventListener, dispatchEvent } = EventTarget.prototype;
-    const pagePrototype: Event | undefined = Event?.prototype;
-    const pagePreventDefault = pagePrototype?.preventDefault;
-    let pendingFrame: number | undefined;
-    const listen = (kind: string, listener: (event: Event) => void): void => {
-      apply(addEventListener, clockPerformance, [`${frameChannel}:${kind}`, listener]);
-    };
     try {
+      const clockPerformance = performance;
+      const { apply, getPrototypeOf } = Reflect;
+      const { addEventListener, dispatchEvent } = EventTarget.prototype;
+      const pagePrototype: Event | undefined = Event?.prototype;
+      const pagePreventDefault = pagePrototype?.preventDefault;
+      let pendingFrame: number | undefined;
+      const listen = (kind: string, listener: (event: Event) => void): void => {
+        apply(addEventListener, clockPerformance, [`${frameChannel}:${kind}`, listener]);
+      };
       listen('frame', (event) => {
         if (!controller.running()) return;
         const nativePrototype = getPrototypeOf(event) as Event;

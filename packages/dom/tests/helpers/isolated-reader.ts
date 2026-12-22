@@ -32,16 +32,8 @@ class FakeFocusEvent extends Event {
 
 class PausablePerformance extends EventTarget {
   paused = false;
-  currentEvent: Event | undefined;
   override dispatchEvent(event: Event): boolean {
-    if (this.paused) return true;
-    const previous = this.currentEvent;
-    this.currentEvent = event;
-    try {
-      return super.dispatchEvent(event);
-    } finally {
-      this.currentEvent = previous;
-    }
+    return this.paused || super.dispatchEvent(event);
   }
 }
 
@@ -63,8 +55,8 @@ export function isolatedReader(page: Readonly<Record<string, unknown>> = {}) {
   const main: object = { ...shared, Event, Reflect, Object };
   const isolated: object = { ...shared };
   const run = (world: object, source: string) => void new Function('globalThis', `with (globalThis) { ${source} }`)(world);
-  const receive = (channel = 'channel', queryChannel = 'query') => run(isolated, isolatedReaderScripts(channel, queryChannel).receiver);
-  const hook = (channel = 'channel', queryChannel = 'query') => run(main, isolatedReaderScripts(channel, queryChannel).hook);
+  const receive = (channel = 'channel') => run(isolated, isolatedReaderScripts(channel).receiver);
+  const hook = (channel = 'channel') => run(main, isolatedReaderScripts(channel).hook);
   return {
     isolated,
     performance,
@@ -72,10 +64,10 @@ export function isolatedReader(page: Readonly<Record<string, unknown>> = {}) {
     HTMLElement,
     FocusEvent,
     receive,
-    install: (channel?: string, queryChannel?: string) => {
-      receive(channel, queryChannel);
-      hook(channel, queryChannel);
+    install: (channel?: string) => {
+      receive(channel);
+      hook(channel);
     },
-    replay: () => run(isolated, isolatedReaderScripts('channel', 'query').replay),
+    replay: () => run(isolated, isolatedReaderScripts('channel').replay),
   };
 }

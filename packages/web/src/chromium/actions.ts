@@ -366,10 +366,10 @@ const CHECKED_BINDING = '__e2e_checked';
 
 const checkedBindings = new WeakMap<Session, Promise<void>>();
 
-function ensureCheckedBinding(session: Session): Promise<void> {
+function ensureCheckedBinding(session: Session, isolated: boolean): Promise<void> {
   let pending = checkedBindings.get(session);
   if (pending === undefined) {
-    pending = session.send('Runtime.addBinding', { name: CHECKED_BINDING, executionContextName: WORLD_NAME }).catch((cause: unknown) => {
+    pending = session.send('Runtime.addBinding', { name: CHECKED_BINDING, ...(isolated ? { executionContextName: WORLD_NAME } : {}) }).catch((cause: unknown) => {
       if (checkedBindings.get(session) === pending) checkedBindings.delete(session);
       throw cause;
     });
@@ -421,7 +421,7 @@ async function watchChecked(control: Step): Promise<{ readonly reported: () => b
   signal.addEventListener('abort', stop, { once: true });
   const objectGroup = newObjectGroup();
   try {
-    await ensureCheckedBinding(session);
+    await ensureCheckedBinding(session, page.isolatedEngine);
     const objectId = await page.resolveRegistryId(frameId, control.registryId, objectGroup);
     control.budget.check();
     const cleanup = await page.callFunction(
@@ -682,7 +682,7 @@ async function attach(budget: CallBudget, input: { page: CdpPage; frameId: strin
   if (!upload.directory && takesDirectory) throw new TestError('INVALID_ARGUMENT', 'setInputFiles: [webkitdirectory] input requires passing a path to a directory');
   const { carried } = upload;
   if (carried !== undefined) {
-    const inDirectory = carried.some((file) => file.relativePath !== undefined);
+    const inDirectory = input.page.isolatedEngine && carried.some((file) => file.relativePath !== undefined);
     const attached = await sendOp(budget, input, 'setFiles', carried, inDocument, !inDirectory);
     if (attached === undefined) return;
     const stamped = await input.page.callOnMainWorldNode<boolean>(input.frameId, input.objectId, SET_RELATIVE_PATHS, [attached], (send) => budget.send(send));

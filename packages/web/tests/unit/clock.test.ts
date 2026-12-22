@@ -253,10 +253,14 @@ describe('running clock', () => {
     await framed;
   });
 
-  it('installs at the asked time after the page replaced performance with a plain object', () => {
-    const context: Record<string, unknown> = { performance: { now: () => 0 }, EventTarget, Event, MessageChannel, setTimeout, clearTimeout, requestAnimationFrame: () => 0, cancelAnimationFrame: () => undefined };
+  it.each([
+    ['replaced performance with a plain object', 'globalThis.performance = { now: () => 0 };'],
+    ['deleted EventTarget', 'delete globalThis.EventTarget;'],
+  ])('installs at the asked time after the page %s', (_, pageScript) => {
+    const context: Record<string, unknown> = { performance: Object.assign(new EventTarget(), { now: () => 0 }), EventTarget, Event, MessageChannel, setTimeout, clearTimeout, requestAnimationFrame: () => 0, cancelAnimationFrame: () => undefined };
     context['window'] = context;
     vm.createContext(context);
+    vm.runInContext(pageScript, context);
     vm.runInContext(`(${clockControl.toString()})({ method: 'install', ms: 1_000 }, 'frames');`, context);
     expect(vm.runInContext('Date.now()', context)).toBe(1_000);
   });

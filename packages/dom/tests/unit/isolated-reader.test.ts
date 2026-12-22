@@ -56,48 +56,33 @@ describe('closed shadow roots recorded in an isolated world', () => {
 });
 
 describe('onclick handlers asked for from an isolated world', () => {
-  it('answers from the property as the page reads it now, also through an accessor the page replaced, and with no for one that throws', () => {
-    const { isolated, HTMLElement, install } = isolatedReader();
+  it('answers from the property as it is now, and hands no element to page code that replaced instanceof, onclick, or relatedTarget', () => {
+    const { isolated, HTMLElement, FocusEvent, install } = isolatedReader();
     install();
     const hasOnclick = Reflect.get(isolated, Symbol.for('e2e.hasOnclick')) as (el: object) => boolean;
     const el = new HTMLElement();
+    const handed: unknown[] = [];
+    const native = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'onclick')!;
+    Object.defineProperty(HTMLElement, Symbol.hasInstance, { value: (target: unknown) => handed.push(target) > 0 });
+    Object.defineProperty(HTMLElement.prototype, 'onclick', {
+      ...native,
+      get() {
+        handed.push(this);
+        return () => undefined;
+      },
+    });
+    Object.defineProperty(FocusEvent.prototype, 'relatedTarget', {
+      get() {
+        handed.push(this);
+        return null;
+      },
+    });
     expect(hasOnclick(el)).toBe(false);
     Reflect.set(el, 'onclick', () => undefined);
     expect(hasOnclick(el)).toBe(true);
     Reflect.set(el, 'onclick', null);
     expect(hasOnclick(el)).toBe(false);
-    Object.defineProperty(HTMLElement.prototype, 'onclick', { configurable: true, get: () => () => undefined });
-    expect(hasOnclick(el)).toBe(true);
-    Object.defineProperty(HTMLElement.prototype, 'onclick', { get: () => { throw new Error('page getter'); } });
-    expect(hasOnclick(el)).toBe(false);
-  });
-
-  it('keeps the record channel out of reach when the page replaces relatedTarget or inspects the query event', () => {
-    const { isolated, performance, HTMLElement, FocusEvent, install } = isolatedReader();
-    install('secret-record', 'separate-query');
-    const hasOnclick = Reflect.get(isolated, Symbol.for('e2e.hasOnclick')) as (el: object) => boolean;
-    const el = new HTMLElement();
-    Reflect.set(el, 'onclick', () => undefined);
-    const leaked: string[] = [];
-    Object.defineProperty(FocusEvent.prototype, 'relatedTarget', {
-      configurable: true,
-      get(this: Event) {
-        leaked.push(this.type);
-        return null;
-      },
-    });
-    expect(hasOnclick(el)).toBe(true);
-    expect(leaked).toEqual([]);
-    let activeEventType: string | undefined;
-    Object.defineProperty(HTMLElement.prototype, 'onclick', {
-      configurable: true,
-      get() {
-        activeEventType = performance.currentEvent?.type;
-        return () => undefined;
-      },
-    });
-    expect(hasOnclick(el)).toBe(true);
-    expect(activeEventType).toBe('separate-query:onclick');
-    expect(activeEventType).not.toContain('secret-record');
+    expect(hasOnclick({})).toBe(false);
+    expect(handed).toEqual([]);
   });
 });

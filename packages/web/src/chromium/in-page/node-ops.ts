@@ -1,5 +1,4 @@
 import type * as Dom from '@e2e-dev/dom';
-import type { ClockHost } from '../../clock.ts';
 
 declare const readSemanticsFunction: typeof Dom.readSemanticsFunction;
 declare const SECURE_FIELD_SELECTOR: typeof Dom.SECURE_FIELD_SELECTOR;
@@ -63,6 +62,11 @@ interface AttachedFile {
   readonly type: string;
   readonly lastModified: number;
   readonly relativePath: string;
+}
+
+interface PendingUpload {
+  readonly files: FileList;
+  readonly length: number;
 }
 
 export interface NodeOps {
@@ -167,11 +171,11 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     Reflect.set(globalThis, key, created);
     return created;
   };
-  const pendingUploads = (): WeakMap<HTMLInputElement, FileList> => {
+  const pendingUploads = (): WeakMap<HTMLInputElement, PendingUpload> => {
     const key = Symbol.for('e2e.pendingUploadFiles');
-    const known = Reflect.get(globalThis, key) as WeakMap<HTMLInputElement, FileList> | undefined;
+    const known = Reflect.get(globalThis, key) as WeakMap<HTMLInputElement, PendingUpload> | undefined;
     if (known !== undefined) return known;
-    const created = new WeakMap<HTMLInputElement, FileList>();
+    const created = new WeakMap<HTMLInputElement, PendingUpload>();
     Reflect.set(globalThis, key, created);
     return created;
   };
@@ -1011,7 +1015,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (isEditableEl(target) && !wasFocused && prevActive !== null && isHtmlEl(prevActive)) {
         prevActive.blur();
       }
-      if (isHtmlEl(target) && tagOf(target).includes('-')) return 'custom';
+      if (isHtmlEl(target) && (tagOf(target).includes('-') || elHasAttr(target, 'is'))) return 'custom';
       let took = false;
       const onFocus = (event: Event): void => {
         if (event.target === target) took = true;
@@ -1153,7 +1157,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const selection = transfer.files;
       input.files = selection;
       if (!fireEvents) {
-        pendingUploads().set(input, selection);
+        pendingUploads().set(input, { files: selection, length: selection.length });
         return attached;
       }
       fire(input);
@@ -1163,7 +1167,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const pending = pendingUploads();
       try {
         const input = fileInput(inDocument);
-        if (input.files !== pending.get(input)) return false;
+        const expected = pending.get(input);
+        if (expected === undefined || input.files !== expected.files || expected.files.length !== expected.length) return false;
         fire(input);
         return true;
       } finally {
@@ -1391,15 +1396,13 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const scriptless = document.visibilityState !== 'hidden' && matchMedia('(scripting: none)').matches;
       const frame = async (): Promise<boolean> => {
         if (document.visibilityState === 'hidden' || scriptless) return false;
-        const clock = Reflect.get(window, '__pwClock') as ClockHost['__pwClock'];
-        const native = clock?.builtins ?? window;
         const rendered = await new Promise<boolean>((resolve) => {
-          const timer = native.setTimeout(() => {
-            native.cancelAnimationFrame(request);
+          const timer = window.setTimeout(() => {
+            window.cancelAnimationFrame(request);
             resolve(false);
           }, 100);
-          const request = native.requestAnimationFrame(() => {
-            native.clearTimeout(timer);
+          const request = window.requestAnimationFrame(() => {
+            window.clearTimeout(timer);
             resolve(true);
           });
         });
@@ -1543,10 +1546,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
           done = true;
           resolve(read());
         };
-        const clock = Reflect.get(view, '__pwClock') as ClockHost['__pwClock'];
-        const timers = clock?.builtins ?? view;
-        timers.requestAnimationFrame(() => timers.setTimeout(finish, 0));
-        timers.setTimeout(finish, 100);
+        view.requestAnimationFrame(() => view.setTimeout(finish, 0));
+        view.setTimeout(finish, 100);
       });
     },
     takesText(replacing) {
@@ -1606,15 +1607,13 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const element = live();
       const doc = ownerDocOf(element);
       const observed = (): Promise<Rect | null> => new Promise<Rect | null>((resolve) => {
-        const clock = Reflect.get(window, '__pwClock') as ClockHost['__pwClock'];
-        const native = clock?.builtins ?? window;
         const observer = new IntersectionObserver(([entry]) => {
-          native.clearTimeout(timer);
+          window.clearTimeout(timer);
           observer.disconnect();
           const rect = entry?.isIntersecting === true ? entry.intersectionRect : null;
           resolve(rect !== null && rect.width > 0 && rect.height > 0 ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null);
         });
-        const timer = native.setTimeout(() => {
+        const timer = window.setTimeout(() => {
           observer.disconnect();
           resolve(null);
         }, 100);
@@ -1659,8 +1658,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
             channel.port2.postMessage(null);
             return;
           }
-          const clock = Reflect.get(view, '__pwClock') as ClockHost['__pwClock'];
-          (clock?.builtins ?? view).setTimeout(resolve, 0);
+          view.setTimeout(resolve, 0);
         });
       const initial = live();
       if (isInput(initial)) {
@@ -1779,11 +1777,9 @@ export function mayAffectGeometry(animation: Animation, now = false): boolean {
 
 export function nextFrame(): Promise<void> {
   if (document.visibilityState === 'hidden' || matchMedia('(scripting: none)').matches) return Promise.resolve();
-  const clock = Reflect.get(window, '__pwClock') as ClockHost['__pwClock'];
-  const native = clock?.builtins ?? window;
   return new Promise((resolve) => {
-    native.requestAnimationFrame(() => native.setTimeout(resolve, 0));
-    native.setTimeout(resolve, 100);
+    window.requestAnimationFrame(() => window.setTimeout(resolve, 0));
+    window.setTimeout(resolve, 100);
   });
 }
 

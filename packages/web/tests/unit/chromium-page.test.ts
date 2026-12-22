@@ -800,19 +800,42 @@ describe('CdpPage regressions on real Chromium', () => {
       const wired = "document.querySelector('#wired')";
       await own.evaluateMainWorld(own.mainFrame, `${wired}.setAttribute('onclick', ''); ${wired}.onclick = () => {}; ${wired}.removeAttribute('onclick')`);
       expect(await tree()).not.toContain('"resend"');
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('hands the page no element of a closed shadow root as it looks for onclick handlers, and still finds them', async () => {
+    const own = await tab('/onclick-property');
+    const tree = async (): Promise<string> => {
+      const { root } = await observePage(own, registry, { testIdAttribute: 'data-testid', site: origin, base64Transfer: true }, {}, call());
+      return JSON.stringify(root);
+    };
+    try {
       await own.evaluateMainWorld(own.mainFrame, `{
-        const handlers = new WeakMap();
-        Object.defineProperty(HTMLElement.prototype, 'onclick', {
-          configurable: true,
-          get() { return handlers.get(this) ?? null; },
-          set(handler) {
-            handlers.set(this, handler);
-            this.addEventListener('click', handler);
-          },
-        });
-        ${wired}.onclick = () => {};
+        globalThis.handed = [];
+        const take = (target) => handed.push(target?.getRootNode?.().querySelector?.('input')?.value ?? String(target));
+        const native = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'onclick');
+        Object.defineProperty(HTMLElement, Symbol.hasInstance, { value: (target) => take(target) > 0 });
+        Object.defineProperty(HTMLElement.prototype, 'onclick', { ...native, get() { take(this); return native.get.call(this); } });
+        const host = document.createElement('div');
+        document.body.append(host);
+        const root = host.attachShadow({ mode: 'closed' });
+        root.innerHTML = '<input type="password" value="secret"><p>Read <span>terms</span> or <span id="help">ask us</span></p>';
+        root.querySelector('#help').onclick = () => {};
       }`);
-      expect(await tree()).toContain('"resend"');
+      const wired = await tree();
+      expect(wired).toContain('"resend"');
+      expect(wired).toContain('"ask us"');
+      expect(wired).toContain('terms');
+      expect(wired).not.toContain('"terms"');
+      await own.evaluateMainWorld(own.mainFrame, `{
+        const wired = document.querySelector('#wired');
+        wired.setAttribute('onclick', '');
+        wired.removeAttribute('onclick');
+      }`);
+      expect(await tree()).not.toContain('"resend"');
+      expect(await own.evaluateMainWorld<string[]>(own.mainFrame, 'handed')).toEqual([]);
     } finally {
       await own.close();
     }
@@ -2010,34 +2033,40 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  const putOther = `{
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['ID'], 'b.csv', { type: 'text/csv' }));
+    document.querySelector('#d').files = transfer.files;
+  }`;
   it.each([
-    ['before its relative paths are set', 'before', 'before relative paths were set'],
-    ['before its events fire', 'after', 'before events were dispatched'],
-  ])('leaves a file the page put in place of a directory upload %s without a path or events', async (_, replaced, reason) => {
+    ['put another file in its place before its relative paths are set', 'before', putOther, 'before relative paths were set', [['b.csv', '']]],
+    ['put another file in its place before its events fire', 'after', putOther, 'before events were dispatched', [['b.csv', '']]],
+    ['cleared the input before its events fire', 'after', "document.querySelector('#d').value = ''", 'before events were dispatched', []],
+  ])('fails a directory upload without a path or events when the page %s', async (_, changed, pageScript, reason, left) => {
     const own = await tab('/directory-upload');
     const directory = mkdtempSync(path.join(os.tmpdir(), 'e2e-upload-'));
     try {
       writeFileSync(path.join(directory, 'a.csv'), 'ID');
       const { ref } = await onlyNode(own, '#d');
-      const replace = () => own.evaluateMainWorld<void>(own.mainFrame, `{
-        const transfer = new DataTransfer();
-        transfer.items.add(new File(['ID'], 'b.csv', { type: 'text/csv' }));
-        document.querySelector('#d').files = transfer.files;
+      await own.evaluateMainWorld(own.mainFrame, `{
+        globalThis.fired = [];
+        for (const type of ['input', 'change']) document.querySelector('#d').addEventListener(type, () => fired.push(type), true);
       }`);
+      const change = () => own.evaluateMainWorld<unknown>(own.mainFrame, pageScript);
       const send = own.session.send.bind(own.session) as (method: string, params?: { readonly functionDeclaration?: string }) => Promise<unknown>;
       own.session.send = (async (method: string, params?: { readonly functionDeclaration?: string }) => {
         const setsPaths = params?.functionDeclaration?.includes('webkitRelativePath') === true;
-        if (setsPaths && replaced === 'before') await replace();
+        if (setsPaths && changed === 'before') await change();
         const answer = await send(method, params);
-        if (setsPaths && replaced === 'after') await replace();
+        if (setsPaths && changed === 'after') await change();
         return answer;
       }) as typeof own.session.send;
       await expect(performOnNode(own, registry, ref, { kind: 'setInputFiles', paths: [directory] }, call(), { remote: true }))
         .rejects.toMatchObject({ cause: { code: 'NODE_STALE', message: expect.stringContaining(reason) } });
-      expect(await own.evaluateMainWorld(own.mainFrame, `(() => {
-        const [file] = document.querySelector('#d').files;
-        return [file.name, file.webkitRelativePath, globalThis.imported ?? 'no events'];
-      })()`)).toEqual(['b.csv', '', 'no events']);
+      expect(await own.evaluateMainWorld(own.mainFrame, `[
+        [...document.querySelector('#d').files].map((file) => [file.name, file.webkitRelativePath]),
+        globalThis.fired,
+      ]`)).toEqual([left, []]);
     } finally {
       rmSync(directory, { recursive: true, force: true });
       await own.close();
@@ -3646,6 +3675,24 @@ describe('CdpPage regressions on real Chromium', () => {
       await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#other').focus()`);
       await performOnNode(own, registry, ref, { kind: 'press', key: 'a' }, call());
       expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('my-field').shadowRoot.querySelector('input').value`)).toBe('a');
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('focuses the field that the focus() of a customized built-in element focuses', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `{
+        customElements.define('my-button', class extends HTMLButtonElement {
+          focus() {
+            document.querySelector('#field').focus();
+          }
+        }, { extends: 'button' });
+        document.body.innerHTML = '<button is="my-button">Search</button><input id="field">';
+      }`);
+      await performOnNode(own, registry, (await onlyNode(own, 'button')).ref, { kind: 'focus' }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, 'document.activeElement.id')).toBe('field');
     } finally {
       await own.close();
     }
