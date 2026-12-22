@@ -543,13 +543,14 @@ export function startFixtureApp(): Promise<FixtureApp> {
     }
     if (url.pathname === '/protected') {
       if (request.headers.authorization === PROTECTED_AUTHORIZATION) {
-        response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'x-fixture-cookie': request.headers.cookie ?? '' });
         response.end(PROTECTED);
         return;
       }
       response.writeHead(401, {
         'content-type': 'text/html; charset=utf-8',
         'www-authenticate': 'Basic realm="fixture"',
+        'set-cookie': 'affinity=blue; Path=/; HttpOnly',
       });
       response.end(UNAUTHORIZED);
       return;

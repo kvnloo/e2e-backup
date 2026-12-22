@@ -790,19 +790,28 @@ export class CdpNetworkManager {
       if (status !== 401 || headers['authorization'] !== undefined) return false;
       return credentialScope.has(new URL(request.url).origin) && challengesBasic(challenge);
     };
+    const storeCookies = async (setCookies: readonly string[], url: string): Promise<void> => {
+      if (!setCookies.length) return;
+      const targetUrl = new URL(url);
+      const cookies = setCookies.map((header) => parseSetCookie(header, targetUrl)).filter((cookie): cookie is Protocol.Network.CookieParam => cookie !== undefined);
+      if (cookies.length > 0) await Promise.all(cookies.map((cookie) => session.send('Network.setCookie', cookie).catch(() => undefined)));
+    };
+    const authorize = async (credential: NonNullable<typeof basicAuth>): Promise<void> => {
+      headers['authorization'] = `Basic ${Buffer.from(`${credential.username}:${credential.password}`).toString('base64')}`;
+      if (headers['cookie'] !== undefined) return;
+      const { cookies } = await session.send('Network.getCookies', { urls: [request.url] }).catch(() => ({ cookies: [] }));
+      if (cookies.length > 0) headers['cookie'] = cookies.map(({ name, value }) => `${name}=${value}`).join('; ');
+    };
     if (globalThis.fetch === NATIVE_FETCH && /^https?:/i.test(request.url)) {
       const sendRaw = () => raceAbort(() => rawHttpRequest(request.url, request.method, headers, payload, signal), signal, 'route.fetch');
       try {
         let result = await sendRaw();
         if (basicAuth && acceptsCredentials(result.status, result.headers['www-authenticate'] ?? null)) {
-          headers['authorization'] = `Basic ${Buffer.from(`${basicAuth.username}:${basicAuth.password}`).toString('base64')}`;
+          await storeCookies(result.setCookies, result.url || request.url);
+          await authorize(basicAuth);
           result = await sendRaw();
         }
-        if (result.setCookies.length) {
-          const targetUrl = new URL(result.url || request.url);
-          const cookies = result.setCookies.map((header) => parseSetCookie(header, targetUrl)).filter((cookie): cookie is Protocol.Network.CookieParam => cookie !== undefined);
-          if (cookies.length > 0) await Promise.all(cookies.map((cookie) => session.send('Network.setCookie', cookie).catch(() => undefined)));
-        }
+        await storeCookies(result.setCookies, result.url || request.url);
         const bytes = result.body;
         return webResponse(result.url, result.status, result.statusText, result.headers, async () => Buffer.from(bytes));
       } catch (cause) {
@@ -817,17 +826,14 @@ export class CdpNetworkManager {
       let result = await send();
       if (basicAuth && acceptsCredentials(result.status, result.headers.get('www-authenticate'))) {
         await result.body?.cancel();
-        headers['authorization'] = `Basic ${Buffer.from(`${basicAuth.username}:${basicAuth.password}`).toString('base64')}`;
+        await storeCookies(result.headers.getSetCookie(), result.url || request.url);
+        await authorize(basicAuth);
         result = await send();
       }
       const responseHeaders = Object.fromEntries(result.headers);
       const setCookies = result.headers.getSetCookie();
-      if (setCookies.length) {
-        responseHeaders['set-cookie'] = setCookies.join('\n');
-        const targetUrl = new URL(result.url || request.url);
-        const cookies = setCookies.map((header) => parseSetCookie(header, targetUrl)).filter((cookie): cookie is Protocol.Network.CookieParam => cookie !== undefined);
-        if (cookies.length > 0) await Promise.all(cookies.map((cookie) => session.send('Network.setCookie', cookie).catch(() => undefined)));
-      }
+      if (setCookies.length) responseHeaders['set-cookie'] = setCookies.join('\n');
+      await storeCookies(setCookies, result.url || request.url);
       if (result.bodyUsed) {
         const body = await readResponseBody('route.fetch', async () => Buffer.from(await result.arrayBuffer()));
         return webResponse(result.url, result.status, result.statusText, responseHeaders, body);
