@@ -25,6 +25,11 @@ export class PointLocator {
     if (!this.landed) return;
     this.pending = { key: key(path, wanted, aim), point, before: await regionHash(screenshot, point, ZOOM_BOXES[0]) };
   }
+  discardPending(): void {
+    if (!this.pending) return;
+    this.landed?.delete(this.pending.key);
+    this.pending = undefined;
+  }
   async settle(screenshot: Screenshot | undefined, keyboardVisible: boolean): Promise<void> {
     if (keyboardVisible) {
       this.landed = undefined;

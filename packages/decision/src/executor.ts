@@ -282,6 +282,7 @@ class Step {
       const note = await perform(this.ctx, action);
       this.history.push(note === undefined ? entry : { ...entry, note });
     } catch (error) {
+      this.locator.discardPending();
       if (isAgentError(error)) {
         if (RUNTIME_CODES.has(error.code)) throw error;
         this.history.push({ ...entry, error: error.code });
