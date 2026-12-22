@@ -130,9 +130,9 @@ export function mobileTools(
 }
 
 /**
- * The TV remote as an agent tool, for engines that drive an Android TV or an
- * Apple TV: spread it beside `mobileTools`. It is a pack of its own, so a
- * config with no TV offers no remote. Tools are offered by platform: when a
+ * The TV remote as an agent tool, for engines that drive an Android TV, an
+ * Apple TV, or a Vega OS TV: spread it beside `mobileTools`. It is a pack of
+ * its own, so a config with no TV offers no remote. Tools are offered by platform: when a
  * phone target shares the TV's platform, put the pack on a named agent that
  * the TV tests select.
  */
@@ -144,7 +144,7 @@ export function tvTools(
     tv_remote: defineTool(
       deviceTool({
         description:
-          "Press a button on the TV's remote, up to 20 times in one call. A TV has no touch screen: the D-pad (up, down, left, right) moves the focus and select activates what is focused. back and menu leave a screen, home opens the launcher, and the media keys control playback (an Apple TV has none).",
+          "Press a button on the TV's remote, up to 20 times in one call. A TV has no touch screen: the D-pad (up, down, left, right) moves the focus and select activates what is focused. back and menu leave a screen, home opens the launcher, the media keys control playback (an Apple TV and a Vega OS TV have none), and channel-up and channel-down change the channel (an Apple TV has neither).",
         inputSchema: z.object({ key: z.enum(REMOTE_KEYS), times: z.number().int().min(1).max(20).optional() }),
         execute: async ({ key, times = 1 }, options) => {
           const surface = active();

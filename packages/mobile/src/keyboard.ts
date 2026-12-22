@@ -1,7 +1,7 @@
-import type { CaptureSnapshotResult } from 'agent-device';
 import { KEY_NAMES, parseKey, type SemanticNode, type ViewportSize } from '@e2e-dev/core/engine';
 import { keyboardOnScreen, SCREEN_KINDS, scrollBoxOf, type ProjectedNode, type ProjectedSnapshot } from './nodes.ts';
 import type { AgentDeviceClient, MobilePlatform } from './options.ts';
+import type { RawCapture } from './surface.ts';
 import { contains, unsupported, type Point, type Rect } from './support.ts';
 
 const CONTROL_ROLES: ReadonlySet<string> = new Set([
@@ -94,8 +94,6 @@ function grow(rect: Rect, margin: number): Rect {
   return { x: rect.x - margin, y: rect.y - margin, width: rect.width + margin * 2, height: rect.height + margin * 2 };
 }
 
-export type KeyboardCapture = Partial<Pick<CaptureSnapshotResult, 'nodes' | 'keyboard' | 'viewport'>>;
-
 export type KeyboardUnknown = {
   readonly code: 'ENGINE_FAILURE' | 'UNSUPPORTED_CAPABILITY';
   readonly message: string;
@@ -104,7 +102,7 @@ export type KeyboardUnknown = {
 
 const CANNOT_TELL = 'cannot tell whether the keyboard is shown:';
 
-export function keyboardShownIn(capture: KeyboardCapture, truncated: boolean): boolean | KeyboardUnknown {
+export function keyboardShownIn(capture: RawCapture, truncated: boolean): boolean | KeyboardUnknown {
   const fact = capture.keyboard;
   const nodes = capture.nodes ?? [];
   if (fact?.kind === 'visibility-only') return fact.visible;

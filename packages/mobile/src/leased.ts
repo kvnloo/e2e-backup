@@ -5,6 +5,7 @@ import { message } from './errors.ts';
 import { installedPackage } from './lease/package.ts';
 import { isLink } from './links.ts';
 import { obj } from './objects.ts';
+import { leasedPlatform } from './platforms.ts';
 import type { DeviceLease, DeviceProvider, DeviceReleaseContext } from './provider.ts';
 import { rollback, unclosedSessions, warmSession, WarmedSessions, withDetail, type SessionClose } from './warm.ts';
 import type { MobileRuntime } from './worker.ts';
@@ -13,7 +14,7 @@ const REJECTED_LEASE =
   'returned a lease without an id and a daemon baseUrl or JSON client configuration (no `session`, daemon keys, `coordinateUnit`, or `coordinateDensity`, since the coordinates follow `mobile({ coordinates })`)';
 
 export async function prepareLeased(runtime: MobileRuntime, provider: DeviceProvider, info: PoolPrepareInfo): Promise<EngineProvisionResult<MobileResource>> {
-  const { platform } = runtime.options;
+  const platform = leasedPlatform(runtime.options.platform);
   const { runId, targetName, env, slots } = info;
   const log = (line: string): void => info.log(`${provider.name}: ${line}`);
   const appPath = info.app.appPath === undefined ? undefined : path.resolve(info.projectRoot, info.app.appPath);

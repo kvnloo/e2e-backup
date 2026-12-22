@@ -2,6 +2,7 @@ import { ConfigurationError, rejectUnknownKeys } from '@e2e-dev/core/engine';
 import { assertLaunchArgumentsFor, checkLaunchArguments, type ResolvedLaunchArguments } from './launch-arguments.ts';
 import { checkLinkBase, isLink } from './links.ts';
 import { obj } from './objects.ts';
+import { PLATFORMS } from './platforms.ts';
 import type { MobileAppOptions, MobilePlatform } from './options.ts';
 import { assertPermissions } from './permissions.ts';
 
@@ -11,6 +12,7 @@ export interface MobileAppDeclaration extends Omit<MobileAppOptions, 'launchArgu
 
 const LOOPBACK_NOTES: Readonly<Record<MobilePlatform, string>> = {
   ios: "a simulator shares this machine's loopback, and a hosted device cannot reach it at all",
+  vega: 'a Vega Virtual Device or TV has its own loopback, not this machine\'s',
   android: "127.0.0.1 on an Android emulator is the emulator itself (this machine is 10.0.2.2), and a hosted device cannot reach this machine's loopback at all",
 };
 
@@ -20,6 +22,13 @@ function nonBlank(declared: MobileAppOptions, field: keyof MobileAppDeclaration)
   const value = declared[field];
   if (value !== undefined && (typeof value !== 'string' || value.trim() === '')) {
     throw new ConfigurationError('INVALID_CONFIG', `app.${field} must be a non-empty string`);
+  }
+}
+
+function assertAppKeysFor(platform: MobilePlatform, declared: MobileAppOptions): void {
+  const { appPath, permissions, links: linkBase } = PLATFORMS[platform].refusals;
+  for (const [key, refusal] of Object.entries({ appPath, permissions, linkBase })) {
+    if (refusal !== undefined && declared[key as keyof MobileAppOptions] !== undefined) throw new ConfigurationError('INVALID_CONFIG', `app.${key}: ${refusal}`);
   }
 }
 
@@ -43,6 +52,7 @@ export function validateApp(declared: MobileAppOptions, platform: MobilePlatform
     throw new ConfigurationError('INVALID_CONFIG', `app.${targetKey} belongs on the target: { engine: mobile({ platform, app }), ${targetKey} }`);
   }
   rejectUnknownKeys('app', declared, APP_KEYS);
+  assertAppKeysFor(platform, declared);
   nonBlank(declared, 'bundleId');
   nonBlank(declared, 'appPath');
   const { bundleId, appPath, linkBase, permissions } = declared;

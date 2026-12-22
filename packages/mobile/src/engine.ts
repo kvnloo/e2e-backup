@@ -10,6 +10,7 @@ import type { MobileContext } from './fixtures.ts';
 import { mobileDoctor } from './doctor.ts';
 import { prepareLeased } from './leased.ts';
 import type { ClientFactory, MobileOptions, MobilePlatform } from './options.ts';
+import { PLATFORMS } from './platforms.ts';
 import { ambientDaemonIsLocal, DevicePool } from './pool.ts';
 import { pruneDirtySlotLedger, receiptDirectory } from './state/lifecycle.ts';
 import { surfaceSettings } from './surface.ts';
@@ -18,7 +19,7 @@ import { startWorker, type MobileRuntime } from './worker.ts';
 /** What a mobile handle's `extend` returns, as the `mobile()` engine's type carries it. */
 export type MobileExtension = EngineExtensionOf<MobileContext>;
 
-/** Select one local device by name, simulator UDID or Android serial for this launch. */
+/** Select one local device by name, simulator UDID, or Android or Vega serial for this launch. */
 export interface MobileLaunchOptions {
   readonly device: string;
 }
@@ -100,8 +101,8 @@ export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRunt
 /** Creates one agent-device engine: one device per worker; a test launches the pinned app with `app.open()`. */
 export function mobile<Platform extends MobilePlatform>(options: MobileOptions<Platform>): MobileEngine<Platform> {
   const platform: unknown = (options as Partial<MobileOptions> | undefined)?.platform;
-  if (platform !== 'ios' && platform !== 'android') {
-    throw new ConfigurationError('INVALID_CONFIG', `mobile() needs platform: 'ios' or 'android', got ${JSON.stringify(platform) ?? 'no platform'}`);
+  if (typeof platform !== 'string' || !Object.hasOwn(PLATFORMS, platform)) {
+    throw new ConfigurationError('INVALID_CONFIG', `mobile() needs platform: 'ios', 'android', or 'vega', got ${JSON.stringify(platform) ?? 'no platform'}`);
   }
   const factory: ClientFactory = (session, connection) => {
     const local = connection?.client?.stateDir !== undefined && connection.daemon === undefined;

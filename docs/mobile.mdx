@@ -692,6 +692,77 @@ with agent-device's message.
   second, and drops frames.
 </Accordion>
 
+## Vega OS
+
+`platform: 'vega'` drives an Amazon Vega OS app on the Vega Virtual Device or a
+connected TV. It needs the [Vega SDK](https://developer.amazon.com/docs/vega/latest/vega.html)
+with `vega` on `PATH`, and agent-device's Vega plugin, which is installed
+separately:
+
+<CodeGroup>
+```bash npm
+npx agent-device plugins add @agent-device/vega
+npx agent-device daemon stop   # a running daemon loads plugins only at start
+```
+
+```bash pnpm
+pnpm exec agent-device plugins add @agent-device/vega
+pnpm exec agent-device daemon stop   # a running daemon loads plugins only at start
+```
+
+```bash bun
+bunx agent-device plugins add @agent-device/vega
+bunx agent-device daemon stop   # a running daemon loads plugins only at start
+```
+</CodeGroup>
+
+Then start a device and install the app:
+
+```bash
+vega virtual-device start
+vega device install-app -p build/aarch64-release/app_aarch64.vpkg
+```
+
+`bundleId` is the component id from the app's `manifest.toml`:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+
+export default {
+  targets: [{
+    name: 'vega',
+    engine: mobile({ platform: 'vega', app: { bundleId: 'com.example.app.main' } }),
+  }],
+} satisfies E2EConfig;
+```
+
+Drive focus with the remote, and assert on the tree:
+
+```ts
+await app.open();
+await context.pressRemote('down');
+await context.pressRemote('select');
+await context.pressRemote('channel-up');
+await expect(screen.getByTestId('player')).toBeVisible();
+```
+
+agent-device reads an element tree on Vega OS and no pixels, so the platform
+does less than iOS and Android:
+
+- Locators can `tap`, `fill`, `clear`, `press` a character, and `focus`.
+  Long press, swipes, and scrolling are `UNSUPPORTED_CAPABILITY`: move through
+  a list with `pressRemote`.
+- There are no screenshots or video, and the agent works from the tree alone.
+- `app.appPath`, `app.launchArguments`, `app.permissions`, and `app.linkBase`
+  fail with `INVALID_CONFIG`, and `screen.navigate()` with
+  `UNSUPPORTED_CAPABILITY`.
+- App data is not reset between tests, and `context.storage` is unavailable.
+- agent-device cannot start a device, so one has to be running before the run.
+  A device provider is refused.
+- The tree also holds the launcher behind the app. A text the launcher shows
+  too, such as the app's own name, matches twice: use a test id for it.
+
 ## Hosted devices
 
 Use [Limrun](/integrations/limrun) for hosted iOS simulators and Android

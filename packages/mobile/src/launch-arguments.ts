@@ -1,3 +1,4 @@
+import { PLATFORMS } from './platforms.ts';
 import type { LaunchArgumentValue } from '@e2e-dev/core';
 import { ConfigurationError, TestError } from '@e2e-dev/core/engine';
 import type { MobilePlatform } from './options.ts';
@@ -34,6 +35,8 @@ export function launchArgumentsForOpen(platform: MobilePlatform, declared: unkno
 }
 
 export function assertLaunchArgumentsFor(platform: MobilePlatform, label: string, launchArguments: ResolvedLaunchArguments | undefined, code: Code = 'INVALID_CONFIG'): void {
+  const refusal = PLATFORMS[platform].refusals.launchArguments;
+  if (launchArguments !== undefined && refusal !== undefined) fail(code, `${label}: ${refusal}`);
   if (platform !== 'android' || launchArguments === undefined || Array.isArray(launchArguments)) return;
   for (const [name, value] of Object.entries(launchArguments)) {
     if (IOS_ONLY_ARGUMENTS.has(name)) {

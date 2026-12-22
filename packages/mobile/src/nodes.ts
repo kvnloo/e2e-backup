@@ -516,7 +516,7 @@ export function projectSnapshot(
     if (source.focused === true) states.focused = true;
     if (source.visibleToUser === false || covered) states.hidden = true;
     if (secure) states.secure = true;
-    if (checked !== undefined) states.checked = checked;
+    if (typeof checked === 'boolean') states.checked = checked;
     if (spelled?.states.expanded !== undefined) states.expanded = spelled.states.expanded;
     const readonly = readOnlyState(role, source.editable, android);
     if (readonly !== undefined) states.readonly = readonly;
@@ -589,10 +589,10 @@ export function viewportOf(raw: readonly RawNode[]): ViewportSize | undefined {
   return width > 0 && height > 0 ? { width, height } : undefined;
 }
 
-function screenOf(raw: readonly RawNode[]): ViewportSize | undefined {
+export function screenOf(raw: readonly RawNode[], isScreen = (node: RawNode): boolean => SCREEN_KINDS.has(kindOf(node))): ViewportSize | undefined {
   let screen: ViewportSize | undefined;
   for (const node of raw) {
-    if (!SCREEN_KINDS.has(kindOf(node)) || node.rect === undefined) continue;
+    if (!isScreen(node) || node.rect === undefined) continue;
     const { width, height } = node.rect;
     if (width <= 0 || height <= 0) continue;
     if (screen === undefined || width * height > screen.width * screen.height) screen = { width, height };

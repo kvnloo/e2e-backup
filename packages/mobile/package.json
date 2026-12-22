@@ -68,7 +68,7 @@
   },
   "dependencies": {
     "@swc/anyfiles-image": "0.4.0",
-    "agent-device": "0.22.6",
+    "agent-device": "0.22.9",
     "tar": "8.1.4",
     "zod": "4.6.7"
   },
@@ -86,7 +86,7 @@
     }
   },
   "devDependencies": {
-    "@agent-device/browserstack": "0.22.6",
+    "@agent-device/browserstack": "0.22.9",
     "@e2e-dev/core": "workspace:*",
     "@types/node": "26.6.12",
     "ai": "7.1.11",

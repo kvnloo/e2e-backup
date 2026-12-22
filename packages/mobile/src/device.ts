@@ -29,7 +29,7 @@ export interface DeviceSession {
   readonly platform: MobilePlatform;
   /** The raw driver session name: `e2e-<run id>-<worker>`, or `<session>-<worker>` under the `session` option. */
   readonly session: string;
-  /** The device id: a simulator UDID or an Android serial. */
+  /** The device id: a simulator UDID, or an Android or Vega serial. */
   readonly deviceId: string;
   readonly deviceName: string;
   /** The device selection the engine passes commands; spread it into a call that can run before `app.open()`. */
@@ -142,11 +142,12 @@ export interface MobileContextMembers {
   home(): Promise<void>;
   /**
    * Presses one TV remote button: the D-pad's `'up'`, `'down'`, `'left'`,
-   * `'right'`, and `'select'`, `'back'`, `'menu'`, `'home'`, and the media
-   * keys such as `'play-pause'`. Android TV takes every button and an Apple
-   * TV the D-pad, `back`, `menu`, and `home`, where `back` and `menu` are the
-   * same Siri Remote button; any other button or device is
-   * `UNSUPPORTED_CAPABILITY`. A name outside the list is `INVALID_ARGUMENT`.
+   * `'right'`, and `'select'`, `'back'`, `'menu'`, `'home'`, the media keys
+   * such as `'play-pause'`, and `'channel-up'` and `'channel-down'`. Android
+   * TV takes every button. Vega OS takes the D-pad, `back`, `menu`, `home`,
+   * and the channel buttons. An Apple TV takes the D-pad, `back`, `menu`, and
+   * `home`, where `back` and `menu` are the same Siri Remote button. Any other
+   * button or device is `UNSUPPORTED_CAPABILITY`. A name outside the list is `INVALID_ARGUMENT`.
    */
   pressRemote(key: RemoteKey): Promise<void>;
   /**
@@ -257,7 +258,7 @@ export function rawSession(surface: AgentDeviceSurface): DeviceSession {
 
 /** What `context.metadata` reads on a mobile target: the device the context drives. */
 export interface MobileMetadata {
-  /** The device id: a simulator UDID or an Android serial. */
+  /** The device id: a simulator UDID, or an Android or Vega serial. */
   readonly deviceId: string;
   /** The device's name, such as `iPhone 16`. */
   readonly deviceName: string;

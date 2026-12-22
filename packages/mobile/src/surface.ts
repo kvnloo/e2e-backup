@@ -66,7 +66,8 @@ import { deviceKey, deviceLabel, deviceSelection, pinnedApp, type DeviceSelectio
 import { assertAppId, linkLabel } from './links.ts';
 import { previousLocale, requireLocale } from './locale.ts';
 import { ambientDaemonIsLocal, type DevicePool } from './pool.ts';
-import { bootRequest, untilAborted } from './warm.ts';
+import { untilAborted } from './warm.ts';
+import { leasedPlatform, PLATFORMS, type PlatformTraits, type ReadyDevice } from './platforms.ts';
 import { recordLease, travelledLease, type DeviceLease, type RecordingDeviceProvider } from './provider.ts';
 import { createLeaseStorageBackend, isValidAppId, MobileStateLifecycle, receiptDirectory } from './state/lifecycle.ts';
 import { createLocalStorageBackend, type StateCommandRunner } from './state/index.ts';
@@ -120,7 +121,9 @@ export interface AppLaunchOptions {
 
 type StartAppOptions = Pick<AppLaunchOptions, 'launchArguments' | 'permissions'> & { readonly relaunch?: boolean };
 
-type RawSnapshot = Partial<Pick<CaptureSnapshotResult, 'nodes' | 'viewport' | 'truncated' | 'appName' | 'appBundleId' | 'snapshotQuality' | 'keyboard' | 'refsGeneration' | 'warnings' | 'coordinates'>> & {
+export type RawCapture = Partial<Pick<CaptureSnapshotResult, 'nodes' | 'truncated' | 'appName' | 'appBundleId' | 'snapshotQuality' | 'keyboard' | 'refsGeneration' | 'warnings' | 'coordinates'>> & { readonly viewport?: ViewportSize };
+
+type RawSnapshot = RawCapture & {
   readonly focusRead?: 'transition' | 'settled';
 };
 
@@ -714,9 +717,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       return;
     }
     let boot: Promise<unknown> | undefined;
-    let booted: Awaited<ReturnType<AgentDeviceClient['devices']['boot']>>;
+    let booted: ReadyDevice;
     try {
-      booted = await this.command('boot', (client) => (boot = client.devices.boot(bootRequest(this.selection()))), signal);
+      booted = await this.command('boot', (client) => (boot = this.traits.ready(client, this.selection())), signal);
     } catch (cause) {
       const client = this.client;
       if (signal.aborted && boot !== undefined && client !== undefined) {
@@ -734,19 +737,20 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const isRemoteDaemon = binding.client?.stateDir === undefined && !ambientDaemonIsLocal();
     const hostPlatform = this.stateRunner?.hostPlatform ?? process.platform;
     const unsupportedLocalIos = this.options.platform === 'ios' && (hostPlatform !== 'darwin' || deviceKind === 'device');
+    const stateUnsupported = unsupportedLocalIos || !this.traits.savesState;
     if (storageProvider !== undefined && lease !== undefined) {
       this.stateLifecycle.attach(
         createLeaseStorageBackend({
           provider: storageProvider,
           lease,
-          platform: this.options.platform,
+          platform: leasedPlatform(this.options.platform),
           runId: resource.runId,
           targetName: resource.targetName,
           env: process.env,
         }),
         { slot },
       );
-    } else if (binding.daemon !== undefined || binding.leaseId !== undefined || isRemoteDaemon || unsupportedLocalIos) {
+    } else if (stateUnsupported || binding.daemon !== undefined || binding.leaseId !== undefined || isRemoteDaemon) {
       this.stateLifecycle.attach(undefined, { slot });
     } else {
       this.stateLifecycle.attach(
@@ -1345,6 +1349,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   navigate(url: URL, app: string | undefined, signal: AbortSignal, input?: InputBudget): Promise<void> {
+    const refusal = this.traits.refusals.links;
+    if (refusal !== undefined) return Promise.reject(unsupported(refusal));
     const timeout = new AbortController();
     return this.lifecycle(AbortSignal.any([signal, timeout.signal]), async () => {
       const target = app ?? this.pinnedApp;
@@ -1485,7 +1491,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         this.timed('snapshot', this.command('snapshot', async (client) => {
           const raw = await client.capture.snapshot({ interactiveOnly, signal: requestSignal });
           if (this.inDp() && raw.coordinates?.unit === 'px') throw densityUnknown('snapshot');
-          return raw;
+          return this.traits.readCapture(raw, interactiveOnly);
         }, requestSignal)),
       );
     try {
@@ -1544,7 +1550,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       refsGeneration: raw.refsGeneration,
       keyboard: keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport),
     });
-    const { screen, reported } = this.learnScreen(projection.viewport, raw.viewport !== undefined);
+    const measured = this.traits.screenshots ? projection.viewport : raw.viewport;
+    const { screen, reported } = this.learnScreen(measured, raw.viewport !== undefined);
     const projected = {
       ...projection,
       keyboardVisible: keyboardShowing(raw),
@@ -1583,11 +1590,16 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     return probed;
   }
 
+  private get traits(): PlatformTraits {
+    return PLATFORMS[this.options.platform];
+  }
+
   private inDp(): boolean {
     return this.options.platform === 'android' && this.options.coordinates !== 'px';
   }
 
   private async probeViewport(signal: AbortSignal, budget: InputBudget): Promise<ViewportSize | undefined> {
+    if (!this.traits.screenshots) return (await this.snapshot(signal, false, budget)).viewport;
     const result = await this.captureScreenshot(signal, async (shot) => shot, {}, budget);
     return logicalScreenSize(result);
   }
@@ -2186,6 +2198,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   private softKey(key: string): SoftKey {
     const sent = softKey(key);
+    const refusal = sent.kind === 'text' ? undefined : this.traits.refusals[sent.kind];
+    if (refusal !== undefined) throw unsupported(refusal);
     const provider = this.device?.client?.leaseProvider;
     if (sent.kind === 'delete' && this.options.platform === 'android' && provider !== undefined && PROVIDER_TEXT_BACKENDS.has(provider)) {
       throw unsupported(
@@ -2392,7 +2406,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   async clearKeychain(signal: AbortSignal): Promise<void> {
     if (this.options.platform !== 'ios') {
-      throw unsupported('context.clearKeychain resets an iOS simulator keychain; Android has none to reset');
+      throw unsupported('context.clearKeychain resets an iOS simulator keychain; other platforms have none to reset');
     }
     await this.deviceCommand(
       'context.clearKeychain',

@@ -171,6 +171,7 @@ const PHONES = new Set(['ios', 'android']);
 const NO_JOB: ReadonlyMap<string, { readonly needs: string; readonly docs: string }> = new Map([
   ['electron', { needs: 'an Electron app needs a display, so run it under xvfb-run on Linux', docs: '/electron#run-in-ci-on-linux' }],
   ['macos', { needs: 'a macOS app needs a Mac runner whose CI agent has the Accessibility permission', docs: '/desktop#set-up' }],
+  ['vega', { needs: 'a Vega OS app needs a runner with the Vega SDK and a running Vega Virtual Device or a connected TV', docs: '/mobile#vega-os' }],
 ]);
 
 export function hasJob(platform: string): boolean {

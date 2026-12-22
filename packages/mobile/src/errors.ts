@@ -201,7 +201,9 @@ export function isIncompleteAndroidCapture(error: Error): boolean {
 }
 
 export function isUnreadableCapture(error: unknown): boolean {
-  return error instanceof Error && UNREADABLE_CAPTURE_REASONS.has(details(error.cause).androidSnapshotHelperFailureReason);
+  if (!(error instanceof Error)) return false;
+  const { androidSnapshotHelperFailureReason, reason } = details(error.cause);
+  return UNREADABLE_CAPTURE_REASONS.has(androidSnapshotHelperFailureReason) || reason === 'vega-app-without-window';
 }
 
 const UNREADABLE_CAPTURE_REASONS: ReadonlySet<unknown> = new Set(['empty-helper-output', 'system-window-only', 'content-poor-app-window']);

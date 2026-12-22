@@ -8,10 +8,10 @@ type TvRemoteButton = Parameters<AgentDeviceClient['command']['tvRemote']>[0]['b
  * agent-device's button for each remote key. On an Apple TV, `back` and
  * `menu` press the same Siri Remote button, which goes back. `play` is the dedicated Play
  * button; the one that toggles, which most Android TV remotes carry, is
- * `play-pause`. agent-device serves `tv-remote` on Android TV and tvOS
- * targets only, so any other device refuses every button, and an Apple TV
- * refuses the media buttons; either reaches the test as
- * `UNSUPPORTED_CAPABILITY`.
+ * `play-pause`. agent-device serves `tv-remote` on Android TV, tvOS,
+ * and Vega OS targets only, so any other device refuses every button. An Apple
+ * TV refuses the media and channel buttons, and Vega OS the media buttons;
+ * each reaches the test as `UNSUPPORTED_CAPABILITY`.
  */
 const REMOTE_BUTTONS = {
   up: 'up',
@@ -30,6 +30,8 @@ const REMOTE_BUTTONS = {
   'fast-forward': 'media-fast-forward',
   next: 'media-next',
   previous: 'media-previous',
+  'channel-up': 'channel-up',
+  'channel-down': 'channel-down',
 } as const satisfies Record<string, TvRemoteButton>;
 
 /** A TV remote key `context.pressRemote` takes. */

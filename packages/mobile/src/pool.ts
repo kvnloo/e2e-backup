@@ -15,7 +15,8 @@ import {
 import { deviceHolder, isShortLivedClaim, runCommand } from './errors.ts';
 import type { AgentDeviceClient, MobileOptions, MobilePlatform, ClientFactory } from './options.ts';
 import { asDeviceProvider, type DeviceProvider, type RecordingDeviceProvider, type StorageDeviceProvider } from './provider.ts';
-import { bootRequest, rollback, unclosedSessions, warmSession, WarmedSessions } from './warm.ts';
+import { leasedPlatform, PLATFORMS } from './platforms.ts';
+import { rollback, unclosedSessions, warmSession, WarmedSessions } from './warm.ts';
 
 const DEVICE_VARIABLE = 'E2E_DEVICE';
 const ATTACH_HINT = 'run inside a holding session with `AGENT_DEVICE_SESSION=<name>`';
@@ -159,7 +160,7 @@ class BootedDevices implements LocalSource {
       );
     }
     if (free.length === 0) {
-      info.log(`no booted ${this.platform} device; agent-device boots a shut-down one (iPhone over iPad over Apple TV on iOS, phone or tablet over TV on Android, then newest OS, then name)`);
+      info.log(`no booted ${this.platform} device; ${PLATFORMS[this.platform].noneBooted}`);
       return [{}];
     }
     const eligible = free.filter((device) => !info.reservedDevices?.has(reservationId(this.platform, device.id)));
@@ -239,6 +240,7 @@ export class DevicePool {
     };
     const { device } = options;
     const local = device === undefined || typeof device === 'string' || isDeviceList(device);
+    if (!local) leasedPlatform(options.platform);
     this.provider = local ? undefined : asDeviceProvider(device);
     this.local = local ? this.localSource(device) : undefined;
   }
@@ -440,7 +442,7 @@ export class DevicePool {
       await client.sessions.close().catch(() => undefined);
     };
     try {
-      const booted = await runCommand('boot', () => (boot = client.devices.boot(bootRequest(deviceSelection(this.options.platform, binding)))), signal);
+      const booted = await runCommand('boot', () => (boot = PLATFORMS[this.options.platform].ready(client, deviceSelection(this.options.platform, binding))), signal);
       return typeof booted.id === 'string' && booted.id !== '' ? byId(binding, booted.id) : binding;
     } finally {
       if (signal.aborted && boot !== undefined && sessions !== undefined) {

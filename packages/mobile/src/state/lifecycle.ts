@@ -9,7 +9,7 @@ import {
   type EngineCall,
   type EngineStorageData,
 } from '@e2e-dev/core/engine';
-import type { MobilePlatform } from '../options.ts';
+import type { LeasedPlatform } from '../options.ts';
 import {
   clearLeaseStorage,
   getLeaseStorage,
@@ -114,7 +114,7 @@ async function withOperationBudget<T>(
 export function createLeaseStorageBackend(options: {
   readonly provider: StorageDeviceProvider;
   readonly lease: DeviceLease;
-  readonly platform: MobilePlatform;
+  readonly platform: LeasedPlatform;
   readonly runId: string;
   readonly targetName: string;
   readonly env: Readonly<Record<string, string | undefined>>;

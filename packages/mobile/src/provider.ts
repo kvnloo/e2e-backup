@@ -4,12 +4,12 @@ import { message } from './errors.ts';
 import { obj } from './objects.ts';
 import { isProviderRecording, type ProviderRecordContext, type ProviderRecording } from './provider-recording.ts';
 import { cancelled } from './support.ts';
-import type { MobilePlatform } from './options.ts';
+import type { LeasedPlatform } from './options.ts';
 
 /** What the engine asks a provider for: one device for one worker slot of a run. */
 export interface DeviceRequest {
   /** Platform the target's device must run. */
-  readonly platform: MobilePlatform;
+  readonly platform: LeasedPlatform;
   /** The run id, for naming the session at the provider. */
   readonly runId: string;
   /** The target the device serves. */
@@ -140,7 +140,7 @@ export interface DeviceProvider {
 /** Context passed to a device provider's storage hooks in the worker process. */
 export interface DeviceStorageContext {
   /** Platform the leased device runs. */
-  readonly platform: MobilePlatform;
+  readonly platform: LeasedPlatform;
   /** Bundle id (iOS) or package name (Android) of the target app. */
   readonly appId: string;
   readonly runId: string;

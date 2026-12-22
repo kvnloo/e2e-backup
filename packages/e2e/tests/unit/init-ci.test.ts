@@ -289,14 +289,15 @@ describe('ciJobs', () => {
     expect(ciJobs([], builds)).toEqual({});
   });
 
-  it('leaves an Electron and a macOS target out of every job, and names the web job\'s targets once it does', () => {
-    const targets = [{ name: 'web', platform: 'web' }, { name: 'electron', platform: 'electron' }, { name: 'macos', platform: 'macos' }, { name: 'mac-beta', platform: 'macos' }];
+  it('leaves an Electron, a macOS, and a Vega OS target out of every job, and names the web job\'s targets once it does', () => {
+    const targets = [{ name: 'web', platform: 'web' }, { name: 'electron', platform: 'electron' }, { name: 'macos', platform: 'macos' }, { name: 'mac-beta', platform: 'macos' }, { name: 'tv', platform: 'vega' }];
     expect(ciJobs(targets, builds)).toEqual({ web: ['web'] });
     expect(ciJobs([{ name: 'electron', platform: 'electron' }], builds)).toEqual({});
     expect(ciJobs([{ name: 'macos', platform: 'macos' }], builds)).toEqual({});
     expect(withoutJobNotices(targets)).toEqual([
       'No CI job runs electron: an Electron app needs a display, so run it under xvfb-run on Linux; see https://e2e.com/docs/electron#run-in-ci-on-linux',
       'No CI job runs macos, mac-beta: a macOS app needs a Mac runner whose CI agent has the Accessibility permission; see https://e2e.com/docs/desktop#set-up',
+      expect.stringContaining('No CI job runs tv: a Vega OS app needs'),
     ]);
     expect(withoutJobNotices([{ name: 'web', platform: 'web' }, { name: 'ios', platform: 'ios' }])).toEqual([]);
   });

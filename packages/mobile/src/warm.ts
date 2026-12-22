@@ -1,13 +1,8 @@
-import type { DeviceBootOptions } from 'agent-device';
 import { ConfigurationError, EngineError, isE2EError, withinCleanupBudget, type EngineDisposeOptions } from '@e2e-dev/core/engine';
 import { deviceLabel, deviceSelection, type DeviceSelection, type PoolPrepareInfo, type SlotBinding } from './bindings.ts';
 import { isDpUnsupported, isNoSession, isRunnerFailure, deviceHolder, message, runCommand } from './errors.ts';
 import type { AgentDeviceClient, MobilePlatform } from './options.ts';
-
-export function bootRequest(selection: DeviceSelection): DeviceSelection & Pick<DeviceBootOptions, 'pick'> {
-  const named = selection.device ?? selection.udid ?? selection.serial;
-  return named === undefined ? { ...selection, pick: 'newest' } : selection;
-}
+import { PLATFORMS } from './platforms.ts';
 
 export function untilAborted(promise: Promise<unknown>, signal: AbortSignal): Promise<void> {
   return new Promise<void>((resolve) => {
@@ -155,7 +150,7 @@ export async function warmSession(
   const took: string[] = [];
   let boot: Promise<unknown> | undefined;
   try {
-    await timed(took, 'boot', () => runCommand('boot', () => (boot = client.devices.boot(bootRequest(where))), info.signal, at));
+    await timed(took, 'boot', () => runCommand('boot', () => (boot = PLATFORMS[platform].ready(client, where)), info.signal, at));
     progress.booted = true;
     if (platform === 'ios') await timed(took, 'iOS runner', () => prepareRunner(client, where, info, at, warm.movable));
   } catch (cause) {

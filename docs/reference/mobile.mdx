@@ -134,7 +134,8 @@ mobile({ platform: 'ios', app, device: ['iPhone 17', 'iPhone 17 Pro'] });
 - A name picks a simulator or emulator by name, simulator UDID, or emulator
   serial (`emulator-5554`), or a connected phone by name or by the id
   `agent-device devices --platform <platform>` lists it under: its UDID on
-  iOS, its adb serial on Android.
+  iOS, its adb serial on Android. On Vega OS it is `VirtualDevice` or a TV's
+  serial (`192.168.0.10:5555`); see [Vega OS](/mobile#vega-os).
 - A list is a pool: the engine declares one worker per entry and worker slot
   `n` drives the `n`th, so `workers` at or above the pool size runs the
   target's files across every device at once.
@@ -1344,13 +1345,13 @@ Most Android TV remotes carry one Play button that toggles: that is
 `play-pause`. `play` is the dedicated Play key.
 
 `key` is `up`, `down`, `left`, `right`, `select`, `back`, `menu`, `home`,
-`play`, `pause`, `play-pause`, `stop`, `rewind`, `fast-forward`, `next`, or
-`previous`. On an Apple TV, `back` and `menu` are the same Siri Remote button.
+`play`, `pause`, `play-pause`, `stop`, `rewind`, `fast-forward`, `next`,
+`previous`, `channel-up`, or `channel-down`. On an Apple TV, `back` and `menu` are the same Siri Remote button.
 
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | `key` is not a `RemoteKey` name. |
-| `UNSUPPORTED_CAPABILITY` | The device is not an Android TV or an Apple TV, or the button is one an Apple TV does not take: it takes `up`, `down`, `left`, `right`, `select`, `back`, `menu`, and `home`. Android TV takes every button. |
+| `UNSUPPORTED_CAPABILITY` | The device is not an Android TV, an Apple TV, or a Vega OS TV, or the TV does not take that button. Android TV takes every button. An Apple TV takes `up`, `down`, `left`, `right`, `select`, `back`, `menu`, and `home`; Vega OS takes those and `channel-up` and `channel-down`. |
 
 #### `pressButton`
 
@@ -1551,8 +1552,8 @@ tools: mobileTools(iphone, pixel),
 | `open_app` | gap | Bring an app to the foreground by id, optionally relaunched. Without an id it returns to the pinned app. Use `screen.navigate()` for links. |
 | `alert` | gap | Accept or dismiss a system alert; prefer a listed button, whose tap replays. |
 
-`tvTools(...engines)` adds the TV remote for engines that drive an Android TV
-or an Apple TV. It is a pack of its own, so a config with no TV offers no
+`tvTools(...engines)` adds the TV remote for engines that drive an Android TV,
+an Apple TV, or a Vega OS TV. It is a pack of its own, so a config with no TV offers no
 remote.
 
 ```ts

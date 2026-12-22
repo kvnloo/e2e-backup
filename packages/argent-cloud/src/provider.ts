@@ -320,7 +320,7 @@ async function xcodeReadable(developerDir: string | undefined): Promise<boolean>
 
 export const RUNNER_SHA256: Record<string, string> = {
   '0.21.45': '39336d4f824b6b49dc6ab0923bc74be780917e448ab55c89c9de5fdb1350e407',
-  '0.22.6': '674fd5dde8ed3ba3bbf1c6aa64d46351e7545e7a903625f0a625605fa47207ac',
+  '0.22.9': '3790ddd504e5fd73be10dce293649171ee7da591d8560741b78ce5c11ceda91f',
 };
 
 const runnerDownloads = new Map<string, Promise<string>>();

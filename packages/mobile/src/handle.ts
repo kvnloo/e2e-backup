@@ -1,5 +1,5 @@
-import { customLocator, type EngineCall, type EngineSessionHandle, type EngineStorageData, type RevocableHandle } from '@e2e-dev/core/engine';
-import { DEVICE_ACTIONS, DEVICE_POINTER_ACTIONS } from './actions.ts';
+import { customLocator, type EngineArtifacts, type EngineCall, type EngineSessionHandle, type EngineStorageData, type RevocableHandle } from '@e2e-dev/core/engine';
+import { PLATFORMS } from './platforms.ts';
 import { contextMembers, deviceMetadata } from './device.ts';
 import type { MobileExtension } from './engine.ts';
 import { appLabel, navigationLink, screenLink } from './links.ts';
@@ -34,14 +34,15 @@ async function operate<T>(
 }
 
 export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): MobileHandle {
+  const { actions, pointerActions, screenshots } = PLATFORMS[held.value.options.platform];
   const handle: MobileHandle = {
     observe: (options, call) => operate(held, 'observe', call, (surface, budget) => surface.observe(call, options, budget)),
     locate: (expression, call) => operate(held, 'locate', call, (surface, budget) => surface.locate(expression, call, budget)),
     measureViewportIntersection: (ref, call) => operate(held, 'viewport intersection', call, (surface, budget) => surface.viewportIntersection(ref, call, budget)),
     perform: (ref, action, call) => operate(held, action.kind, call, (surface, budget) => surface.perform(ref, action, call, budget)),
-    actions: { kinds: DEVICE_ACTIONS },
+    actions: { kinds: actions },
     performAt: (point, action, call) => operate(held, action.kind, call, (surface, budget) => surface.performAt(point, action, call, budget)),
-    pointerActions: { kinds: DEVICE_POINTER_ACTIONS },
+    pointerActions: { kinds: pointerActions },
     info: async () => held.value.info(),
     navigate: async ({ url, options }, call) => {
       const checked = navigateOptions(options as MobileNavigateOptions | undefined);
@@ -61,11 +62,15 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
         operate(held, 'press', call, (surface, budget) => surface.pressFocusedKey(modifiers === undefined || modifiers.length === 0 ? key : `${modifiers.join('+')}+${key}`, call, budget)),
       dismiss: (call) => operate(held, 'keyboard dismiss', call, (surface, budget) => surface.dismissKeyboard(call.signal, budget)),
     },
-    artifacts: {
-      screenshot: (options, call) => operate(held, 'screenshot', call, (surface, budget) => surface.screenshot(options, call, budget)),
-      startVideo: (call) => operate(held, 'start video', call, (surface) => surface.startVideo(call)),
-      stopVideo: (call) => operate(held, 'stop video', call, (surface) => surface.stopVideo(call)),
-    },
+    ...(screenshots
+      ? {
+          artifacts: {
+            screenshot: (options, call) => operate(held, 'screenshot', call, (surface, budget) => surface.screenshot(options, call, budget)),
+            startVideo: (call) => operate(held, 'start video', call, (surface) => surface.startVideo(call)),
+            stopVideo: (call) => operate(held, 'stop video', call, (surface) => surface.stopVideo(call)),
+          } satisfies EngineArtifacts,
+        }
+      : {}),
     ...(held.value.supportsStorage
       ? {
           storage: {

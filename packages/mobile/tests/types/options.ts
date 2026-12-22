@@ -22,7 +22,10 @@ const farm = {
 // @ts-expect-error the lease cannot set the coordinate unit.
 ({ id: 'lease-1', client: { coordinateUnit: 'dp' } }) satisfies DeviceLease;
 
-// @ts-expect-error the platform is ios or android.
+({ app: { bundleId: 'com.example.app.main' }, platform: 'vega', device: 'VirtualDevice' }) satisfies MobileOptions;
+// @ts-expect-error coordinates is Android only: Vega OS uses its own screen units.
+({ app: { bundleId: 'com.example.app.main' }, platform: 'vega', coordinates: 'px' }) satisfies MobileOptions<'vega'>;
+// @ts-expect-error the platform is ios, android, or vega.
 ({ app: { bundleId: 'Settings' }, platform: 'web' }) satisfies MobileOptions;
 ({ app: { bundleId: 'Settings' }, platform: 'android', coordinates: 'px' }) satisfies MobileOptions;
 ({ app: { bundleId: 'Settings' }, platform: 'android', coordinates: process.env['E2E_COORDINATES'] === 'px' ? 'px' : undefined }) satisfies MobileOptions<'android'>;

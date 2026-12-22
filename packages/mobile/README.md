@@ -2,7 +2,7 @@
 
 The mobile engine for [`e2e`](https://www.npmjs.com/package/e2e), built on
 [agent-device](https://github.com/callstack/agent-device): iOS simulators,
-Android emulators, and connected phones through the same `@e2e-dev/core/engine` contract the browser engine
+Android emulators, connected phones, and Amazon Vega OS TVs through the same `@e2e-dev/core/engine` contract the browser engine
 implements. A test written against `screen`, `expect`, `app`, and `agent` runs
 on a device target unchanged; neither `e2e` nor `@e2e-dev/core` imports this package.
 To drive a device from a program without the test runner, import `mobile` from
@@ -72,7 +72,7 @@ bundle id changes every run, such as a version in the file name.
 
 | Option | Meaning |
 | --- | --- |
-| `platform` | `'ios'` or `'android'`. |
+| `platform` | `'ios'`, `'android'`, or `'vega'` (Amazon Vega OS TVs, through the separately installed `@agent-device/vega` plugin; see [Vega OS](https://e2e.com/docs/mobile#vega-os)). |
 | `device` | Simulator or emulator name or UDID, or a paired iPhone or iPad's name or a connected Android phone's name. A list is a pool: at most one worker per entry. `E2E_DEVICE` in the environment (`e2e run --device`) names one local device in its place. Omitted, every booted device of the platform is the pool, as many as the run has slots, a reachable paired iPhone or iPad included; with none booted, agent-device boots one (on iOS an iPhone over an iPad over an Apple TV, on Android a phone or tablet over a TV, then the newest OS, then name order). |
 | `session` | agent-device session name prefix, `e2e` by default: worker `n` drives its device under `<session>-h<host>-p<pid>-<run id>-t<target hash>-<n>`, so every run and every `launch()` program drives sessions of its own. When an agent-device session of that exact name or address is already open on the target's platform (or named in `AGENT_DEVICE_SESSION`), a local target attaches to it instead: one worker on its device, nothing booted or closed, and `app.close()` refused. See [`session`](https://e2e.com/docs/reference/mobile#session). |
 | `snapshot` | `'full'` (default, includes static text) or `'interactive'` (actionable nodes only). |
