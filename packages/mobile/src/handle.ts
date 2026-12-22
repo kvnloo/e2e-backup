@@ -34,7 +34,7 @@ async function operate<T>(
 }
 
 export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): MobileHandle {
-  const { actions, pointerActions, screenshots } = PLATFORMS[held.value.options.platform];
+  const { actions, pointerActions, screenshots, refusals } = PLATFORMS[held.value.options.platform];
   const handle: MobileHandle = {
     observe: (options, call) => operate(held, 'observe', call, (surface, budget) => surface.observe(call, options, budget)),
     locate: (expression, call) => operate(held, 'locate', call, (surface, budget) => surface.locate(expression, call, budget)),
@@ -44,14 +44,6 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
     performAt: (point, action, call) => operate(held, action.kind, call, (surface, budget) => surface.performAt(point, action, call, budget)),
     pointerActions: { kinds: pointerActions },
     info: async () => held.value.info(),
-    navigate: async ({ url, options }, call) => {
-      const checked = navigateOptions(options as MobileNavigateOptions | undefined);
-      if (call.origin === 'agent') {
-        await operate(held, 'open link', call, (surface, budget) => surface.navigate(navigationLink(url, surface.linkBase), checked.app, call.signal, budget));
-        return;
-      }
-      await operate(held, 'screen.navigate', call, (surface, budget) => surface.navigate(screenLink(url, surface.linkBase), checked.app, call.signal, budget));
-    },
     back: (call) => operate(held, 'back', call, (surface, budget) => surface.back(call, budget)),
     openApp: (options, call) => operate(held, 'app.open', call, (surface, budget) => surface.openRequestedApp(openOptions(options), call.signal, budget), true),
     reset: (call) => operate(held, 'reset', call, (surface) => surface.reset(call), true),
@@ -62,6 +54,18 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
         operate(held, 'press', call, (surface, budget) => surface.pressFocusedKey(modifiers === undefined || modifiers.length === 0 ? key : `${modifiers.join('+')}+${key}`, call, budget)),
       dismiss: (call) => operate(held, 'keyboard dismiss', call, (surface, budget) => surface.dismissKeyboard(call.signal, budget)),
     },
+    ...(refusals.links === undefined
+      ? {
+          navigate: async ({ url, options }, call) => {
+            const checked = navigateOptions(options as MobileNavigateOptions | undefined);
+            if (call.origin === 'agent') {
+              await operate(held, 'open link', call, (surface, budget) => surface.navigate(navigationLink(url, surface.linkBase), checked.app, call.signal, budget));
+              return;
+            }
+            await operate(held, 'screen.navigate', call, (surface, budget) => surface.navigate(screenLink(url, surface.linkBase), checked.app, call.signal, budget));
+          },
+        } satisfies Pick<MobileHandle, 'navigate'>
+      : {}),
     ...(screenshots
       ? {
           artifacts: {

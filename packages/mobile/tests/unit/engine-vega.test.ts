@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AppError } from 'agent-device';
 import { mobile } from '../../src/index.ts';
 import type { DeviceProvider } from '../../src/index.ts';
-import { contextOn, harness, keyboardOn, openHandle, operation, testCall, type Harness } from '../helpers/harness.ts';
+import { contextOn, harness, keyboardOn, openHandle, operation, type Harness } from '../helpers/harness.ts';
 import { autoAdvanceTimers, observed, screenRootOf } from '../helpers/engine.ts';
 
 const APP = 'com.example.tv.main';
@@ -144,15 +144,27 @@ describe('platform: vega', () => {
     expect((await observed(h, 'All')).states?.checked).toBeUndefined();
   });
 
-  it('refuses links and keys agent-device cannot send before any device call', async () => {
+  it('refuses keys agent-device cannot send before any device call', async () => {
     const h = vega();
     const handle = await openHandle(h);
     const before = h.fake.calls.length;
-    await expect(handle.navigate!({ url: 'myapp://orders' }, testCall())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     for (const key of ['Enter', 'Backspace']) {
       await expect(handle.keyboard!.press!({ key }, operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     }
     expect(h.fake.calls).toHaveLength(before);
+  });
+
+  it('offers no navigation, so core refuses it and keeps the tool from the agent', async () => {
+    expect((await openHandle(vega())).navigate).toBeUndefined();
+  });
+
+  it('answers an observation that asks for pixels with the tree alone', async () => {
+    const h = vega();
+    const handle = await openHandle(h);
+    const seen = await handle.observe!({ pixels: true }, operation());
+    expect(seen).not.toHaveProperty('pixels');
+    expect(seen).not.toHaveProperty('maskedRegionCount');
+    expect(h.fake.methods()).not.toContain('capture.screenshot');
   });
 
   it('presses the channel buttons', async () => {

@@ -1350,8 +1350,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   navigate(url: URL, app: string | undefined, signal: AbortSignal, input?: InputBudget): Promise<void> {
-    const refusal = this.traits.refusals.links;
-    if (refusal !== undefined) return Promise.reject(unsupported(refusal));
     const timeout = new AbortController();
     return this.lifecycle(AbortSignal.any([signal, timeout.signal]), async () => {
       const target = app ?? this.pinnedApp;
@@ -1625,7 +1623,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.generation = new Map(projected.index.map((entry) => [entry.id, this.bind(entry, projected)]));
     const viewport = await this.viewportFor(projected.screen, operation.signal, budget);
     const location = this.locationFor(raw, projected, viewport);
-    const capture = options?.pixels === true ? await this.capturePixels(operation, projected, viewport, { normalizeStatusBar: options.comparable === true }, budget) : undefined;
+    const capture = options?.pixels === true && this.traits.screenshots ? await this.capturePixels(operation, projected, viewport, { normalizeStatusBar: options.comparable === true }, budget) : undefined;
     const keyboardVisible = measuredKeyboard(raw);
     const shown = this.shownViewport(viewport);
     return {

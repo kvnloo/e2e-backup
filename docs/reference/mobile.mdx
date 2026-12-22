@@ -86,9 +86,9 @@ Every optional value also accepts `undefined`, so values read straight from
 | --- | --- |
 | `INVALID_CONFIG` | An empty `device` list, a blank `device` name, or a blank or non-string list entry. |
 | `INVALID_CONFIG` | A `device` value that is neither a string, a list, nor a valid provider: a provider without a non-empty `name`, without `acquire()` or `release()`, or with a `record` that is not a function. |
-| `INVALID_CONFIG` | `platform` is missing or not `'ios'` or `'android'`; the match is case-sensitive. |
+| `INVALID_CONFIG` | `platform` is missing or not `'ios'`, `'android'`, or `'vega'`; the match is case-sensitive. |
 | `INVALID_CONFIG` | A provided `snapshot` value is not `'full'` or `'interactive'`, or a provided `videoTouches` value is not a boolean. |
-| `INVALID_CONFIG` | A provided `coordinates` value is set on `platform: 'ios'`, or is not `'dp'` or `'px'` on Android. |
+| `INVALID_CONFIG` | A provided `coordinates` value is set on `platform: 'ios'` or `'vega'`, or is not `'dp'` or `'px'` on Android. |
 | `INVALID_CONFIG` | An option `mobile()` does not take, such as `bundleId` outside `app`. The message names the nearest known option for a likely typo, or lists every option. |
 | `INVALID_CONFIG` | `settle` or `transition` is not a non-negative integer of milliseconds (`settle` may also be `false`). |
 
@@ -96,7 +96,7 @@ Every optional value also accepts `undefined`, so values read straight from
 
 | Option | Type | Default |
 | --- | --- | --- |
-| [`platform`](#platform) | `'ios' \| 'android'` | required |
+| [`platform`](#platform) | `'ios' \| 'android' \| 'vega'` | required |
 | [`app`](#the-app-under-test) | `MobileAppOptions` | required |
 | [`device`](#device-option) | `string \| readonly string[] \| DeviceProvider` | every booted device |
 | [`session`](#session) | `string` | `'e2e'` |
