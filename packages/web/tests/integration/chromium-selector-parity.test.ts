@@ -347,6 +347,12 @@ describe('Chromium CDP selector and role-query parity', () => {
     }
   });
 
+  it('leaves an <output> in a label out of the name the label gives its control, as Playwright does', async () => {
+    await setBoth('<label>Budget <input type="range" value="100" data-testid="budget"> <output>100</output></label>');
+    expect((await handle.locate(byRole('slider', 'Budget'), op)).map((node) => [node.testId, node.name])).toEqual([['budget', 'Budget']]);
+    expect(await pwPage.getByRole('slider', { name: 'Budget', exact: true }).count()).toBe(1);
+  });
+
   it('aligns anchored regex text matching and shadow-root text suppression', async () => {
     await setBoth(
       '<button data-testid="outer">Save <span>or <b data-testid="deep">Save</b> as</span></button><div id="shadow-text" data-testid="shadow-text-host"></div>',
