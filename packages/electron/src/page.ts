@@ -2,12 +2,11 @@ import { EngineError, sleep, type Deadline } from '@e2e-dev/core/engine';
 import { ProtocolError, type Session } from './cdp/connection.ts';
 import { HeldInput, Keyboard, Mouse, Touchscreen, type InputTarget } from './cdp/input.ts';
 import { callForPlainData } from './evaluate.ts';
+import { Screencast } from './screencast.ts';
 
 const RELEASE_MS = 1_000;
 
 export const MAX_TIMER_MS = 2 ** 31 - 1;
-
-const SKIP_FRAMES = 2 ** 31 - 1;
 
 export const WORLD_NAME = '__e2e_electron__';
 
@@ -54,6 +53,7 @@ export class PageTarget implements InputTarget {
   readonly mouse: Mouse;
   readonly touchscreen: Touchscreen;
   readonly held: HeldInput;
+  readonly screencast = new Screencast(this);
   private address: string;
   private closed = false;
   private staysOpen: (() => Promise<boolean>) | undefined;
@@ -242,32 +242,12 @@ export class PageTarget implements InputTarget {
     return run;
   }
 
-  private recording = false;
-  private captures = 0;
-
-  setRecording(active: boolean): void {
-    this.recording = active;
-    if (this.captures > 0) this.drawForCapture(!active);
-  }
-
-  private drawForCapture(active: boolean): void {
-    const command = active
-      ? this.session.send('Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 16, maxHeight: 16, everyNthFrame: SKIP_FRAMES })
-      : this.session.send('Page.stopScreencast');
-    void command.catch(() => undefined);
-  }
-
-  keepDrawing(): () => void {
-    this.captures += 1;
-    if (!this.recording && this.captures === 1) this.drawForCapture(true);
-    return () => {
-      this.captures -= 1;
-      if (!this.recording && this.captures === 0) this.drawForCapture(false);
-    };
+  keepDrawing(signal?: AbortSignal): Promise<() => void> {
+    return this.screencast.keepDrawing(signal);
   }
 
   async captured<T>(capture: () => Promise<T>): Promise<T> {
-    const release = this.keepDrawing();
+    const release = await this.keepDrawing();
     try {
       return await capture();
     } finally {

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { mobile } from '../../src/engine.ts';
 import type { MobileAppOptions } from '../../src/options.ts';
 import { harness } from '../helpers/harness.ts';
-import { bootStateHarness, createIosRunner } from '../helpers/state-fixtures.ts';
+import { bootStateHarness, createAndroidRunner, createIosRunner } from '../helpers/state-fixtures.ts';
 
 describe('manifest', () => {
   it('identifies an app by its bundle id, else by its build path relative to the project', () => {
@@ -27,7 +27,7 @@ describe('manifest', () => {
     const handle = await h.open();
     expect(Object.keys(handle).toSorted()).toEqual([
       'actions', 'artifacts', 'back', 'closeApp', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'measureViewportIntersection',
-      'navigate', 'observe', 'openApp', 'perform', 'performAt', 'pointerActions', 'reset', 'storage',
+      'navigate', 'observe', 'openApp', 'perform', 'performAt', 'pointerActions', 'reset', 'startFrames', 'stopFrames', 'storage',
     ]);
     expect(Object.keys(handle.keyboard!).toSorted()).toEqual(['dismiss', 'press', 'type']);
     expect(Object.keys(handle.artifacts!).toSorted()).toEqual(['screenshot', 'startVideo', 'stopVideo']);
@@ -74,6 +74,19 @@ describe('manifest', () => {
 
     const iosLinux = await bootStateHarness({ platform: 'ios', bundleId: 'com.example.app', runner: createIosRunner(new Map(), { hostPlatform: 'linux' }).runner });
     expect(iosLinux.handle.storage).toBeUndefined();
+  });
+
+  it('declares native live video only on handles bound to a local Android device', async () => {
+    const local = await bootStateHarness({ platform: 'android', bundleId: 'com.example.app', runner: createAndroidRunner().runner });
+    expect([typeof local.handle.startVideoStream, typeof local.handle.stopVideoStream]).toEqual(['function', 'function']);
+
+    const cloud = harness({
+      platform: 'android',
+      device: { name: 'cloud', acquire: async () => ({ id: 'lease-1', daemon: { baseUrl: 'http://127.0.0.1:4310' } }), release: async () => undefined },
+    });
+    await cloud.start({ resource: (await cloud.prepare()).resources![0]! });
+    const iosSim = await bootStateHarness({ platform: 'ios', bundleId: 'com.example.app', runner: createIosRunner(new Map()).runner });
+    for (const handle of [await cloud.open(), iosSim.handle]) expect([handle.startVideoStream, handle.stopVideoStream]).toEqual([undefined, undefined]);
   });
 
   it('rejects an option it does not know, naming the nearest', () => {

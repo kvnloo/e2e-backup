@@ -124,7 +124,7 @@ import { electron } from '../../../electron/dist/engine-entry.js';
 import { web as webEngine, type FrameScreen, type WebEngine, type WebFixtures, type WebScreen } from '@e2e-dev/web';
 import type { WindowScreen } from '@e2e-dev/core';
 import { locatorBrand, secretBrand } from '@e2e-dev/core/lib/internal/brands';
-import { callAborted, CallBudget, defineEngine, portableAppPath, raceAbort, translateCallFailure, waitDeadline, type CallFailureTranslation, type EngineService } from '../../src/engine/index.ts';
+import { callAborted, CallBudget, createAnnexBParser, defineEngine, portableAppPath, raceAbort, translateCallFailure, waitDeadline, type CallFailureTranslation, type EngineService } from '../../src/engine/index.ts';
 // @ts-expect-error isDefinedTool left e2e/agent: config loading checks each tools entry itself
 import { isDefinedTool } from '../../src/agent/public.ts';
 // @ts-expect-error createAgent left e2e/agent: an agents entry is the plain object it took
@@ -3721,3 +3721,61 @@ appFixture.logs.subscribe(() => undefined, { once: true });
 portableAppPath('dist/App.app', '/repo') satisfies string;
 // @ts-expect-error a portable path is relative to a project root
 portableAppPath('dist/App.app');
+void (async () => {
+  const frames = screen.stream.frames({ maxFps: 10, maxLongSide: 720, signal: AbortSignal.timeout(1_000) });
+  frames satisfies ReadableStream<import('../../src/index.ts').ScreenFrame>;
+  for await (const frame of frames) {
+    frame.data satisfies Uint8Array;
+    frame.scale satisfies number;
+    frame.redaction satisfies 'incomplete';
+    // @ts-expect-error a frame is read-only
+    frame.timestamp = 0;
+  }
+})();
+({ maxFps: 5 }) satisfies import('../../src/index.ts').ScreenFramesOptions;
+screen.stream satisfies import('../../src/index.ts').ScreenStream;
+// @ts-expect-error a locator has no stream: it drives the whole screen
+screen.getByRole('button').stream satisfies never;
+({
+  startFrames: async (framesOptions: import('../../src/engine/index.ts').EngineFramesOptions, call: EngineCall) => {
+    framesOptions.onFrame({ data: new Uint8Array(1), mediaType: 'image/jpeg', width: 1, height: 1, timestamp: Date.now() } satisfies import('../../src/engine/index.ts').EngineFrame);
+    framesOptions.onClear?.();
+    framesOptions.onError?.(new Error('device gone'));
+    call satisfies EngineCall;
+  },
+  stopFrames: async () => undefined,
+  dispose: async () => undefined,
+}) satisfies EngineSessionHandle;
+void (async () => {
+  const video = screen.stream.video({ codec: 'h264', maxFps: 15, maxLongSide: 1280, bitrate: 1_500_000, keyframeIntervalMs: 2_000, signal: AbortSignal.timeout(1_000) });
+  video satisfies ReadableStream<import('../../src/index.ts').ScreenVideoChunk>;
+  for await (const chunk of video) {
+    chunk.type satisfies 'key' | 'delta';
+    chunk.data satisfies Uint8Array;
+    chunk.redaction satisfies 'incomplete';
+    if (chunk.config !== undefined) {
+      chunk.config satisfies import('../../src/index.ts').ScreenVideoConfig;
+      chunk.config.description satisfies Uint8Array;
+      chunk.config.scale satisfies number;
+    }
+  }
+})();
+({ codec: 'h264' }) satisfies import('../../src/index.ts').ScreenVideoOptions;
+// @ts-expect-error codec is required: no implicit default
+screen.stream.video({});
+// @ts-expect-error only h264 is supported
+screen.stream.video({ codec: 'vp9' });
+({
+  startVideoStream: async (videoOptions: import('../../src/engine/index.ts').EngineVideoStreamOptions, call: EngineCall) => {
+    const parser = createAnnexBParser({ onChunk: (chunk) => videoOptions.onChunk(chunk), scale: 2 });
+    parser.push(new Uint8Array([0, 0, 0, 1, 0x67]), Date.now());
+    parser.flush();
+    videoOptions.onChunk({ type: 'delta', data: new Uint8Array(1), timestamp: Date.now() } satisfies import('../../src/engine/index.ts').EngineVideoChunk);
+    videoOptions.codec satisfies 'h264';
+    videoOptions.onClear?.();
+    videoOptions.onError?.(new Error('encoder gone'));
+    call satisfies EngineCall;
+  },
+  stopVideoStream: async () => undefined,
+  dispose: async () => undefined,
+}) satisfies EngineSessionHandle;

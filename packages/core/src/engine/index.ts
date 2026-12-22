@@ -12,6 +12,7 @@ export { Deadline, pollCondition, sleep, withTimeout, withinCleanupBudget, type 
 export { navigationLabel, normalizeBaseUrl, resolveNavigationUrl, sameSite, siteOf, urlMatches, type NormalizedBaseUrl } from '../internal/urls.ts';
 export { portableAppPath } from '../internal/paths.ts';
 export { customLocator, scopeScreen, type CustomLocatorOptions } from './extend.ts';
+export { createAnnexBParser, type AnnexBParser, type AnnexBParserOptions } from './h264.ts';
 import type { ActionOptions, AgentTool, App, Keyboard, LogLevel, LogLocation, Screen, ScreenScope, ScreenshotScale, WindowScreen } from '../types.ts';
 import type {
   EngineCall,
@@ -262,6 +263,40 @@ interface HandleOperations<Extension extends EngineExtension> extends EngineDisp
 
   /** Screenshots and videos. */
   readonly artifacts?: EngineArtifacts;
+
+  /**
+   * Starts pushing live unmasked frames of the active screen to
+   * `options.onFrame` until `stopFrames`. Declared together with
+   * `stopFrames`. Resolve once the capture runs; `call` bounds the start
+   * alone, never the capture after it. Core starts one capture at a time per
+   * handle, fans it out to every reader, and restarts it (`stopFrames`, then
+   * `startFrames`) when a new reader asks for wider bounds. After a start that
+   * failed or timed out, core calls `stopFrames`, so a capture that started
+   * late still stops.
+   */
+  startFrames?(options: EngineFramesOptions, call: EngineCall): Promise<void>;
+  /**
+   * Stops a live frame stream started by `startFrames`; no frame is pushed
+   * once it resolves. Resolves when no capture runs. Core calls it again after
+   * one that failed. Declared together with `startFrames`.
+   */
+  stopFrames?(call: EngineCall): Promise<void>;
+
+  /**
+   * Starts pushing live unmasked H.264 access units of the active screen to
+   * `options.onChunk` until `stopVideoStream`, for an engine with a native
+   * encoder. Declared together with `stopVideoStream`. Lifecycle matches
+   * `startFrames`: one stream at a time per handle, shared by every reader,
+   * restarted for wider bounds, and stopped after a failed or timed-out
+   * start. Without it, core encodes `startFrames` output with `ffmpeg`.
+   * `createAnnexBParser` turns an Annex-B byte stream into the chunks this takes.
+   */
+  startVideoStream?(options: EngineVideoStreamOptions, call: EngineCall): Promise<void>;
+  /**
+   * Stops a live video stream started by `startVideoStream`; no chunk is
+   * pushed once it resolves. Declared together with `startVideoStream`.
+   */
+  stopVideoStream?(call: EngineCall): Promise<void>;
 
   /**
    * The handle reports what the app writes to its console as `console`
@@ -765,6 +800,83 @@ export interface EngineArtifacts {
   startVideo?(call: EngineCall): Promise<void>;
   /** Stops recording and returns every segment written, in order. */
   stopVideo?(call: EngineCall): Promise<readonly VideoSegment[]>;
+}
+
+/** One live frame `startFrames` pushes. */
+export interface EngineFrame {
+  /** The encoded image. Core keeps it by reference: never mutate or reuse it after pushing. */
+  readonly data: Uint8Array;
+  readonly mediaType: 'image/jpeg';
+  /** Image width in pixels. */
+  readonly width: number;
+  /** Image height in pixels. */
+  readonly height: number;
+  /** Image pixels per logical unit; 1 when undefined. */
+  readonly scale?: number | undefined;
+  /** Milliseconds since the Unix epoch when the surface presented the frame. */
+  readonly timestamp: number;
+}
+
+/** What `startFrames` captures and where it pushes each frame. */
+export interface EngineFramesOptions {
+  /** Called synchronously for each frame; never awaited, never throws. Do not mutate or reuse `data` after calling. */
+  readonly onFrame: (frame: EngineFrame) => void;
+  /** A ceiling on frames per second; undefined leaves the rate to the surface. Core paces each reader to its own `maxFps` on top. */
+  readonly maxFps?: number | undefined;
+  /**
+   * A requested ceiling on the longer image side in pixels; never upscale.
+   * A hint: a capture an active video recording shares may keep the
+   * recording's size. Undefined keeps the surface's size.
+   */
+  readonly maxLongSide?: number | undefined;
+  /** Call when the active screen closes or detaches on its own, so readers wait for a fresh frame instead of getting the gone screen's last one. */
+  readonly onClear?: (() => void) | undefined;
+  /** Call when the capture fails after `startFrames` resolved and cannot recover; readers get `cause` and the runner calls `stopFrames`. */
+  readonly onError?: ((cause: unknown) => void) | undefined;
+}
+
+/** What a decoder needs to decode the H.264 chunks after a `'key'` chunk. */
+export interface EngineVideoConfig {
+  /** WebCodecs codec string, `avc1.` and the SPS profile, constraint, and level bytes in hex. */
+  readonly codec: string;
+  /** ISO/IEC 14496-15 `AVCDecoderConfigurationRecord` (`avcC`) bytes. */
+  readonly description: Uint8Array;
+  /** Encoded image width in pixels. */
+  readonly width: number;
+  /** Encoded image height in pixels. */
+  readonly height: number;
+  /** Encoded image pixels per logical unit; 1 when undefined. */
+  readonly scale?: number | undefined;
+}
+
+/** One H.264 access unit `startVideoStream` pushes. */
+export interface EngineVideoChunk {
+  readonly type: 'key' | 'delta';
+  /** AVCC access unit: each NAL unit after a 4-byte big-endian length, no SPS or PPS. Core keeps it by reference: never mutate or reuse it after pushing. */
+  readonly data: Uint8Array;
+  /** Milliseconds since the Unix epoch when the surface presented the frame. */
+  readonly timestamp: number;
+  /** Required on the first `'key'` chunk and on the `'key'` chunk where the configuration changes; never on a `'delta'` one. */
+  readonly config?: EngineVideoConfig | undefined;
+}
+
+/** What `startVideoStream` encodes and where it pushes each chunk. */
+export interface EngineVideoStreamOptions {
+  /** Called synchronously for each access unit in decode order; never awaited, never throws. */
+  readonly onChunk: (chunk: EngineVideoChunk) => void;
+  readonly codec: 'h264';
+  /** A ceiling on encoded frames per second; undefined leaves the rate to the engine. */
+  readonly maxFps?: number | undefined;
+  /** A requested ceiling on the longer image side in pixels; never upscale. Undefined keeps the surface's size. */
+  readonly maxLongSide?: number | undefined;
+  /** Target bitrate in bits per second; undefined leaves it to the engine. */
+  readonly bitrate?: number | undefined;
+  /** Longest time between keyframes in milliseconds; undefined leaves it to the engine. */
+  readonly keyframeIntervalMs?: number | undefined;
+  /** Call when the active screen closes or detaches on its own, so readers wait for a fresh keyframe instead of the gone screen's GOP. */
+  readonly onClear?: (() => void) | undefined;
+  /** Call when the stream fails after `startVideoStream` resolved and cannot recover; readers get `cause` and the runner calls `stopVideoStream`. */
+  readonly onError?: ((cause: unknown) => void) | undefined;
 }
 
 /** What `artifacts.screenshot` captures when it is not the viewport. */

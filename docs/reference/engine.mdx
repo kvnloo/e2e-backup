@@ -236,6 +236,7 @@ camera. Every operation takes an [`EngineCall`](#enginecall) last.
 | [`screens`](#screens) | `EngineScreens` |
 | [`storage`](#storage) | `EngineStorage` |
 | [`artifacts`](#artifacts) | `EngineArtifacts` |
+| [`startFrames`, `stopFrames`](#live-frames) | methods |
 | [`logs`, `errors`](#events) | `boolean` |
 | [`extend`](#extensions) | method |
 | [`dispose`](#dispose) | method |
@@ -262,6 +263,8 @@ export interface EngineSessionHandle<Extension extends EngineExtension = EngineE
   readonly screens?: EngineScreens;
   readonly storage?: EngineStorage;
   readonly artifacts?: EngineArtifacts;
+  startFrames?(options: EngineFramesOptions, call: EngineCall): Promise<void>;
+  stopFrames?(call: EngineCall): Promise<void>;
   readonly domClasses?: boolean;
   readonly logs?: boolean;
   readonly errors?: boolean;
@@ -280,8 +283,9 @@ without `actions` with at least one kind, `performAt` without
 `pointerActions` with at least one kind (or either group without its
 method), `keyboard` without `type` and `press`, `screens` without `list`,
 `focus`, and `close`, `storage` without `get` and `set`, `artifacts` without
-`screenshot`, `startVideo` without `stopVideo`, a `logs` or `errors` that is
-not a boolean, or a `baseUrl` that is not a non-empty string.
+`screenshot`, `startVideo` without `stopVideo`, `startFrames` without
+`stopFrames` (or the reverse), a `logs` or `errors` that is not a boolean,
+or a `baseUrl` that is not a non-empty string.
 
 #### `EngineCall`
 
@@ -338,6 +342,8 @@ which member. Two gaps are found as the handle opens:
 | `screens.{list,focus,close,open?}` | `observe` | `context.screens()`, `context.waitForScreen()`, the window members of each screen, and with `open`, `context.newScreen()`. See [Screens](#screens). |
 | `storage.{get,set}` | - | `test.setup` sessions and the `session:` option. |
 | `artifacts` | - | Screenshots and videos. |
+| `startFrames` + `stopFrames` | - | `screen.stream.frames()`, and `screen.stream.video()` encoded by core. See [Live frames](#live-frames). |
+| `startVideoStream` + `stopVideoStream` | - | `screen.stream.video()` from the engine's own encoder. See [Live video](#live-video). |
 | `navigate`, `back`, `resize`, `openApp`, `closeApp`, `reset` | - | `screen.navigate()`, `screen.back()`, `app.open()`, `app.close()`, `context.storage.clear()`, and the agent's `navigate`, `back`, and `resize_viewport` verbs. See [Navigation](#navigation). |
 | `flush` | - | Waiting for background handlers before the verdict. See [`flush`](#flush). |
 | `info` | - | Facts about the handle on the trace page. |
@@ -445,6 +451,8 @@ reaches the engine.
 | `screen.screenshot({ clip })` | `artifacts`, with `observe` |
 | `screen.screenshot({ fullPage })`, `toHaveScreenshot({ fullPage })` | `artifacts` that can capture the whole page; an engine that cannot throws `UNSUPPORTED_CAPABILITY` |
 | every [`video` mode](/reference/config#recording) but `off`, from the config, a target, a test, or `--video` | `artifacts` |
+| `screen.stream.frames()` | `startFrames` and `stopFrames` |
+| `screen.stream.video()` | `startVideoStream` and `stopVideoStream`, or else `startFrames` and `stopFrames` |
 | `screen.navigate(url)`, `screen.back()` | the handle's [`navigate` and `back` hooks](#navigation) |
 | `app.open(options)` | `openApp(options, call)` |
 | `app.close()` | `closeApp` |
@@ -2368,6 +2376,139 @@ returns before the next start.
   `.json`, `.html`) and labels it `complete`.
 - Every other download keeps its bytes and carries
   `redaction: 'incomplete'`.
+
+### Live frames
+
+`startFrames` and `stopFrames` stream live, unmasked JPEG frames of the
+active screen to [`screen.stream.frames()`](/reference/screen#screen-stream-frames).
+Declare both or neither. Without them, `frames()` throws
+`UNSUPPORTED_CAPABILITY`.
+
+```ts
+export interface EngineFramesOptions {
+  readonly onFrame: (frame: EngineFrame) => void;
+  readonly maxFps?: number | undefined;
+  readonly maxLongSide?: number | undefined;
+  readonly onClear?: (() => void) | undefined;
+  readonly onError?: ((cause: unknown) => void) | undefined;
+}
+
+export interface EngineFrame {
+  readonly data: Uint8Array;
+  readonly mediaType: 'image/jpeg';
+  readonly width: number;
+  readonly height: number;
+  readonly scale?: number | undefined;
+  readonly timestamp: number;
+}
+```
+
+```ts
+async startFrames({ onFrame, maxLongSide }, call) {
+  await session.startScreencast({ maxLongSide, signal: call.signal }, (jpeg, info) =>
+    onFrame({ data: jpeg, mediaType: 'image/jpeg', width: info.width, height: info.height, scale: info.scale, timestamp: Date.now() }),
+  );
+},
+async stopFrames(call) {
+  await session.stopScreencast({ signal: call.signal });
+},
+```
+
+- The runner starts one capture per handle when the first reader reads,
+  shares it with every reader, and calls `stopFrames` once the last one
+  leaves or the session closes. It restarts the capture (`stopFrames`, then
+  `startFrames`) when a new reader asks for a higher rate or a larger size,
+  never narrower when one leaves.
+- `startFrames` resolves once the capture runs; `call` bounds the start only.
+  After a start that fails or times out, the runner calls `stopFrames`, so
+  stop a capture that started late too.
+- Call `onFrame` synchronously for each frame. It never throws and is never
+  awaited. Don't mutate or reuse `data` after pushing it. A frame of the
+  wrong shape is dropped.
+- `maxFps` is a ceiling; the runner paces each reader to its own rate on top.
+  Leave it unset to let the surface pick.
+- `maxLongSide` caps the longer image side in pixels; never upscale. A
+  capture shared with a running video may keep the video's size. Unset
+  keeps the surface's size.
+- Call `onClear` when the active screen closes or detaches on its own, so a
+  reader waits for a fresh frame instead of the gone screen's last one.
+- Call `onError` when a running capture fails for good after `startFrames`
+  resolved. The runner ends every reader with that error, then calls
+  `stopFrames`.
+- `scale` is image pixels per logical unit, `1` when omitted. `timestamp` is
+  when the surface showed the frame, in milliseconds since the Unix epoch.
+- Follow the active screen as tabs or windows change, and share one capture
+  with a running video when you can.
+- `stopFrames` resolves once no capture runs and no frame is pushed after
+  it. The runner calls it while the session closes, before `dispose`, and
+  retries one that failed.
+
+### Live video
+
+[`screen.stream.video()`](/reference/screen#screen-stream-video) streams
+live, unmasked H.264. An engine with only `startFrames` and `stopFrames`
+already supports it: core encodes those frames with `ffmpeg`. Declare
+`startVideoStream` and `stopVideoStream` (both or neither) when the
+platform has its own hardware or system encoder.
+
+```ts
+export interface EngineVideoStreamOptions {
+  readonly onChunk: (chunk: EngineVideoChunk) => void;
+  readonly codec: 'h264';
+  readonly maxFps?: number | undefined;
+  readonly maxLongSide?: number | undefined;
+  readonly bitrate?: number | undefined;
+  readonly keyframeIntervalMs?: number | undefined;
+  readonly onClear?: (() => void) | undefined;
+  readonly onError?: ((cause: unknown) => void) | undefined;
+}
+
+export interface EngineVideoChunk {
+  readonly type: 'key' | 'delta';
+  readonly data: Uint8Array;
+  readonly timestamp: number;
+  readonly config?: EngineVideoConfig | undefined;
+}
+
+export interface EngineVideoConfig {
+  readonly codec: string;
+  readonly description: Uint8Array;
+  readonly width: number;
+  readonly height: number;
+  readonly scale?: number | undefined;
+}
+```
+
+Most encoders write Annex-B (start codes before each NAL unit).
+`createAnnexBParser` from `e2e/engine` turns those bytes into the chunks
+`onChunk` takes, `config` included:
+
+```ts
+async startVideoStream({ onChunk, maxFps, bitrate, keyframeIntervalMs }, call) {
+  const parser = createAnnexBParser({ onChunk, scale: display.scale });
+  await encoder.start({ maxFps, bitrate, keyframeIntervalMs, signal: call.signal }, (bytes) => parser.push(bytes, Date.now()));
+},
+async stopVideoStream(call) {
+  await encoder.stop({ signal: call.signal });
+},
+```
+
+- The lifecycle matches `startFrames`: one stream per handle shared by
+  every reader, restarted when a new reader asks for more, stopped after a
+  start that fails or times out, and stopped while the session closes.
+- Call `onChunk` synchronously for each access unit in decode order. `data`
+  is AVCC (each NAL unit after a 4-byte big-endian length) without SPS or
+  PPS. Don't mutate or reuse it after pushing it.
+- Put `config` on the first `'key'` chunk and on any `'key'` chunk where
+  the codec string, `avcC` bytes, size, or scale change, never on a
+  `'delta'` chunk. A first keyframe without one fails the stream.
+- `codec` is the WebCodecs string (`avc1.` and the SPS profile, constraint,
+  and level bytes in hex), and `description` is the `avcC` record.
+- Honor `maxFps`, `maxLongSide` (never upscale), `bitrate`, and
+  `keyframeIntervalMs` when the encoder can; unset leaves each to the engine.
+- `onClear` and `onError` work as they do for live frames. After
+  `onClear`, readers wait for your next keyframe.
+- `stopVideoStream` resolves once no chunk is pushed after it.
 
 ### Extensions
 

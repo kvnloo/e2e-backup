@@ -55,7 +55,7 @@ pub fn screen_locked() -> Option<bool> {
 }
 
 /// The backing scale of the display a window is on: image pixels per point.
-fn scale_of(bounds: windows::Rect) -> f64 {
+pub(crate) fn scale_of(bounds: windows::Rect) -> f64 {
     let rect = CGRectRaw { x: bounds.x, y: bounds.y, width: bounds.width.max(1.0), height: bounds.height.max(1.0) };
     let mut display: u32 = 0;
     let mut count: u32 = 0;

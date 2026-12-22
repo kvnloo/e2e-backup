@@ -122,6 +122,14 @@ fn write_png(path: &str, width: u32, height: u32, rgba: &[u8]) -> Outcome<()> {
 /// Captures a window into a PNG file, cut to the frame it shows; answers the image's scale, which is 1: snapshots
 /// measure in the same physical pixels.
 pub fn screenshot(window: u32, path: &str, deadline: Instant) -> Outcome<f64> {
+    let (width, height, rgba) = capture(window, deadline, hang::Kind::Capture)?;
+    write_png(path, width, height, &rgba)?;
+    Ok(1.0)
+}
+
+/// A window's pixels, cut to the frame it shows, as RGBA: its width, its height, and the pixels, top row first. `kind`
+/// keeps a screenshot's wait on a window apart from a live stream's.
+pub(super) fn capture(window: u32, deadline: Instant, kind: hang::Kind) -> Outcome<(u32, u32, Vec<u8>)> {
     let hwnd = window_list::handle(window);
     if window == 0 || !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
         return Err(Failure::refused(codes::WINDOW_NOT_FOUND, format!("no window {window} is open")));
@@ -148,16 +156,14 @@ pub fn screenshot(window: u32, path: &str, deadline: Instant) -> Outcome<f64> {
     let (window, width, height) = (hwnd.0 as isize, outer.width as i32, outer.height as i32);
     let wait = deadline.saturating_duration_since(Instant::now());
     // The helper thread may start once the deadline has passed; the window is then not asked to draw.
-    let capture = match hang::bounded(hang::Kind::Capture, window, wait, move || {
+    let capture = match hang::bounded(kind, window, wait, move || {
         if Instant::now() >= deadline { Err(Failure::timeout("the capture")) } else { print(HWND(window as *mut _), width, height) }
     }) {
         hang::Bounded::Done(capture) => capture?,
         hang::Bounded::Busy => return Err(hang::unresponsive("an earlier capture of the window still waits for it to draw itself")),
         hang::Bounded::TimedOut => return Err(hang::unresponsive("the window did not draw itself for the capture in time")),
     };
-    let (width, height, rgba) = cut(&capture, outer, frame).ok_or_else(|| Failure::refused(codes::ACTION_FAILED, "the window moved while it was captured"))?;
-    write_png(path, width, height, &rgba)?;
-    Ok(1.0)
+    cut(&capture, outer, frame).ok_or_else(|| Failure::refused(codes::ACTION_FAILED, "the window moved while it was captured"))
 }
 
 #[cfg(test)]

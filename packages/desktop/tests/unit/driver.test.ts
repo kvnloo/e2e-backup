@@ -136,6 +136,8 @@ const NATIVE_FUNCTIONS = [
   'menuLevel',
   'menuClick',
   'screenshot',
+  'startFrameStream',
+  'stopFrameStream',
 ] as const satisfies readonly Exclude<keyof DesktopDriver, 'version'>[];
 type Missing = Exclude<Exclude<keyof DesktopDriver, 'version'>, (typeof NATIVE_FUNCTIONS)[number]>;
 true satisfies ([Missing] extends [never] ? true : Missing);

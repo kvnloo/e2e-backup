@@ -28,6 +28,25 @@ export const LIVE_PAGES: Record<string, PageRenderer> = {
     history.replaceState({}, '', '/moved');
   }, 50);
 </script>`,
+  '/animated': constant(`<!doctype html>
+<title>Animated</title>
+<canvas width="320" height="160"></canvas>
+<button>Pause</button>
+<output role="status" aria-label="State">running</output>
+<script>
+  const context = document.querySelector('canvas').getContext('2d');
+  let paused = false;
+  const draw = (time) => {
+    context.fillStyle = 'hsl(' + Math.floor(time / 4) % 360 + ' 80% 50%)';
+    context.fillRect(0, 0, 320, 160);
+    if (!paused) requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
+  document.querySelector('button').addEventListener('click', () => {
+    paused = true;
+    document.querySelector('output').textContent = 'paused';
+  });
+</script>`),
   '/ticking': constant(`<!doctype html>
 <title>Ticking</title>
 <h1>Ticking</h1>

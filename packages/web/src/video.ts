@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { Page } from 'playwright-core';
 import { EngineError, type VideoFile, type VideoSegment } from '@e2e-dev/core/engine';
 import type { WebScreencastOptions } from './options.ts';
+import { screencastOf } from './screencast.ts';
 import { currentViewport, message } from './support.ts';
 
 export interface AttemptVideo {
@@ -84,11 +85,11 @@ export class VideoRecorder implements AttemptVideo {
     const size = this.options.size ?? await currentViewport(page);
     let framedOnce: () => void = () => undefined;
     const framed = new Promise<void>((resolve) => (framedOnce = resolve));
-    await page.screencast.start({
+    await screencastOf(page).record({
       path: absolute,
       size: { width: size.width, height: size.height },
-      ...(quality === undefined ? {} : { quality }),
-      onFrame: () => framedOnce(),
+      quality,
+      frame: () => framedOnce(),
     });
     this.current = { page, relative, absolute, startedAt: new Date().toISOString(), framed };
   }
@@ -99,7 +100,7 @@ export class VideoRecorder implements AttemptVideo {
     this.current = null;
     if (!closed) await waitForFrame(segment, FIRST_FRAME_WAIT_MS);
     try {
-      await segment.page.screencast.stop();
+      await screencastOf(segment.page).unrecord();
     } catch (cause) {
       if (!existsSync(segment.absolute)) {
         if (closed) return;

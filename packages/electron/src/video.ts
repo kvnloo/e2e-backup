@@ -1,23 +1,16 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { EngineError } from '@e2e-dev/core/engine';
+import { EngineError, type ViewportSize } from '@e2e-dev/core/engine';
 import { answerWithin } from './budget.ts';
 import type { PageTarget } from './page.ts';
 
 const FPS = 25;
-const JPEG_QUALITY = 90;
 const FRAME_GRACE_MS = 1_000;
 const CLOSE_TIMEOUT_MS = 10_000;
 const STDERR_TAIL = 2_000;
-const LAST_SCREEN_MS = 2_000;
 const SWITCH_WAIT_MS = 2_000;
 const STOP_SCREENCAST_MS = 2_000;
-
-interface Size {
-  readonly width: number;
-  readonly height: number;
-}
 
 export interface RecordedVideo {
   readonly file: string;
@@ -66,27 +59,23 @@ export class Recorder {
       this.encoder = new FrameEncoder(this.ffmpeg, size, this.absolute);
     }
     const encoder = this.encoder;
-    const off = session.on('Page.screencastFrame', (frame) => {
-      const taken = this.allowed(page) ? encoder.frame(Buffer.from(frame.data, 'base64')) : Promise.resolve();
-      void taken.then(() => session.send('Page.screencastFrameAck', { sessionId: frame.sessionId })).catch(() => undefined);
+    const screencast = page.screencast.subscribe('recording', {
+      size: encoder.size,
+      allowed: this.allowed,
+      consume: (jpeg) => encoder.frame(jpeg),
     });
-    page.setRecording(true);
-    this.source = {
+    const source: Source = {
       page,
       stop: async () => {
-        off();
-        const stopped = session.send('Page.stopScreencast');
-        page.setRecording(false);
-        await answerWithin(stopped, STOP_SCREENCAST_MS);
+        await answerWithin(screencast.stop(), STOP_SCREENCAST_MS);
       },
     };
-    const source = this.source;
+    this.source = source;
     try {
-      await session.send('Page.startScreencast', { format: 'jpeg', quality: JPEG_QUALITY, maxWidth: encoder.size.width, maxHeight: encoder.size.height });
+      await screencast.ready;
     } catch {
-      off();
-      page.setRecording(false);
-      this.source = undefined;
+      await source.stop();
+      if (this.source === source) this.source = undefined;
       return;
     }
     if (this.stopped && this.source !== source) {
@@ -132,11 +121,9 @@ export class Recorder {
 
   async snap(): Promise<void> {
     const { source, encoder } = this;
-    if (source === undefined || encoder === undefined || source.page.isClosed() || !this.allowed(source.page)) return;
-    const { generation } = source.page;
-    const screen = await answerWithin(source.page.session.send('Page.captureScreenshot', { format: 'jpeg', quality: JPEG_QUALITY }), LAST_SCREEN_MS);
-    if (screen === undefined || source.page.generation !== generation || !this.allowed(source.page)) return;
-    await encoder.frame(Buffer.from(screen.data, 'base64'));
+    if (source === undefined || encoder === undefined) return;
+    const jpeg = await source.page.screencast.snapshot(this.allowed);
+    if (jpeg !== undefined && this.source === source) await encoder.frame(jpeg);
   }
 
   async abandon(): Promise<void> {
@@ -161,7 +148,7 @@ class FrameEncoder {
 
   constructor(
     ffmpeg: string,
-    readonly size: Size,
+    readonly size: ViewportSize,
     private readonly output: string,
   ) {
     const { width, height } = size;

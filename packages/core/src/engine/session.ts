@@ -11,6 +11,7 @@ import { baseMediaType, writeBlob } from '../internal/blob.ts';
 import { requireKey } from '../internal/keys.ts';
 import { isFileBase, leftFileApp, normalizeBaseUrl, type NormalizedBaseUrl } from '../internal/urls.ts';
 import { pollDelay, sleep, withAbort } from '../internal/time.ts';
+import { frameEncoder } from '../run/h264-encoder.ts';
 import { pixelsProvenMasked, registerProviderKeys } from '../run/secrecy.ts';
 import { screenPixels } from './screen-pixels.ts';
 import type {
@@ -29,6 +30,8 @@ import type {
   VideoSegment,
 } from './index.ts';
 import { FIRST_SCREEN, type EngineCall } from './contract.ts';
+import { createFrameCapture } from './frame-route.ts';
+import { createVideoCapture } from './video-route.ts';
 import { MAX_UNSETTLED, PendingErrors } from './pending-errors.ts';
 import { checkExtension, checkIntersection, checkStorage, handleShapeProblem, withScreenSteps } from './results.ts';
 import { acceptLogEvent, appLogEntry, logEventEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, normalizeNetworkEvent, redactHeardEvent, tell, type LogEvent } from './session-routes.ts';
@@ -251,10 +254,10 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       what: string,
       receiver: (current: EngineSessionHandle) => Owner | undefined,
       member: (owner: Owner) => ((...args: [...A, EngineCall]) => Promise<R>) | undefined,
-      { steps = true, read, bound = false }: { steps?: boolean; bound?: boolean; read?: (result: R) => Promise<R> } = {},
+      { steps = true, read, bound = false, afterClose = false }: { steps?: boolean; bound?: boolean; afterClose?: boolean; read?: (result: R) => Promise<R> } = {},
     ) =>
     async (operation: SessionCall, ...args: A): Promise<R> => {
-      const owner = receiver(requireHandle());
+      const owner = receiver(afterClose && handle !== undefined ? handle : requireHandle());
       if (owner === undefined) return unsupported(what);
       const invoke = member(owner);
       if (invoke === undefined) return unsupported(what);
@@ -322,7 +325,26 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const resetRaw = guard('app state reset', onHandle, (h) => h.reset);
   const screenUrlRaw = guard('screen URL', (h) => h.screens, (screens) => screens.url, { bound: true });
   const dismissRaw = guard('keyboard dismissal', (h) => h.keyboard, (keyboard) => keyboard.dismiss);
+  const startFramesRaw = guard('live frames', onHandle, (h) => h.startFrames, { steps: false, bound: true });
+  const stopFramesRaw = guard('stopping live frames', onHandle, (h) => h.stopFrames, { steps: false, bound: true, afterClose: true });
+  const startVideoStreamRaw = guard('live video', onHandle, (h) => h.startVideoStream, { steps: false, bound: true });
+  const stopVideoStreamRaw = guard('stopping live video', onHandle, (h) => h.stopVideoStream, { steps: false, bound: true, afterClose: true });
   /* oxlint-enable typescript/unbound-method */
+  const frames = createFrameCapture({
+    supported: () => declared.streamFrames,
+    start: (framesOptions, call) => startFramesRaw(call, framesOptions),
+    stop: (call) => stopFramesRaw(call),
+  });
+  const encoder = frameEncoder(frames.route);
+  const video = createVideoCapture({
+    supported: () => declared.streamVideo || declared.streamFrames,
+    start: (videoOptions, call) => (declared.streamVideo ? startVideoStreamRaw(call, videoOptions) : encoder.start(videoOptions, call)),
+    stop: (call) => (declared.streamVideo ? stopVideoStreamRaw(call) : encoder.stop(call)),
+  });
+  const clearLive = (): void => {
+    frames.clear();
+    video.clear();
+  };
 
   const readFacts = async (signal: AbortSignal): Promise<void> => {
     if (handle?.info === undefined || ended) return;
@@ -366,17 +388,40 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       return handle?.openApp !== undefined;
     },
     open: openAppRaw,
-    close: closeAppRaw,
+    async close(operation) {
+      clearLive();
+      try {
+        await closeAppRaw(operation);
+      } finally {
+        clearLive();
+      }
+    },
     navigate: (url, operation, extra) => navigateRaw(operation, extra === undefined ? { url } : { url, options: extra }),
     back: backRaw,
     resize: (size, operation) => resizeRaw(operation, size),
     async switchTab(index, operation) {
       const startedMs = Date.now();
       const { id } = await screenAt(index, operation);
+      clearLive();
       await focusScreenRaw(leftSince(operation, startedMs), { id });
+      clearLive();
     },
-    closeTab,
-    reset: resetRaw,
+    async closeTab(index, operation) {
+      clearLive();
+      try {
+        await closeTab(index, operation);
+      } finally {
+        clearLive();
+      }
+    },
+    async reset(operation) {
+      clearLive();
+      try {
+        await resetRaw(operation);
+      } finally {
+        clearLive();
+      }
+    },
   };
 
   let screenshots = 0;
@@ -455,7 +500,15 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     const current = handle;
     const { call, done } = engineCall(operation);
     let unkept: { readonly failure: unknown } | undefined;
+    let unstopped: { readonly failure: unknown } | undefined;
     try {
+      for (const live of [video, frames]) {
+        try {
+          await live.shutdown(call);
+        } catch (cause) {
+          unstopped ??= { failure: cause };
+        }
+      }
       try {
         await raceAbort(downloads.settled(), call.signal, 'keeping the session\'s downloads');
       } catch (cause) {
@@ -470,6 +523,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       done();
     }
     if (unkept !== undefined) throw unkept.failure;
+    if (unstopped !== undefined) throw unstopped.failure;
   };
 
   const pushScreen = (snapshot: EngineSnapshot): void => {
@@ -570,7 +624,14 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   const captureState = (operation: EngineCall): Promise<EngineStorageData> => storageGetRaw(operation);
-  const restoreState = (state: EngineStorageData, operation: SessionCall): Promise<void> => storageSetRaw(operation, state);
+  const restoreState = async (state: EngineStorageData, operation: SessionCall): Promise<void> => {
+    clearLive();
+    try {
+      await storageSetRaw(operation, state);
+    } finally {
+      clearLive();
+    }
+  };
 
   const session: TargetSession = {
     get baseUrl() { return declared.baseUrl; },
@@ -612,6 +673,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     },
     environment,
     downloads,
+    frameStream: frames.route,
+    videoStream: video.route,
     throwPending: () => pending.throwFirst(),
     verify: (operation, run) => pending.step(operation, run, true),
     get captureState() {
@@ -743,9 +806,18 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         return handle?.screens?.open !== undefined;
       },
       list: listWindows,
-      focus: (id, operation) => focusScreenRaw(operation, { id }),
+      async focus(id, operation) {
+        clearLive();
+        await focusScreenRaw(operation, { id });
+        clearLive();
+      },
       async close(id, operation) {
-        await closeScreenRaw(operation, { id });
+        clearLive();
+        try {
+          await closeScreenRaw(operation, { id });
+        } finally {
+          clearLive();
+        }
         memories.delete(id);
       },
       open: async (operation) => checkScreen(await openScreenRaw(operation)),
@@ -853,9 +925,11 @@ interface Declared {
   readonly actions: ReadonlySet<LocatorActionKind>;
   readonly pointerActions: ReadonlySet<PointerActionKind>;
   readonly video: boolean;
+  readonly streamFrames: boolean;
+  readonly streamVideo: boolean;
 }
 
-const NOTHING_DECLARED: Declared = { baseUrl: undefined, fileApp: true, hasObserve: false, verbs: new Set(), actions: new Set(), pointerActions: new Set(), video: false };
+const NOTHING_DECLARED: Declared = { baseUrl: undefined, fileApp: true, hasObserve: false, verbs: new Set(), actions: new Set(), pointerActions: new Set(), video: false, streamFrames: false, streamVideo: false };
 
 function declaredOf(handle: EngineSessionHandle, engineName: string): Declared {
   const { baseUrl } = handle;
@@ -878,6 +952,8 @@ function declaredOf(handle: EngineSessionHandle, engineName: string): Declared {
     actions: new Set(handle.actions?.kinds ?? []),
     pointerActions: new Set(handle.pointerActions?.kinds ?? []),
     video: handle.artifacts?.startVideo !== undefined && handle.artifacts.stopVideo !== undefined,
+    streamFrames: handle.startFrames !== undefined && handle.stopFrames !== undefined,
+    streamVideo: handle.startVideoStream !== undefined && handle.stopVideoStream !== undefined,
   };
 }
 

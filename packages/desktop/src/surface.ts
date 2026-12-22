@@ -11,6 +11,7 @@ import {
   type EngineDoctorCheck,
   type EngineDoctorOptions,
   type EngineEvent,
+  type EngineFramesOptions,
   type EngineObserveOptions,
   type EngineNoticeEvent,
   type EngineLaunchOptions,
@@ -36,6 +37,7 @@ import { QUIT, STATUS_ITEMS_UNREAD, windowReadable } from './launch-wait.ts';
 import { ancestors, bounded, holds, pressable, sameNode, sameRects, wholeInReadWithItemsOutOfView } from './node-checks.ts';
 import { ROOT_ID, projectSnapshot, withStatusItems, type NodeBinding, type ProjectOptions, type ProjectedScreen, type RawSnapshot, type Rect } from './nodes.ts';
 import type { DesktopPlatform, ResolvedDesktopOptions } from './options.ts';
+import { FrameStream, type StreamWindow } from './frame-stream.ts';
 import { describeCapture, windowPng } from './png.ts';
 import { AppProcess, NOT_SENT, type LaunchTarget } from './app-process.ts';
 import { OpenWindows, PointWindows, UNKNOWN_SHEET, UNREADABLE, byPreference, closedWindow, lockedScreen, pointIn, sheetChange, sheetKey, type CallWindow, type WindowListing } from './windows.ts';
@@ -51,6 +53,8 @@ const MAX_BINDINGS = 4096;
 const STATUS_ITEMS = 'status-items';
 
 const NO_WINDOW_CODES = new Set(['APP_NOT_FOUND', 'WINDOW_NOT_FOUND']);
+
+const FRAMES_STOP_MS = 5_000;
 
 const QUIT_CEILING_MS = 30_000;
 
@@ -170,6 +174,7 @@ export class DesktopSurface {
   private appEnv: Readonly<Record<string, string>> = {};
   private notice: (line: string) => void = () => undefined;
   private clipboardHolder: number | undefined;
+  private frames: FrameStream | undefined;
 
   get driverVersion(): string {
     return this.loadedDriverVersion;
@@ -239,6 +244,7 @@ export class DesktopSurface {
     this.forget();
     this.closing += 1;
     try {
+      await this.stopFramesQuietly(signal, timeoutMs);
       await this.releaseClipboard(signal, timeoutMs);
       await this.appProcess.quit(signal, timeoutMs);
     } finally {
@@ -249,6 +255,7 @@ export class DesktopSurface {
   async dispose(signal: AbortSignal, timeoutMs = QUIT_CEILING_MS): Promise<void> {
     let quit = false;
     try {
+      await this.stopFramesQuietly(signal, timeoutMs);
       await this.releaseClipboard(signal, timeoutMs);
       await this.appProcess.quit(signal, timeoutMs);
       quit = true;
@@ -311,6 +318,7 @@ export class DesktopSurface {
       if (!restart && this.opened && pid !== undefined && await this.appProcess.running(pid)) return;
       await this.launchFresh(operation);
       this.opened = true;
+      this.frames?.refresh();
     }, operation.signal);
   }
 
@@ -388,6 +396,7 @@ export class DesktopSurface {
     if (!windows.some((window) => window.id === id)) throw notActionable('the window has closed; context.screens() lists the open ones');
     this.chosenWindow = id;
     this.points.forgetActive();
+    this.frames?.refresh(id);
   }
 
   async closeWindow(id: string, operation: EngineCall): Promise<void> {
@@ -445,11 +454,49 @@ export class DesktopSurface {
   }
 
   async closeApp(signal: AbortSignal, timeoutMs: number): Promise<void> {
-    await this.appProcess.quitLaunched(
-      signal,
-      timeoutMs,
-      () => unsupported(`${this.appProcess.appName ?? 'the app'} is a copy the user started, which the session attached to; the engine never quits it. Ask the user to quit it`),
-    );
+    try {
+      await this.appProcess.quitLaunched(
+        signal,
+        timeoutMs,
+        () => unsupported(`${this.appProcess.appName ?? 'the app'} is a copy the user started, which the session attached to; the engine never quits it. Ask the user to quit it`),
+      );
+    } finally {
+      this.frames?.refresh();
+    }
+  }
+
+  async startFrames(options: EngineFramesOptions, context: EngineCall): Promise<void> {
+    if (this.frames !== undefined) await this.stopFrames(context);
+    const frames = new FrameStream({ driver: () => this.driver, window: (operation) => this.streamWindow(operation) }, options);
+    this.frames = frames;
+    await frames.start(withDeadline(context));
+  }
+
+  async stopFrames(context: Pick<EngineCall, 'signal' | 'timeoutMs'>): Promise<void> {
+    const frames = this.frames;
+    if (frames === undefined) return;
+    await frames.stop(context);
+    if (this.frames === frames) this.frames = undefined;
+  }
+
+  private async stopFramesQuietly(signal: AbortSignal, timeoutMs: number): Promise<void> {
+    await this.stopFrames({ signal, timeoutMs: Math.min(timeoutMs, FRAMES_STOP_MS) }).catch(() => undefined);
+  }
+
+  private async streamWindow(operation: Pick<EngineCall, 'signal' | 'timeoutMs'>): Promise<StreamWindow | undefined> {
+    const { pid } = this.appProcess;
+    if (pid === undefined || this.driver === undefined || !(await this.appProcess.running(pid))) return undefined;
+    let listed: readonly RawWindow[];
+    try {
+      listed = await this.read('list windows', operation, (driver) => driver.listWindows(pid));
+    } catch (cause) {
+      if (cause instanceof DriverFailure && NO_WINDOW_CODES.has(cause.code)) return undefined;
+      throw cause;
+    }
+    const own = listed.filter((window) => window.pid === undefined || window.pid === pid);
+    const chosen = this.chosenWindow === undefined ? undefined : own.find((window) => window.id === this.chosenWindow);
+    const window = chosen ?? byPreference(own)[0];
+    return window === undefined ? undefined : { id: window.id, width: window.bounds?.width, height: window.bounds?.height };
   }
 
   private forget(): void {

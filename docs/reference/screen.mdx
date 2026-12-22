@@ -474,6 +474,8 @@ screen read or action before that, and after `app.close()`, fails with
 | [`screen.screenshot`](#screen-screenshot) | `Promise<string>` |
 | [`screen.startRecording`](#screen-startrecording) | `Promise<void>` |
 | [`screen.stopRecording`](#screen-stoprecording) | `Promise<readonly [RecordedVideo, ...RecordedVideo[]]>` |
+| [`screen.stream.frames`](#screen-stream-frames) | `ReadableStream<ScreenFrame>` |
+| [`screen.stream.video`](#screen-stream-video) | `ReadableStream<ScreenVideoChunk>` |
 
 #### `screen.navigate`
 
@@ -620,6 +622,135 @@ if ('path' in video) console.log(video.path);
 | --- | --- |
 | `INVALID_ARGUMENT` | No recording is running. |
 | `ACTION_FAILED` | Nothing was shown while recording. |
+
+#### `screen.stream.frames`
+
+Streams live JPEG frames of the active screen as a Web `ReadableStream`, for
+a live viewer beside the test. Like a recording, it
+follows the active tab or window.
+
+```ts
+const frames = screen.stream.frames({ maxFps: 15, maxLongSide: 960 }); // default: the engine's rate and size
+for await (const frame of frames) {
+  viewer.send(frame.data);
+  if (viewer.closed) break; // stops this stream
+}
+```
+
+| Option | Type | Default |
+| --- | --- | --- |
+| `maxFps` | `number` | - |
+| `maxLongSide` | `number` | - |
+| `signal` | `AbortSignal` | - |
+
+- `maxFps` caps the frames this stream gets per second.
+- `maxLongSide` caps the longer image side in pixels and never upscales.
+  It's a request: a running video recording may keep its own size, and
+  streams read at once share the largest size any of them asks for.
+- `signal` stops the stream from outside the loop. Aborting it errors the
+  stream with the signal's reason; `break` ends it quietly.
+- The stream is pull-based. A slow reader gets the newest frame and skips
+  the ones it missed instead of reading a stale backlog.
+- Capture starts on the first read, and every stream closes when the test
+  attempt ends. Call `frames()` once per reader instead of `tee()`.
+- Reading frames is never a step: it changes no trace or replay,
+  and it runs beside `screen.startRecording()` and the test's video.
+- Frames are unmasked, like video. See
+  [where redaction stops](/reference/security#where-redaction-stops).
+
+Each `ScreenFrame` has:
+
+| Field | Description |
+| --- | --- |
+| `data` | The JPEG bytes, a `Uint8Array` of the stream's own. |
+| `mediaType` | `'image/jpeg'`. |
+| `width`, `height` | The image size in pixels. |
+| `scale` | Image pixels per logical pixel, the unit [`screen.tapAt`](#screen-tapat) takes. |
+| `timestamp` | When the screen showed the frame, in milliseconds since the Unix epoch. |
+| `redaction` | Always `'incomplete'`. |
+
+| Throws | When |
+| --- | --- |
+| `UNSUPPORTED_CAPABILITY` | The engine doesn't stream live frames. Thrown synchronously by `frames()`. |
+| `INVALID_ARGUMENT` | An unknown option, a `maxFps` that isn't a number above 0, a `maxLongSide` that isn't a whole number above 0, or a `signal` that isn't an `AbortSignal`. |
+
+#### `screen.stream.video`
+
+Streams live H.264 video of the active screen as a Web `ReadableStream` of
+encoded chunks. It costs far less bandwidth than JPEG frames, and a browser
+viewer can decode the chunks with WebCodecs as they arrive.
+
+```ts
+for await (const chunk of screen.stream.video({ codec: 'h264', maxFps: 15 })) {
+  viewer.send(chunk);
+  if (viewer.closed) break; // stops this stream
+}
+```
+
+On the viewer's side, configure a `VideoDecoder` from the chunk that carries
+`config` and decode the rest:
+
+```ts
+if (chunk.config) decoder.configure({ codec: chunk.config.codec, description: chunk.config.description });
+decoder.decode(new EncodedVideoChunk({ type: chunk.type, timestamp: chunk.timestamp * 1000, data: chunk.data }));
+```
+
+| Option | Type | Default |
+| --- | --- | --- |
+| `codec` | `'h264'` | required |
+| `maxFps` | `number` | `15` |
+| `maxLongSide` | `number` | - |
+| `bitrate` | `number` | `1_500_000` |
+| `keyframeIntervalMs` | `number` | `2_000` |
+| `signal` | `AbortSignal` | - |
+
+- `codec` is required, and `'h264'` is the only one for now.
+- `maxFps` caps the encoded frames per second, `bitrate` is the target in
+  bits per second, and `keyframeIntervalMs` is the longest gap between
+  keyframes. The defaults are the built-in encoder's; an engine with its
+  own encoder may pick others. A device encoder, such as local Android's,
+  may ignore `maxFps` and `keyframeIntervalMs`.
+- `maxLongSide` caps the longer image side in pixels and never upscales.
+- Streams read at once share one encoding: the highest rate, size, and
+  bitrate, and the shortest keyframe interval any of them asks for.
+- `signal` stops the stream from outside the loop, like it does for
+  [`frames()`](#screen-stream-frames).
+- Every stream starts on a `'key'` chunk with `config`, so a decoder can
+  start right away. A reader that falls behind skips ahead to the next
+  keyframe instead of reading a stale backlog, so decoding never breaks.
+- Capture starts on the first read, and every stream closes when the test
+  attempt ends. Call `video()` once per reader instead of `tee()`.
+- Reading video is never a step, and it runs beside
+  `screen.startRecording()` and the test's video.
+- Video is unmasked, like a recording. See
+  [where redaction stops](/reference/security#where-redaction-stops).
+- The built-in encoder runs `ffmpeg` built with libx264, from
+  `E2E_FFMPEG_PATH` or `PATH`.
+
+Each `ScreenVideoChunk` has:
+
+| Field | Description |
+| --- | --- |
+| `type` | `'key'` or `'delta'`. |
+| `data` | One encoded frame in AVCC form (each NAL unit after a 4-byte length), a `Uint8Array` of the stream's own. |
+| `timestamp` | When the screen showed the frame, in milliseconds since the Unix epoch. WebCodecs takes microseconds. |
+| `config` | A `ScreenVideoConfig`, on the first chunk and on any keyframe where the encoding changes, such as after a resize. |
+| `redaction` | Always `'incomplete'`. |
+
+Each `ScreenVideoConfig` has:
+
+| Field | Description |
+| --- | --- |
+| `codec` | The WebCodecs codec string, such as `'avc1.42C01F'`. |
+| `description` | The `avcC` bytes `VideoDecoder.configure()` takes as `description`. |
+| `width`, `height` | The encoded image size in pixels. |
+| `scale` | Image pixels per logical pixel, the unit [`screen.tapAt`](#screen-tapat) takes. |
+
+| Throws | When |
+| --- | --- |
+| `UNSUPPORTED_CAPABILITY` | The engine streams neither live video nor live frames. Thrown synchronously by `video()`. |
+| `UNSUPPORTED_CAPABILITY` | The built-in encoder finds no `ffmpeg` built with libx264. The stream fails with it on the first read. |
+| `INVALID_ARGUMENT` | No options object, a `codec` other than `'h264'`, an unknown option, a `maxFps` that isn't a number above 0, a `maxLongSide`, `bitrate`, or `keyframeIntervalMs` that isn't a whole number above 0, or a `signal` that isn't an `AbortSignal`. |
 
 </Fold>
 
