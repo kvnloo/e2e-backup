@@ -339,6 +339,12 @@ function argument(value: unknown): Protocol.Runtime.CallArgument {
   return { value };
 }
 
+function drawnUpright(border: readonly number[]): boolean {
+  const [x1 = Number.NaN, y1 = Number.NaN, x2 = Number.NaN, y2 = Number.NaN, x3 = Number.NaN, y3 = Number.NaN, x4 = Number.NaN, y4 = Number.NaN] = border;
+  const near = (value: number): boolean => Math.abs(value) < 0.01;
+  return near(y2 - y1) && near(x4 - x1) && near(x3 - x2 - x4 + x1) && near(y3 - y2 - y4 + y1) && x2 > x1 && y4 > y1;
+}
+
 type FontFamilies = Protocol.Page.SetFontFamiliesRequest;
 
 const PLATFORM_FONTS: Readonly<Record<'linux' | 'mac' | 'win', FontFamilies>> = {
@@ -1164,14 +1170,11 @@ export class CdpPage {
         if (cause instanceof ProtocolError && /Could not compute box model/i.test(cause.message)) return null;
         throw cause;
       });
-      const laid = await this.callOn<{ left: number; top: number; width: number }>(frameId, result.objectId, 'function () { const { left, top, width } = this.getBoundingClientRect(); return { left, top, width }; }');
-      if (drawn === null || laid.width <= 0) return [];
-      const xs = drawn.model.border.filter((_, index) => index % 2 === 0);
-      const ys = drawn.model.border.filter((_, index) => index % 2 === 1);
-      const left = Math.min(...xs);
-      const top = Math.min(...ys);
-      const scale = (Math.max(...xs) - left) / laid.width;
-      if (!(scale > 0)) return [];
+      const laid = await this.callOn<{ left: number; top: number; width: number; height: number }>(frameId, result.objectId, 'function () { const { left, top, width, height } = this.getBoundingClientRect(); return { left, top, width, height }; }');
+      if (drawn === null || laid.width <= 0 || laid.height <= 0 || !drawnUpright(drawn.model.border)) return [];
+      const [left = Number.NaN, top = Number.NaN, right = Number.NaN, , , bottom = Number.NaN] = drawn.model.border;
+      const scale = (right - left) / laid.width;
+      if (!(scale > 0) || Math.abs((bottom - top) / laid.height - scale) > scale * 0.01) return [];
       return quads.map((quad) => quad.map((value, index) => index % 2 === 0 ? laid.left + (value - left) / scale : laid.top + (value - top) / scale));
     } finally {
       this.releaseGroup(frameId, objectGroup);
@@ -1183,10 +1186,7 @@ export class CdpPage {
       if (cause instanceof ProtocolError && /Could not compute box model/i.test(cause.message)) return null;
       throw cause;
     });
-    if (answer === null) return false;
-    const [x1 = Number.NaN, y1 = Number.NaN, x2 = Number.NaN, y2 = Number.NaN, x3 = Number.NaN, y3 = Number.NaN, x4 = Number.NaN, y4 = Number.NaN] = answer.model.border;
-    const near = (value: number): boolean => Math.abs(value) < 0.01;
-    return near(y2 - y1) && near(x4 - x1) && near(x3 - x2 - x4 + x1) && near(y3 - y2 - y4 + y1) && x2 > x1 && y4 > y1;
+    return answer !== null && drawnUpright(answer.model.border);
   }
 
   async checkFrameAncestors(frameId: string, inert = true): Promise<Readiness> {
