@@ -695,6 +695,28 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return !drawsChild && styleOf(el)?.getPropertyValue('content-visibility') === 'auto';
   });
 
+  const isBlockLevel = (style: CSSStyleDeclaration): boolean =>
+    !isInlineLevel(style) && (!style.display.startsWith('table-') || style.display === 'table-caption');
+
+  const nextBoxOf = (node: Element): string | undefined => {
+    for (let next = nextSiblingOf(node); next !== null; next = nextSiblingOf(next)) {
+      if (next.nodeType === 3) {
+        if ((next as Text).data.trim() === '') continue;
+        return undefined;
+      }
+      if (next instanceof Element && !isUnrendered(next)) return styleOf(next)?.display;
+    }
+    return undefined;
+  };
+
+  const TABLE_ROW_GROUP = /^table-(row|header|footer)-group$/;
+
+  const precedesRow = (row: Element): boolean => {
+    if (nextBoxOf(row) === 'table-row') return true;
+    const group = parentElOf(row);
+    return group !== null && TABLE_ROW_GROUP.test(styleOf(group)?.display ?? '') && TABLE_ROW_GROUP.test(nextBoxOf(group) ?? '');
+  };
+
   const edgeBreakOf = (node: Node, last: boolean): boolean | null => {
     if (node.nodeType === 3) {
       const parent = parentElOf(node);
@@ -704,7 +726,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const style = styleOf(node);
     if (style === undefined || skipsContents(node, style)) return null;
     if (localOf(node) === 'br') return style.visibility === 'visible' ? false : null;
-    if (!isInlineLevel(style) && style.visibility === 'visible') return true;
+    if (isBlockLevel(style) && style.visibility === 'visible') return true;
     const children = Array.from(childNodesOf(node));
     if (last) children.reverse();
     for (const child of children) {
@@ -751,9 +773,11 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       }
       const inner = walkedTextOf(node);
       shadow ||= inner.shadow;
-      const block = !isInlineLevel(style) && style.visibility === 'visible' && !skipsContents(node, style);
+      const block = isBlockLevel(style) && style.visibility === 'visible' && !skipsContents(node, style);
       if (block || (!inner.shadow && edgeBreakOf(node, false))) text += '\n';
       add(inner.text);
+      if (style.display === 'table-cell' && nextBoxOf(node) === 'table-cell') text += '\t';
+      if (style.display === 'table-row' && precedesRow(node)) text += '\n';
       if (block || (!inner.shadow && edgeBreakOf(node, true))) text += '\n';
     };
     childNodesOf(el).forEach(read);
