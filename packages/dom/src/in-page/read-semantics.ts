@@ -569,10 +569,10 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return text;
   };
 
-  const holdsOpenShadow = memoized((el: Element): boolean => {
-    if (openShadowOf(el) !== null) return true;
+  const holdsWalkedText = memoized((el: Element): boolean => {
+    if (openShadowOf(el) !== null || dropsOptionText(el)) return true;
     for (let child = firstElChild(el); child !== null; child = nextElSibling(child)) {
-      if (holdsOpenShadow(child)) return true;
+      if (holdsWalkedText(child)) return true;
     }
     return false;
   });
@@ -599,6 +599,11 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     layOutSkippedContent();
     return rawInnerText !== undefined ? (rawInnerText.call(el) as string) : el.innerText;
   };
+
+  const optionTextOf = (el: HTMLSelectElement): string => Array.from(el.options, (option) => option.text).filter((text) => text !== '').join('\n');
+
+  const dropsOptionText = memoized((el: Element): boolean =>
+    el instanceof HTMLSelectElement && !isUnrendered(el) && textOf(el) === '' && optionTextOf(el) !== '');
 
   const wordSegmenters = new Map<string | undefined, Intl.Segmenter | null>();
   const wordSegmenterOf = (lang: string | undefined): Intl.Segmenter | null => {
@@ -695,8 +700,9 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
 
   const walkedTextOf = memoized((el: Element): { readonly text: string; readonly shadow: boolean } => {
     if (!(el instanceof HTMLElement) || isUnrendered(el)) return { text: textOf(el), shadow: false };
+    if (dropsOptionText(el)) return { text: optionTextOf(el as HTMLSelectElement), shadow: true };
     const skipped = isInSkippedAutoContent(el) || holdsSkippedAutoContent(el);
-    if (!skipped && !holdsOpenShadow(el)) return { text: textOf(el), shadow: false };
+    if (!skipped && !holdsWalkedText(el)) return { text: textOf(el), shadow: false };
     layOutSkippedContent();
     let text = '';
     let shadow = false;
@@ -730,7 +736,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       }
       const inner = walkedTextOf(node);
       shadow ||= inner.shadow;
-      const block = !isInlineLevel(style);
+      const block = !isInlineLevel(style) || localOf(node) === 'select';
       if (block) text += '\n';
       add(inner.text);
       if (block) text += '\n';

@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { firefox } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EngineCall, LocatorExpression } from '@e2e-dev/core/engine';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
@@ -12,6 +14,8 @@ const PAGE = `
   <p data-testid="separated">Shared by<x-gap></x-gap><span>Mina</span></p>
   <p data-testid="wrapped" style="width: 60px"><a>Terms</a> <a>Policy</a> <shipping-cost></shipping-cost></p>
   <p data-testid="tight">Save<x-gap style="display: inline-block"><i></i></x-gap>All</p>
+  <label data-testid="plan">Plan<select><option>Standard</option></select> <shipping-cost></shipping-cost></label>
+  <label data-testid="plain-plan">Plan<select><option>Standard</option></select></label>
   <button data-testid="save" style="text-transform: uppercase">Save<br>all <x-icon></x-icon></button>
   <button data-testid="localized" lang="ja" style="text-transform: capitalize">日本語help don't _id «&#x202f;bonjour&#x202f;» <span>ab_</span>test <span>日本語</span>help <x-icon></x-icon></button>
   <drop-down data-testid="menu"><div>Delete item</div></drop-down>
@@ -83,6 +87,7 @@ describe('text an open shadow root renders', () => {
     expect(await texts(byTestId('separated'))).toEqual(['Shared by Mina']);
     expect(await texts(byTestId('tight'))).toEqual(['SaveAll']);
     expect(await texts(byTestId('wrapped'))).toEqual(['Terms Policy $4.00']);
+    expect(await texts(byTestId('plan'))).toEqual(['Plan Standard $4.00']);
   });
 
   it('keeps reading an element around a host as innerText does: its case, its line breaks, and no slot the root hides', async () => {
@@ -115,5 +120,35 @@ describe('text an open shadow root renders', () => {
     expect(await texts(byTestId('total', '$5.00'))).toEqual(['Total: $5.00']);
     expect(await texts(byTestId('closed'))).toEqual(['']);
     expect(await texts(byTestId('closed', 'Closed total'))).toEqual([]);
+  });
+});
+
+describe.skipIf(!existsSync(firefox.executablePath()))('the options of a select, in Firefox', () => {
+  let app: FixtureApp;
+  let worker: AnyWorker | undefined;
+  let opened: OpenedHandle | undefined;
+  let handle: AnySurface;
+  const op = operation();
+  const texts = (expression: LocatorExpression) =>
+    handle.locate(expression, op).then((nodes) => nodes.map((node) => (node.text ?? '').replace(/\s+/g, ' ').trim()));
+
+  beforeAll(async () => {
+    app = await startFixtureApp();
+    ({ worker } = await startWorker({ browser: 'firefox', app: { url: app.url } }));
+    opened = await openHandle(worker);
+    handle = opened.handle;
+    await handle.navigate({ url: `${app.url}/login` }, op);
+    await (await testPage(handle)).setContent(PAGE);
+  }, 60_000);
+
+  afterAll(async () => {
+    await opened?.close();
+    await worker?.dispose({ signal: AbortSignal.timeout(30_000) });
+    await app.close();
+  });
+
+  it('reads them inside a label as Chromium does, with and without an open root beside the select', async () => {
+    expect(await texts(byTestId('plan'))).toEqual(['Plan Standard $4.00']);
+    expect(await texts(byTestId('plain-plan'))).toEqual(['Plan Standard']);
   });
 });
