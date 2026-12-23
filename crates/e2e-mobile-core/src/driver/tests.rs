@@ -111,6 +111,8 @@ fn config(device_id: &str) -> DeviceSessionConfig {
         adb_port: None,
         signing_team: None,
         bundle_prefix: None,
+        allow_provisioning_updates: None,
+        runner: None,
     }
 }
 

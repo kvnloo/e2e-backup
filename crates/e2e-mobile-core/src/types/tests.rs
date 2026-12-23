@@ -24,7 +24,7 @@ fn wire_ts() -> String {
         };
     }
     declare! {
-        Platform DeviceKind DeviceBackend DeviceInfo DeviceList AndroidCoordinates DeviceSessionConfig SessionInfo
+        Platform DeviceKind DeviceBackend DeviceInfo DeviceList AndroidCoordinates DeviceSessionConfig RunnerEndpoint SessionInfo
         Rect Point ViewportSize Orientation CoordinateUnit KeyboardInfo Checked Mixed RawNode RawSnapshot
         AppOpenParams AppInstallParams InstalledAppInfo ForegroundAppInfo SnapshotParams ImageFormat ScreenshotParams
         NodeTarget TapParams MultiTapParams LongPressParams SwipeParams DragParams FillParams TypeParams Key PressKeyParams

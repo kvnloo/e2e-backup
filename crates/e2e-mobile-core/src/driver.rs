@@ -281,6 +281,7 @@ impl SessionManager {
         validate(config)?;
         let backend = match config.backend {
             Some(backend) => backend,
+            None if config.runner.is_some() => DeviceBackend::IosXctest,
             None => self.backend_for(config.platform, &config.device_id, call)?,
         };
         let claim = self.claim(config)?;
@@ -372,8 +373,11 @@ fn validate(config: &DeviceSessionConfig) -> Outcome<()> {
         return Err(DriverFailure::invalid_config("adbHost and adbPort name an ADB server, which an iOS session does not use"));
     }
     let runs_xctest = config.platform == Platform::Ios && config.backend != Some(DeviceBackend::IosSim);
-    if !runs_xctest && (config.signing_team.is_some() || config.bundle_prefix.is_some()) {
-        return Err(DriverFailure::invalid_config("signingTeam and bundlePrefix sign the iOS XCTest runner, which this session does not use"));
+    let signs = config.signing_team.is_some() || config.bundle_prefix.is_some() || config.allow_provisioning_updates.is_some();
+    if !runs_xctest && (signs || config.runner.is_some()) {
+        return Err(DriverFailure::invalid_config(
+            "signingTeam, bundlePrefix, allowProvisioningUpdates, and runner are for the iOS XCTest runner, which this session does not use",
+        ));
     }
     match config.backend {
         Some(backend) if !backends_of(config.platform).contains(&backend) => {

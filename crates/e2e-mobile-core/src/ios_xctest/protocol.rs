@@ -1,0 +1,212 @@
+//! What crosses between this driver and the runner, whose half is `ios-runner/Runner/Server.swift`.
+//!
+//! A request is a big-endian `u32` length and that much JSON, which names an `op` and carries the session's `token`. A
+//! reply is `u32 json length, u32 blob length, u8 ok, u32 microseconds`, the JSON, and the blob: a screenshot's own bytes.
+//! Over HTTP, one request frame is the body of a `POST /rpc`, and one reply frame the body of its answer.
+
+use crate::types::{DriverErrorCode, DriverFailure, Outcome};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+/// What `ping` answers for a runner this driver understands.
+pub const VERSION: u32 = 1;
+pub const REPLY_HEAD: usize = 13;
+/// The runner drops a client that sends more.
+const LARGEST_REQUEST: usize = 1 << 20;
+const LARGEST_REPLY: usize = 256 << 20;
+
+pub fn request_frame(request: &Value) -> Outcome<Vec<u8>> {
+    let body = request.to_string().into_bytes();
+    if body.len() > LARGEST_REQUEST {
+        return Err(DriverFailure::invalid_argument(format!("a request of {} bytes is more than the XCTest runner takes", body.len())));
+    }
+    let mut frame = Vec::with_capacity(4 + body.len());
+    frame.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    frame.extend_from_slice(&body);
+    Ok(frame)
+}
+
+/// The sizes a reply starts with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReplyHead {
+    json: usize,
+    blob: usize,
+    ok: bool,
+}
+
+impl ReplyHead {
+    /// `None` when the bytes start no reply, as when something else answers on the port.
+    pub fn parse(bytes: &[u8; REPLY_HEAD]) -> Option<Self> {
+        let word = |at: usize| u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize;
+        let head = Self { json: word(0), blob: word(4), ok: bytes[8] == 1 };
+        (bytes[8] <= 1 && head.body() <= LARGEST_REPLY).then_some(head)
+    }
+
+    /// The bytes that follow it.
+    pub fn body(&self) -> usize {
+        self.json + self.blob
+    }
+
+    pub fn reply(self, mut body: Vec<u8>) -> Reply {
+        let blob = body.split_off(self.json);
+        Reply { json: body, blob, ok: self.ok }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Reply {
+    json: Vec<u8>,
+    pub blob: Vec<u8>,
+    ok: bool,
+}
+
+/// Why the runner refused or failed a request.
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct Refusal {
+    pub code: String,
+    message: String,
+    delivered: bool,
+}
+
+impl Refusal {
+    pub fn is_busy(&self) -> bool {
+        self.code == "BUSY"
+    }
+
+    pub fn into_failure(self, label: &str) -> DriverFailure {
+        let code = match self.code.as_str() {
+            "INVALID_ARGUMENT" => DriverErrorCode::InvalidArgument,
+            "INVALID_CONFIG" => DriverErrorCode::InvalidConfig,
+            "UNSUPPORTED_CAPABILITY" => DriverErrorCode::UnsupportedCapability,
+            _ => DriverErrorCode::EngineFailure,
+        };
+        let failure = DriverFailure::new(code, format!("{label}: {}", self.message));
+        if self.delivered { failure.delivered() } else { failure }
+    }
+}
+
+impl Reply {
+    /// The refusal the runner answered with, if it did.
+    pub fn refusal(&self) -> Option<Refusal> {
+        (!self.ok).then(|| {
+            serde_json::from_slice(&self.json).unwrap_or(Refusal {
+                code: "ENGINE_FAILURE".into(),
+                message: "the XCTest runner failed and gave no reason".into(),
+                delivered: true,
+            })
+        })
+    }
+
+    pub fn read<T: DeserializeOwned>(&self) -> Outcome<T> {
+        serde_json::from_slice(&self.json).map_err(|error| DriverFailure::engine(format!("the XCTest runner's answer could not be read: {error}")))
+    }
+}
+
+/// A `POST /rpc` that carries one request frame. The token goes in the header too, for a proxy that checks it there.
+pub fn http_request(host: &str, token: &str, frame: &[u8]) -> Vec<u8> {
+    let host = if host.contains(':') { format!("[{host}]") } else { host.to_owned() };
+    let mut request = format!(
+        "POST /rpc HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        frame.len()
+    )
+    .into_bytes();
+    request.extend_from_slice(frame);
+    request
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum HttpHead {
+    /// The blank line that ends it has not come yet.
+    Partial,
+    /// `body` is where the body starts in the bytes received.
+    Complete { status: u16, body: usize },
+}
+
+/// Reads the head of an HTTP answer; `None` when the bytes are no such thing.
+pub fn http_head(received: &[u8]) -> Option<HttpHead> {
+    const LARGEST_HEAD: usize = 32 << 10;
+    let opening = b"HTTP/1.";
+    if !received.starts_with(&opening[..opening.len().min(received.len())]) {
+        return None;
+    }
+    let Some(end) = received.windows(4).position(|four| four == b"\r\n\r\n") else {
+        return (received.len() <= LARGEST_HEAD).then_some(HttpHead::Partial);
+    };
+    let head = std::str::from_utf8(&received[..end]).ok()?;
+    let status = head.split(' ').nth(1)?.parse().ok()?;
+    Some(HttpHead::Complete { status, body: end + 4 })
+}
+
+#[cfg(test)]
+pub fn reply_frame(ok: bool, json: &str, blob: &[u8]) -> Vec<u8> {
+    let mut frame = Vec::new();
+    frame.extend_from_slice(&(json.len() as u32).to_be_bytes());
+    frame.extend_from_slice(&(blob.len() as u32).to_be_bytes());
+    frame.push(ok.into());
+    frame.extend_from_slice(&7u32.to_be_bytes());
+    frame.extend_from_slice(json.as_bytes());
+    frame.extend_from_slice(blob);
+    frame
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn parse(frame: &[u8]) -> Reply {
+        let (head, body) = frame.split_first_chunk().expect("a whole head");
+        ReplyHead::parse(head).expect("a reply").reply(body.to_vec())
+    }
+
+    #[test]
+    fn a_request_is_its_length_and_its_json() {
+        let frame = request_frame(&json!({ "op": "ping" })).unwrap();
+        assert_eq!(frame, b"\x00\x00\x00\x0d{\"op\":\"ping\"}");
+        let refused = request_frame(&json!({ "text": "x".repeat(LARGEST_REQUEST) })).expect_err("too long for the runner");
+        assert_eq!(refused.code, DriverErrorCode::InvalidArgument);
+    }
+
+    #[test]
+    fn a_reply_splits_into_json_and_the_bytes_after_it() {
+        let reply = parse(&reply_frame(true, "[1,2]", b"\xff\xd8raw"));
+        assert_eq!((reply.read::<Vec<u32>>().unwrap(), reply.blob.as_slice()), (vec![1, 2], b"\xff\xd8raw".as_slice()));
+        assert_eq!(reply.refusal(), None);
+    }
+
+    #[test]
+    fn a_refusal_keeps_its_code_and_whether_input_went_out() {
+        let refusal = |json: &str| parse(&reply_frame(false, json, b"")).refusal().unwrap().into_failure("pressButton");
+        let unsupported = refusal(r#"{"code":"UNSUPPORTED_CAPABILITY","message":"no such button","delivered":false}"#);
+        assert_eq!((unsupported.code, unsupported.delivered), (DriverErrorCode::UnsupportedCapability, false));
+        assert_eq!(unsupported.message, "pressButton: no such button");
+        assert!(refusal(r#"{"code":"ENGINE_FAILURE","message":"lost","delivered":true}"#).delivered);
+        // One that cannot be read says nothing about the input, so it must not be sent again.
+        assert!(refusal("not json").delivered);
+    }
+
+    #[test]
+    fn bytes_from_something_else_on_the_port_are_no_reply() {
+        assert_eq!(ReplyHead::parse(b"HTTP/1.1 400 "), None);
+        assert_eq!(ReplyHead::parse(b"\0\0\0\x01\0\0\0\0\x02\0\0\0\0"), None);
+    }
+
+    #[test]
+    fn an_http_request_wraps_one_frame_and_names_the_token() {
+        let frame = request_frame(&json!({ "op": "ping" })).unwrap();
+        let request = http_request("fd00::1", "secret", &frame);
+        let end = request.windows(4).position(|four| four == b"\r\n\r\n").unwrap() + 4;
+        let head = std::str::from_utf8(&request[..end]).unwrap();
+        assert!(head.starts_with("POST /rpc HTTP/1.1\r\nHost: [fd00::1]\r\n"));
+        assert!(head.contains("\r\nAuthorization: Bearer secret\r\n") && head.contains("\r\nContent-Length: 17\r\n"));
+        assert_eq!(request[end..], frame);
+    }
+
+    #[test]
+    fn an_http_head_is_read_once_it_is_whole() {
+        assert_eq!(http_head(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n"), Some(HttpHead::Partial));
+        assert_eq!(http_head(b"HTTP/1.1 401 Unauthorized\r\n\r\nbody"), Some(HttpHead::Complete { status: 401, body: 29 }));
+        assert_eq!(http_head(b"\0\0\0\x05"), None);
+    }
+}

@@ -1,0 +1,132 @@
+//! Runs Xcode's command line tools inside a call's own time.
+
+use crate::call::Call;
+use crate::types::{DriverFailure, Outcome};
+use std::io::Read;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+const POLL: Duration = Duration::from_millis(5);
+
+pub struct Output {
+    pub ok: bool,
+    pub stdout: Vec<u8>,
+    pub stderr: String,
+}
+
+impl Output {
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.stdout).trim().to_owned()
+    }
+
+    /// The last lines of what the tool said about its failure.
+    pub fn complaint(&self) -> String {
+        let said = if self.stderr.trim().is_empty() { self.text() } else { self.stderr.trim().to_owned() };
+        tail(&said, 6)
+    }
+}
+
+pub fn tail(text: &str, lines: usize) -> String {
+    let all: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    all[all.len().saturating_sub(lines)..].join("\n")
+}
+
+/// Runs a tool to its end, and ends it with everything it started when the call stops first.
+pub fn run(command: &mut Command, call: &Call) -> Outcome<Output> {
+    call.check()?;
+    let name = Path::new(command.get_program()).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let failed = |error: std::io::Error| DriverFailure::engine(format!("{}: {name} could not run: {error}", call.label()));
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn().map_err(failed)?;
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(failed)? {
+            break status;
+        }
+        if let Err(stopped) = call.wait(POLL) {
+            end(&mut child);
+            return Err(stopped);
+        }
+    };
+    let read = |thread: std::thread::JoinHandle<Vec<u8>>| thread.join().unwrap_or_default();
+    Ok(Output { ok: status.success(), stdout: read(stdout), stderr: String::from_utf8_lossy(&read(stderr)).into_owned() })
+}
+
+/// `run` for a command that changes the device: once it started, it may have done so.
+pub fn act(command: &mut Command, call: &Call) -> Outcome<Output> {
+    call.check()?;
+    run(command, call).map_err(DriverFailure::delivered)
+}
+
+fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut read = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut read);
+        }
+        read
+    })
+}
+
+/// Ends a child that leads its own process group, and that group.
+pub fn end(child: &mut Child) {
+    end_group(child.id());
+    let _ = child.wait();
+}
+
+pub fn end_group(leader: u32) {
+    let _ = Command::new("/bin/kill").args(["-KILL", "--", &format!("-{leader}")]).stdin(Stdio::null()).stderr(Stdio::null()).status();
+}
+
+/// The developer directory of the Xcode in use, as `xcode-select -p` answers it.
+pub fn developer_dir() -> PathBuf {
+    std::env::var_os("DEVELOPER_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .map(|dir| if dir.join("Contents/Developer").is_dir() { dir.join("Contents/Developer") } else { dir })
+        .or_else(|| std::fs::read_link("/var/db/xcode_select_link").ok())
+        .unwrap_or_else(|| "/Applications/Xcode.app/Contents/Developer".into())
+}
+
+/// One of Xcode's own tools, started without the lookup `xcrun` does each time.
+pub fn xcode_tool(name: &str) -> Outcome<Command> {
+    let path = developer_dir().join("usr/bin").join(name);
+    if path.exists() {
+        return Ok(Command::new(path));
+    }
+    Err(DriverFailure::invalid_config(format!("{name} is not in the selected Xcode: {}", developer_dir().display()))
+        .with_hint("install Xcode, then select it: sudo xcode-select -s /Applications/Xcode.app"))
+}
+
+/// The version and build of the Xcode in use.
+pub fn xcode_version() -> Outcome<(String, String)> {
+    let path = developer_dir().join("../version.plist");
+    let read = plist::Value::from_file(&path).ok().and_then(|plist| {
+        let text = |key: &str| Some(plist.as_dictionary()?.get(key)?.as_string()?.to_owned());
+        Some((text("CFBundleShortVersionString")?, text("ProductBuildVersion")?))
+    });
+    read.ok_or_else(|| {
+        DriverFailure::invalid_config(format!("no Xcode is selected: {} cannot be read", path.display()))
+            .with_hint("install Xcode, then select it: sudo xcode-select -s /Applications/Xcode.app")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::call::CancelToken;
+    use crate::types::DriverErrorCode;
+
+    #[test]
+    fn a_tool_that_outlives_the_call_is_ended_with_its_children() {
+        let call = Call::new("openApp", Duration::from_millis(200), CancelToken::default());
+        let marker = std::env::temp_dir().join(format!("e2e-tool-{}", std::process::id()));
+        let script = format!("(sleep 1; touch {}) & wait", marker.display());
+        let failure = act(Command::new("/bin/sh").args(["-c", &script]), &call).err().expect("it ran out of time");
+        assert_eq!((failure.code, failure.delivered), (DriverErrorCode::Timeout, true));
+        std::thread::sleep(Duration::from_millis(1200));
+        assert!(!marker.exists());
+    }
+}
