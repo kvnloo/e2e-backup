@@ -163,7 +163,7 @@ interface ScreenRead {
   readonly layout: string;
   readonly keyboardVisible: boolean | undefined;
   readonly keyboardSettling: boolean;
-  readonly keyboardUnmeasured: boolean;
+  readonly keyboardBlock: CaptureBlock | undefined;
   readonly keyboardTop: number | undefined;
 }
 
@@ -205,16 +205,21 @@ function isTruncated(raw: RawSnapshot): boolean {
   return raw.truncated === true || raw.snapshotQuality?.state === 'sparse';
 }
 
-function tapCaptureBlock(raw: RawSnapshot, shown: boolean | KeyboardUnknown, target: 'node' | 'point'): string | undefined {
+type CaptureBlock = { readonly message: string; readonly allowPress?: boolean };
+
+function tapCaptureBlock(raw: RawSnapshot, shown: boolean | KeyboardUnknown): CaptureBlock | undefined {
   if (shown === false) return undefined;
   if (raw.snapshotQuality?.state === 'sparse') {
-    return 'The iOS screen capture was incomplete. Wait for the screen to settle and check the tap point again.';
+    return { message: 'The iOS screen capture was incomplete. Wait for the screen to settle and check the tap point again.' };
   }
-  if (raw.truncated && raw.keyboard?.kind !== 'visible' && (target === 'point' || shown === true)) {
-    return 'iOS could not determine whether the soft keyboard covers this point. Call screen.keyboard.dismiss() or wait for a complete capture and check the point again.';
+  if (raw.truncated && raw.keyboard?.kind !== 'visible') {
+    return {
+      message: 'iOS could not determine whether the soft keyboard covers this point. Call screen.keyboard.dismiss() or wait for a complete capture and check the point again.',
+      allowPress: shown !== true,
+    };
   }
   if (shown === true && raw.keyboard?.kind !== 'visible' && raw.keyboard?.kind !== 'derived' && !keyboardOnScreen(raw.nodes ?? [], raw.viewport, 'body')) {
-    return 'The soft keyboard is up but its bounds are unknown. Wait for a complete capture or call screen.keyboard.dismiss() before tapping.';
+    return { message: 'The soft keyboard is up but its bounds are unknown. Wait for a complete capture or call screen.keyboard.dismiss() before tapping.' };
   }
   return undefined;
 }
@@ -223,14 +228,19 @@ const KEYBOARD_COVER = "The soft keyboard covers the tap point. Use screen.keybo
 
 class KeyboardCoverError extends EngineError {}
 
-type TapBlock = 'covered' | 'unmeasured';
+type TapBlock = 'covered' | CaptureBlock;
+type TapMethod = 'press' | 'longPress' | 'fill';
+
+function captureRefusal(block: CaptureBlock | undefined, method: TapMethod | ViewportPoint): string | undefined {
+  return method === 'press' && block?.allowPress ? undefined : block?.message;
+}
 
 function tapBlock(entry: ProjectedNode, snapshot: ProjectedScreen): TapBlock | undefined {
   if (entry.keyboardCovered) return 'covered';
   const rect = entry.node.rect;
   const measured = rect !== undefined && rect.width > 0 && rect.height > 0;
   if (entry.onKeyboard && entry.ref !== '' && measured) return undefined;
-  return snapshot.read.keyboardUnmeasured ? 'unmeasured' : undefined;
+  return snapshot.read.keyboardBlock;
 }
 
 interface NodeBinding {
@@ -1658,7 +1668,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         complete: !isTruncated(raw),
         layout: layoutOf(projection.index),
         keyboardVisible: typeof shown === 'boolean' ? shown : undefined,
-        keyboardUnmeasured: this.options.platform === 'ios' && tapCaptureBlock(raw, shown, 'node') !== undefined,
+        keyboardBlock: this.options.platform === 'ios' ? tapCaptureBlock(raw, shown) : undefined,
         keyboardSettling: this.options.platform === 'ios' && typeof shown !== 'boolean' && shown.settling === true,
         keyboardTop: keyboardOn === undefined ? undefined : keyboardTop(raw, keyboardOn),
       },
@@ -2069,7 +2079,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     }
     const deterministic = operation.origin === 'test';
     if (deterministic && this.fieldFocus(field) === 'confirmed') return;
-    await input.press(client, { ...await this.tapTarget(field, operation, input), ...(deterministic ? {} : this.settleOptions) });
+    await input.press(client, { ...await this.tapTarget(field, operation, input, 'press'), ...(deterministic ? {} : this.settleOptions) });
   }
 
   private async aimed(
@@ -2189,15 +2199,15 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (toggle && target.node.states?.checked === (action.kind === 'check')) return;
       switch (action.kind) {
         case 'tap':
-          return input.press(client, { ...await this.tapTarget(target, operation, input, true), ...settle });
+          return input.press(client, { ...await this.tapTarget(target, operation, input, 'press', true), ...settle });
         case 'focus':
           return this.focusField(client, target, operation, input);
         case 'doubleTap':
-          return input.press(client, { ...await this.tapTarget(target, operation, input), count: 2, ...settle });
+          return input.press(client, { ...await this.tapTarget(target, operation, input, 'press'), count: 2, ...settle });
         case 'multiTap':
-          return input.press(client, { ...await this.tapTarget(target, operation, input), count: action.count, ...settle });
+          return input.press(client, { ...await this.tapTarget(target, operation, input, 'press'), count: action.count, ...settle });
         case 'longPress': {
-          const receiver = await this.tapTarget(target, operation, input);
+          const receiver = await this.tapTarget(target, operation, input, 'longPress');
           return input.send(
             () => client.interactions.longPress({ ...receiver, ...settle, durationMs: action.durationMs ?? DEFAULT_LONG_PRESS_MS }),
             action.durationMs ?? DEFAULT_LONG_PRESS_MS,
@@ -2211,7 +2221,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           const provider = this.device?.client?.leaseProvider;
           const paced = this.options.platform === 'ios' && (provider === undefined || !PROVIDER_TEXT_BACKENDS.has(provider))
             && action.kind === 'fill' && !action.sensitive && !target.node.states?.secure && /^\d{2,}$/.test(text);
-          const options = obj({ ...await this.tapTarget(target, operation, input), text, delayMs: paced ? IOS_DIGIT_DELAY_MS : undefined, ...settle });
+          const options = obj({ ...await this.tapTarget(target, operation, input, 'fill'), text, delayMs: paced ? IOS_DIGIT_DELAY_MS : undefined, ...settle });
           return input.send(() => client.interactions.fill(options), paced ? (text.length - 1) * IOS_DIGIT_DELAY_MS : 0);
         }
         case 'check':
@@ -2225,7 +2235,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
             throw notActionable('uncheck cannot clear a radio button; select another radio in its group');
           }
           const pressed = this.latestScreen;
-          await input.press(client, { ...await this.tapTarget(target, operation, input, true), ...settle });
+          await input.press(client, { ...await this.tapTarget(target, operation, input, 'press', true), ...settle });
           this.markAction(before);
           return this.confirmChecked(target, wanted, pressed, operation, input);
         }
@@ -2449,27 +2459,28 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (entry.node.states?.disabled === true) {
         throw notActionable(`node ${entry.id} is ${describeField(entry.node)}, which a tap does not focus, so the key would not reach it; nothing was sent. Wait until it is enabled (expect(locator).toBeEnabled()) before pressing`);
       }
-      await input.press(client, { ...await this.tapTarget(entry, operation, input), ...settle });
+      await input.press(client, { ...await this.tapTarget(entry, operation, input, 'press'), ...settle });
     }
     return input.send(() => sendSoftKey(client, sent));
   }
 
-  private async tapTarget(target: NodeBinding, operation: EngineCall, input: InputBudget, control = false): Promise<{ ref: string }> {
+  private async tapTarget(target: NodeBinding, operation: EngineCall, input: InputBudget, method: TapMethod, control = false): Promise<{ ref: string }> {
     if (this.options.platform !== 'ios') return this.actionTarget(target, control);
     if (operation.origin === 'agent' && target.read.action !== this.actions &&
         (target.read.keyboardVisible !== undefined || this.latestScreen?.read.keyboardVisible === true)) {
       throw new EngineError('NODE_STALE', `an action followed the keyboard check for node ${target.id}; re-resolve`, { retryable: true });
     }
     const blocked = control ? target.controlTapBlock : target.tapBlock;
-    if (target.read.keyboardSettling || blocked === 'unmeasured') {
-      await this.tapSnapshot(operation, input);
+    if (target.read.keyboardSettling || (blocked !== 'covered' && captureRefusal(blocked, method))) {
+      await this.tapSnapshot(operation, input, method);
       throw new EngineError('NODE_STALE', `keyboard refreshed after locating node ${target.id}; re-resolve`, { retryable: true });
     }
     if (blocked === 'covered') throw new KeyboardCoverError('NOT_ACTIONABLE', KEYBOARD_COVER, { retryable: false });
     return this.actionTarget(target, control);
   }
 
-  private async tapSnapshot(operation: EngineCall, input: InputBudget, point?: ViewportPoint): Promise<void> {
+  private async tapSnapshot(operation: EngineCall, input: InputBudget, target: TapMethod | ViewportPoint): Promise<void> {
+    const point = typeof target === 'string' ? undefined : target;
     const mode = point === undefined ? 'settle' : 'point';
     const { raw, shown } = await this.keyboardReading(operation.signal, input, mode);
     if (typeof shown !== 'boolean' && shown.settling) {
@@ -2479,7 +2490,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (keyboard && raw.warnings?.includes(ORIGIN_WARNING)) {
       throw notActionable(`Cannot place the keyboard on screen. The ${ORIGIN_UNKNOWN_BOUNDS} Wait for a new capture and check the point again.`);
     }
-    const blocked = tapCaptureBlock(raw, shown, point === undefined ? 'node' : 'point');
+    const blocked = captureRefusal(tapCaptureBlock(raw, shown), target);
     if (blocked !== undefined) throw notActionable(blocked);
     if (!point || !keyboard) return;
     if (keyboard.body && contains(keyboard.body, point)) throw notActionable(KEYBOARD_COVER);

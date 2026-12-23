@@ -619,6 +619,7 @@ describe('nodes under the soft keyboard', () => {
     { ref: '@e13', index: 13, parentIndex: 12, depth: 3, type: 'StaticText', label: 'Notes', rect: { x: 24, y: 528, width: 80, height: 20 } },
     { index: 15, parentIndex: 7, type: 'Cell', label: 'Bottom row', rect: { x: 0, y: 850, width: 402, height: 44 } },
     { index: 16, parentIndex: 7, type: 'Cell', label: 'Inset row', rect: { x: -10, y: 620, width: 402, height: 44 } },
+    { index: 17, parentIndex: 7, type: 'Cell', label: 'Previous page', rect: { x: -402, y: 620, width: 402, height: 44 } },
   ];
   const hiddenNames = (keyboard: { x: number; y: number; width: number; height: number } | undefined) => {
     let counter = 0;

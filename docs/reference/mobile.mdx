@@ -1806,6 +1806,9 @@ keys, suggestion bar, and dock stay visible, and so does the focused field.
 - On iOS, the keyboard includes the Globe and Dictate buttons. `fill()` and
   `clear()` also check the field's centre because iOS can tap there to focus it.
   To tap a keyboard key, locate the key itself.
+- If an incomplete iOS screen capture leaves keyboard visibility unknown,
+  `longPress()`, `fill()`, and `clear()` can fail even when a normal tap works.
+  Dismiss the keyboard or wait for a complete capture before retrying.
 
 On iOS, `screen.tapAt()`, `screen.doubleTapAt()`, and `locator.tap({ position })`
 fail with `ACTION_FAILED` if the keyboard covers the point or iOS can't tell

@@ -625,7 +625,11 @@ export interface EngineSnapshot {
   readonly viewport: ViewportSize;
   /** `root` leaves out nodes that are on the surface (a node cap, a child document it could not enter). */
   readonly truncated?: boolean;
-  /** Whether an on-screen keyboard is showing, measured apart from `root`; omit only when not measured. */
+  /**
+   * Whether an on-screen keyboard is showing. Visible keys or dock buttons in
+   * the tree can establish `true`. Set `false` only when the platform confirms
+   * absence. Omit when unknown.
+   */
   readonly keyboardVisible?: boolean;
   /**
    * The open screens when two or more are open: `count`, and `active`, the

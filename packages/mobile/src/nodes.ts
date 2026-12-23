@@ -497,6 +497,7 @@ function keyboardCoverage(rect: Rect | undefined, keyboard: KeyboardRegions | un
   const centre = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
   const { body, accessories } = keyboard;
   const bounds = viewport === undefined ? rect : clipTo(rect, viewport);
+  if (viewport && (bounds.width <= 0 || bounds.height <= 0)) return undefined;
   const end = { x: bounds.x + bounds.width, y: bounds.y + bounds.height };
   if (body && contains(body, bounds) && contains(body, end)) return 'node';
   let coveredCentre = body !== undefined && contains(body, centre);
