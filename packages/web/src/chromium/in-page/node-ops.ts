@@ -3617,7 +3617,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       const captionElement = tag === 'table' || labelledByTargets.length === 0 ? namingChild(el, tag) : undefined;
       if (captionElement !== undefined) {
         const caption = normalizeText(rawAccTextOf(captionElement, new Set([el]), false, includeHidden || isAriaHidden(captionElement), false));
-        if (caption !== '') return caption;
+        if (caption !== '' || tag === 'table') return caption;
       } else if (tag === 'table') {
         const summary = getAttr(el, 'summary');
         if (summary !== null && summary !== '') return normalizeText(summary);

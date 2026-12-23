@@ -1590,7 +1590,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const caption = localOf(el) === 'table' || labelledByTargetsOf(el) === null ? namingChildOf(el) : undefined;
     if (caption !== undefined) {
       const captionText = readsAccname(caption) ? accnameOf(caption) : nameTextOf(caption, true);
-      if (captionText !== '') return captionText;
+      if (captionText !== '' || tagOf(el).toLowerCase() === 'table') return captionText;
     } else if (tagOf(el).toLowerCase() === 'table') {
       const summary = getAttr(el, 'summary');
       if (summary !== null && summary !== '') return summary.trim();
