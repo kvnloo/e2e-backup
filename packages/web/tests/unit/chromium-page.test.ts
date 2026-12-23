@@ -327,6 +327,13 @@ const PAGES: Readonly<Record<string, string>> = {
       row.textContent = event.clientY < box.top + box.height / 2 ? 'Before' : 'After';
     });
   </script></body>`,
+  '/fractional-row-drop': `<!doctype html><body><div id="card" style="height:2.4rem">Write notes</div><div id="row" style="height:2.4rem">Send email</div><output></output><script>
+    const row = document.querySelector('#row');
+    row.addEventListener('pointerup', (event) => {
+      const box = row.getBoundingClientRect();
+      document.querySelector('output').value = event.clientY < box.top + box.height / 2 ? 'Before' : 'After';
+    });
+  </script></body>`,
   '/drag-loses-both': `<!doctype html><body><div id="src" draggable="true" style="width:60px;height:30px;background:#ccc">Drag</div><div id="dst" ondragover="event.preventDefault()" style="width:60px;height:30px;background:#eee">Drop</div><script>
     globalThis.ended = 0;
     const src = document.querySelector('#src');
@@ -1592,6 +1599,18 @@ describe('CdpPage regressions on real Chromium', () => {
       const target = await onlyNode(own, '#row');
       await performOnNode(own, registry, source.ref, { kind: 'dragTo', target: target.ref }, call(3_000));
       expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('#row').textContent`)).toBe('Before');
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('drops at the centre rounded to hundredths, so a pointer list reads a fractional-height row as above its middle', async () => {
+    const own = await tab('/fractional-row-drop');
+    try {
+      const source = await onlyNode(own, '#card');
+      const target = await onlyNode(own, '#row');
+      await performOnNode(own, registry, source.ref, { kind: 'dragTo', target: target.ref }, call(3_000));
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('output').value`)).toBe('Before');
     } finally {
       await own.close();
     }

@@ -777,7 +777,7 @@ async function unrounded(node: NodeTarget, found: ActionableTarget): Promise<Act
   if (Math.abs(centre.x - found.local.x) > 0.5 || Math.abs(centre.y - found.local.y) > 0.5) return found;
   if (!(await op(node, 'hitTest', centre.x, centre.y)).ok) return found;
   const placed = await toPage(node.page, node.frameId, centre);
-  return placed.hit ? { ...found, point: placed.point, local: centre } : found;
+  return placed.hit ? { ...found, point: hundredths(placed.point), local: centre } : found;
 }
 
 async function dropTargetShown(step: Step, home: RefHome): Promise<boolean> {
