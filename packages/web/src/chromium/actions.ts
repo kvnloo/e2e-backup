@@ -758,7 +758,7 @@ async function untilMatched<T>(step: Step, home: RefHome, use: (node: NodeTarget
 
 async function dropTarget(step: Step, home: RefHome, scroll = true): Promise<DropTarget> {
   try {
-    return await untilMatched(step, home, async (node) => ({ node, found: await unrounded(node, await actionableTarget(node, false, { scroll })) }));
+    return await untilMatched(step, home, async (node) => ({ node, found: await actionableTarget(node, false, { scroll }) }));
   } catch (cause) {
     if (!(cause instanceof EngineError)) throw cause;
     const reason = `the drop target ${cause.message.replace(/^the element /, '')}`;
@@ -768,16 +768,6 @@ async function dropTarget(step: Step, home: RefHome, scroll = true): Promise<Dro
     if (cause.code === 'NOT_ACTIONABLE') throw new EngineError('NOT_ACTIONABLE', reason, { retryable: false, cause });
     throw cause;
   }
-}
-
-async function unrounded(node: NodeTarget, found: ActionableTarget): Promise<ActionableTarget> {
-  const box = found.ownBox;
-  if (box === null) return found;
-  const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  if (Math.abs(centre.x - found.local.x) > 0.5 || Math.abs(centre.y - found.local.y) > 0.5) return found;
-  if (!(await op(node, 'hitTest', centre.x, centre.y)).ok) return found;
-  const placed = await toPage(node.page, node.frameId, centre);
-  return placed.hit ? { ...found, point: hundredths(placed.point), local: centre } : found;
 }
 
 async function dropTargetShown(step: Step, home: RefHome): Promise<boolean> {

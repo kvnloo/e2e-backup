@@ -329,6 +329,9 @@ const PAGES: Readonly<Record<string, string>> = {
   </script></body>`,
   '/fractional-row-drop': `<!doctype html><body><div id="card" style="height:2.4rem">Write notes</div><div id="row" style="height:2.4rem">Send email</div><output></output><script>
     const row = document.querySelector('#row');
+    addEventListener('pointermove', (event) => {
+      if (event.buttons === 1 && !document.querySelector('#gap')) row.insertAdjacentHTML('beforebegin', '<div id="gap" style="height:2.4rem"></div>');
+    });
     row.addEventListener('pointerup', (event) => {
       const box = row.getBoundingClientRect();
       document.querySelector('output').value = event.clientY < box.top + box.height / 2 ? 'Before' : 'After';
