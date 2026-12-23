@@ -904,6 +904,18 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return Number.NaN;
   };
 
+  const viewportSizeOf = (svg: SVGSVGElement | null | undefined): [number, number] => {
+    if (svg === null || svg === undefined) return [0, 0];
+    const style = svg.ownerSVGElement === null ? styleOf(svg) : undefined;
+    if (style === undefined) return [svg.width.baseVal.value, svg.height.baseVal.value];
+    const px = (value: string): number => Number.parseFloat(value) || 0;
+    if (style.boxSizing !== 'border-box') return [px(style.width), px(style.height)];
+    return [
+      px(style.width) - px(style.paddingLeft) - px(style.paddingRight) - px(style.borderLeftWidth) - px(style.borderRightWidth),
+      px(style.height) - px(style.paddingTop) - px(style.paddingBottom) - px(style.borderTopWidth) - px(style.borderBottomWidth),
+    ];
+  };
+
   const strokeRectOf = (el: Element, style: CSSStyleDeclaration | undefined): Box | undefined => {
     if (rawGetBBox === undefined || rawGetScreenCTM === undefined || rawGetCTM === undefined) return undefined;
     if (style === undefined || style.stroke === 'none') return undefined;
@@ -927,7 +939,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       const viewBox = viewport?.viewBox.baseVal;
       const [w, h] = viewBox !== undefined && viewBox !== null && viewBox.width > 0 && viewBox.height > 0
         ? [viewBox.width, viewBox.height]
-        : [viewport?.width.baseVal.value ?? 0, viewport?.height.baseVal.value ?? 0];
+        : viewportSizeOf(viewport);
       return Math.sqrt((w * w + h * h) / 2);
     };
     let width = Number.parseFloat(style.strokeWidth);

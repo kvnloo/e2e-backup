@@ -171,6 +171,7 @@ describe('the bounding box', () => {
     ['a non-scaling stroke in a scaled page', '<g transform="scale(3)"><line id="box" x1="10" x2="60" y1="20" y2="20" stroke="teal" stroke-width="4" vector-effect="non-scaling-stroke"/></g>', { width: 154, height: 4 }],
     ['a stroke width in percent', '<line id="box" x1="20" x2="240" y1="70" y2="70" stroke="teal" stroke-width="5%"/>', { width: 232.75, height: 12.75 }],
     ['a stroke width that mixes units in calc()', '<line id="box" x1="20" x2="240" y1="70" y2="70" stroke="teal" stroke-width="calc(2px + 2%)"/>', { width: 227.1, height: 7.1 }],
+    ['a stroke width in percent of an SVG that CSS resizes', '<svg width="200" height="100" style="width:400px;height:200px"><line id="box" x1="20" x2="200" y1="60" y2="60" stroke="teal" stroke-width="10%"/></svg>', { width: 211.62, height: 31.62 }],
     ['a stroked rect with no height, which Chromium does not paint', '<rect id="box" x="30" y="40" width="20" height="0" stroke="teal" stroke-width="1"/>', { width: 0, height: 0 }],
     ['a stroked path with no data', '<path id="box" stroke="red" stroke-width="12"/>', { width: 0, height: 0 }],
     ['a moveto-only path, which Chromium grows by the miter limit', '<path id="box" d="M30,40" stroke="red" stroke-width="12"/>', { width: 48, height: 48 }],
