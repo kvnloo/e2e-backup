@@ -22,7 +22,7 @@ describe('keyboard tap safety', () => {
     const [button] = await h.handle.locate!(testIdQuery('continue-button'), testCall());
     expect(button!.states?.hidden).toBe(true);
     await expect(h.handle.perform!(button!.ref, { kind: 'focus' }, testCall())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
-    await expect(h.handle.perform!(button!.ref, { kind: 'tap' }, testCall())).rejects.toMatchObject(blocked);
+    await expect(h.handle.perform!(button!.ref, { kind: 'tap' }, testCall(undefined, 500))).rejects.toMatchObject(blocked);
     expect(h.fake.methods()).not.toContain('interactions.press');
     for (const name of ['q', 'Next keyboard', 'Dictate']) {
       const key = await observed(h, name);
@@ -30,6 +30,23 @@ describe('keyboard tap safety', () => {
       await h.handle.perform!(key.ref, { kind: 'tap' }, operation());
     }
     expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(3);
+  });
+
+  it('waits for the keyboard to clear and taps the newly located button once', async () => {
+    const h = harness({ transition: 0 });
+    await openHandle(h);
+    const button = { index: 1, parentIndex: 0, type: 'Button', identifier: 'submit', rect: { x: 10, y: 640, width: 370, height: 44 } };
+    const snapshot = (covered: boolean) => ({
+      ...SETTINGS_SNAPSHOT,
+      nodes: [SETTINGS_NODES[0], { ...button, ref: covered ? '@e2' : '@e3' }],
+      keyboard: covered ? keyboard : { kind: 'absent' },
+    });
+    h.fake.respond('capture.snapshot', () => snapshot(true));
+    const [submit] = await h.handle.locate!(testIdQuery('submit'), testCall());
+    h.fake.respond('capture.snapshot', () => snapshot(false));
+    await h.handle.perform!(submit!.ref, { kind: 'tap' }, testCall(undefined, 1_000));
+    expect(h.fake.methods().filter(method => method === 'interactions.press')).toHaveLength(1);
+    expect(h.fake.lastArgs('interactions.press')).toMatchObject({ ref: '@e3' });
   });
 
   it('refuses the covered centre of a visible container and allows an uncovered point on it', async () => {
