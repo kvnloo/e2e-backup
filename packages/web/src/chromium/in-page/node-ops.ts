@@ -3411,7 +3411,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
         const btnTitle = getAttr(el, 'title');
         return btnTitle === null ? '' : btnTitle.trim();
       }
-      const controlText = controlTextOf(el, presentational, visited, embedded === true || inDescription === true);
+      const controlText = controlTextOf(el, presentational, visited, embedded === true, inDescription === true);
       if (controlText !== null) return controlText;
       const svgTitle = presentational ? null : svgTitleOf(el);
       if (svgTitle !== null) return svgTitle;
@@ -3584,8 +3584,10 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       if (title !== '' || !placeholderNamed) return title;
       return (getAttr(el, 'placeholder') ?? '').trim();
     };
-    const controlTextOf = (el: Element, presentational: boolean, visited: Set<Element>, native: boolean): string | null =>
-      outputTextOf(el, presentational, visited) ?? (native ? nativeControlTextOf(el, visited) : null);
+    const controlTextOf = (el: Element, presentational: boolean, visited: Set<Element>, embedded: boolean, inDescription: boolean): string | null => {
+      const native = embedded || (inDescription && labelledByTargetsOf(el).length === 0);
+      return outputTextOf(el, presentational, visited) ?? (native ? nativeControlTextOf(el, visited) : null);
+    };
     const accTextOf = (el: Element, inReference = false, fromContent = false): string => normalizeText(rawAccTextOf(el, new Set(), inReference, includeHidden, false, fromContent));
     const nameOf = (el: Element, role: string): string => {
       if (NAME_PROHIBITED_ROLES.has(role)) return '';

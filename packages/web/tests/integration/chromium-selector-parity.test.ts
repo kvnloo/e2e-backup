@@ -450,6 +450,8 @@ describe('Chromium CDP selector and role-query parity', () => {
       <label for="ref">Native</label><span id="other">Other</span>
       <button id="ref" aria-labelledby="other">Contents</button>
       <button aria-labelledby="ref" data-testid="outer">Fallback</button>
+      <label for="self">Native</label><button id="self" aria-labelledby="self">Own text</button>
+      <input aria-label="Field" aria-describedby="self" data-testid="field">
     `);
     await expectSameAsPlaywright('role=button[name="Dismiss"s]', ['dismiss']);
     await expectSameAsPlaywright('role=button[name="Invoice PDF"s]', ['published']);
@@ -460,6 +462,7 @@ describe('Chromium CDP selector and role-query parity', () => {
     await expectSameAsPlaywright('role=dialog[name="Manage Development"s]', ['dialog']);
     await expectSameAsPlaywright('role=button[description="Publish Platform"s]', ['save']);
     await expectSameAsPlaywright('role=button[name="Contents"s]', ['outer']);
+    await expectSameAsPlaywright('role=textbox[description="Own text"s]', ['field']);
   });
 
   it('reads a located status, alert, or list item by its accessible name, which its text does not give, though the tree shows the text', async () => {
