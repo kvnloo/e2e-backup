@@ -3438,7 +3438,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
           if (refTargets.length > 0) {
             const named = refTargets
               .filter((node) => !visited.has(node))
-              .map((node) => normalizeText(rawAccTextOf(node, visited, true, hiddenAllowed || isAriaHidden(node), false, false)))
+              .map((node) => normalizeText(rawAccTextOf(node, visited, true, hiddenAllowed || (node !== childEl && isAriaHidden(node)), false, false)))
               .filter(Boolean)
               .join(' ');
             if (named !== '') childLabel = named;
