@@ -1328,18 +1328,23 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const guards = pressGuards();
       guards.get(element)?.stop();
       const types = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu'];
+      let enabled = ops.checkEnabled(true);
       const guard: { verdict: Readiness | undefined; blocked: number; readonly stop: () => void } = {
         verdict: undefined,
         blocked: 0,
         stop: () => {
+          EventTarget.prototype.removeEventListener.call(view, 'pointermove', approach, true);
           for (const type of types) EventTarget.prototype.removeEventListener.call(view, type, judge, true);
         },
+      };
+      const approach = (event: Event): void => {
+        if (event.isTrusted && guard.verdict === undefined && element.isConnected) enabled = ops.checkEnabled(true);
       };
       const judge = (event: Event): void => {
         if (!event.isTrusted) return;
         if (guard.verdict === undefined) {
           const { clientX, clientY } = event as MouseEvent;
-          const ready = element.isConnected ? ops.checkEnabled(true) : { ok: false as const, reason: 'it left the document' };
+          const ready = element.isConnected ? enabled : { ok: false as const, reason: 'it left the document' };
           guard.verdict = ready.ok ? hitTestFor(element, clientX, clientY) : ready;
         }
         if (guard.verdict.ok) return;
@@ -1347,6 +1352,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         event.preventDefault();
         event.stopImmediatePropagation();
       };
+      EventTarget.prototype.addEventListener.call(view, 'pointermove', approach, true);
       for (const type of types) EventTarget.prototype.addEventListener.call(view, type, judge, true);
       guards.set(element, guard);
       return element;
