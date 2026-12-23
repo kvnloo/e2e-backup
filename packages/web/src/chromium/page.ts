@@ -1628,7 +1628,7 @@ export class CdpPage {
     const browserAt = at ?? await this.evaluateIsolated<number>(this.mainFrameId, 'Date.now()').catch(() => Date.now());
     await this.addInitScript(clockScript([call], browserAt));
     const failures: unknown[] = [];
-    await Promise.all(this.frames().map(async ({ frameId }) => {
+    await Promise.all(this.frames().filter(({ mainWorldId }) => mainWorldId !== undefined).map(async ({ frameId }) => {
       try {
         await this.evaluateMainWorld(frameId, clockControl, [call]);
       } catch (cause) {
@@ -1641,7 +1641,7 @@ export class CdpPage {
 
   async clockNow(): Promise<number | undefined> {
     const read = 'globalThis.__pwClock?.controller.now()';
-    const times = await Promise.all(this.frames().map(({ frameId }) => this.evaluateMainWorld<number | undefined>(frameId, read).catch(() => undefined)));
+    const times = await Promise.all(this.frames().filter(({ mainWorldId }) => mainWorldId !== undefined).map(({ frameId }) => this.evaluateMainWorld<number | undefined>(frameId, read).catch(() => undefined)));
     const known = times.filter((time) => typeof time === 'number');
     return known.length === 0 ? undefined : Math.max(...known);
   }

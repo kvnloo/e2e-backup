@@ -209,6 +209,31 @@ describe('context.clock', () => {
     });
   });
 
+  it('runs a call at once past a lazy iframe below the fold, and advances a still-loading iframe once when it loads', async () => {
+    await inAttempt(async (engine, handle, clock) => {
+      await clock.install({ time: T0 });
+      await clock.pauseAt(T0 + HOUR);
+      await open(engine, handle);
+      const page = await testPage(handle);
+      await page.evaluate(() => {
+        const spacer = document.createElement('div');
+        spacer.style.height = '6000px';
+        const lazy = document.createElement('iframe');
+        lazy.loading = 'lazy';
+        lazy.src = '/clock';
+        const slow = document.createElement('iframe');
+        slow.src = '/slow';
+        document.body.append(slow, spacer, lazy);
+      });
+      await clock.runFor(60_000);
+      const slowFrame = () => page.evaluate(() => {
+        const frame = window.frames[0] as Window & typeof globalThis;
+        return frame.location.pathname === '/slow' && frame.document.readyState === 'complete' ? frame.Date.now() : undefined;
+      });
+      await expect.poll(slowFrame, { timeout: 10_000 }).toBe(T0 + HOUR + 60_000);
+    }, 3_000);
+  });
+
   it('scrolls, observes, and reads the viewport while the page clock is paused', async () => {
     await inAttempt(async (engine, handle, clock) => {
       await clock.install({ time: T0 });
