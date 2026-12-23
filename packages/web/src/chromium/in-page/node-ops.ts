@@ -3411,12 +3411,8 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
         const btnTitle = getAttr(el, 'title');
         return btnTitle === null ? '' : btnTitle.trim();
       }
-      const output = outputTextOf(el, presentational, visited);
-      if (output !== null) return output;
-      if (embedded || inDescription === true) {
-        const native = nativeControlTextOf(el, visited);
-        if (native !== null) return native;
-      }
+      const controlText = controlTextOf(el, presentational, visited, embedded || inDescription === true);
+      if (controlText !== null) return controlText;
       const svgTitle = presentational ? null : svgTitleOf(el);
       if (svgTitle !== null) return svgTitle;
       if (el instanceof HTMLOptionElement || el instanceof HTMLOptGroupElement) {
@@ -3588,6 +3584,8 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       if (title !== '' || !placeholderNamed) return title;
       return (getAttr(el, 'placeholder') ?? '').trim();
     };
+    const controlTextOf = (el: Element, presentational: boolean, visited: Set<Element>, native: boolean): string | null =>
+      outputTextOf(el, presentational, visited) ?? (native ? nativeControlTextOf(el, visited) : null);
     const accTextOf = (el: Element, inReference = false, fromContent = false): string => normalizeText(rawAccTextOf(el, new Set(), inReference, includeHidden, false, fromContent));
     const nameOf = (el: Element, role: string): string => {
       if (NAME_PROHIBITED_ROLES.has(role)) return '';
