@@ -72,7 +72,7 @@ function settleScripts(): Promise<void> | undefined {
 
 const CALL_SELF = 'function (...args) { return this(...args); }';
 
-const GESTURE_OPS: ReadonlySet<keyof NodeOps> = new Set(['focus', 'fillValue', 'commitSetValue', 'selectOption', 'setFiles', 'clearFiles']);
+const GESTURE_OPS: ReadonlySet<keyof NodeOps> = new Set(['focus', 'blur', 'fillValue', 'commitSetValue', 'selectOption', 'setFiles', 'clearFiles']);
 
 const NODE_OP_SOURCE = `((mayAffectGeometry, readSemanticsFunction, SECURE_FIELD_SELECTOR) => (${nodeOp.toString()}))(${mayAffectGeometry.toString()}, ${readSemanticsFunction.toString()}, ${JSON.stringify(SECURE_FIELD_SELECTOR)})`;
 const CALL_REGISTRY_OP = withOwnBuiltins(`function (id, op, args) {

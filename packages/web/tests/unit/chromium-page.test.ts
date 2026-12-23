@@ -80,7 +80,7 @@ const PAGES: Readonly<Record<string, string>> = {
   '/activation': `<!doctype html><body><select id="mode"><option>Inline</option><option>Fullscreen</option></select><input id="file" type="file"><div id="draft" contenteditable>Draft</div><script>
     globalThis.active = null;
     for (const control of document.querySelectorAll('select, input')) control.addEventListener('change', () => { globalThis.active = navigator.userActivation.isActive; });
-    document.querySelector('#draft').addEventListener('focus', () => { globalThis.active = navigator.userActivation.isActive; });
+    for (const type of ['focus', 'blur']) document.querySelector('#draft').addEventListener(type, () => { globalThis.active = navigator.userActivation.isActive; });
   </script></body>`,
   '/page-classes': `<!doctype html><head><script>
     const builtins = Object.getOwnPropertyNames(globalThis).filter((name) => /^[A-Z]\\w*$/.test(name) && Object.getOwnPropertyDescriptor(globalThis, name).configurable);
@@ -643,18 +643,20 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
-  it('runs the change handler of a select and a file input and the focus handler of an editor with user activation, as a person\'s input does', async () => {
-    const choices: readonly (readonly [string, Parameters<typeof performOnNode>[3]])[] = [
+  it('runs the change handler of a select and a file input and the focus and blur handlers of an editor with user activation, as a person\'s input does', async () => {
+    const choices: readonly (readonly [string, Parameters<typeof performOnNode>[3], string?])[] = [
       ['#mode', { kind: 'selectOption', value: 'Fullscreen' }],
       ['#file', { kind: 'setInputFilePayloads', files: [{ name: 'clip.webm', mimeType: 'video/webm', buffer: new TextEncoder().encode('x') }] }],
       ['#file', { kind: 'setInputFilePayloads', files: [] }],
       ['#draft', { kind: 'focus' }],
       ['#draft', { kind: 'press', key: 'End' }],
       ['#draft', { kind: 'fill', value: 'Note', sensitive: false }],
+      ['#draft', { kind: 'blur' }, 'document.querySelector("#draft").focus()'],
     ];
-    for (const [selector, action] of choices) {
+    for (const [selector, action, setup] of choices) {
       const own = await tab('/activation');
       try {
+        if (setup !== undefined) await own.evaluateMainWorld(own.mainFrame, setup);
         await performOnNode(own, registry, (await onlyNode(own, selector)).ref, action, call());
         expect(await own.evaluateMainWorld<boolean | null>(own.mainFrame, 'globalThis.active'), action.kind).toBe(true);
       } finally {
