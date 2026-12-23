@@ -1476,10 +1476,12 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         before.width !== after.width ||
         before.height !== after.height ||
         steady === element && (
-          before.own?.x !== after.own?.x ||
-          before.own?.y !== after.own?.y ||
-          before.own?.width !== after.own?.width ||
-          before.own?.height !== after.own?.height ||
+          ((before.width === 0 || before.height === 0) && (
+            before.own?.x !== after.own?.x ||
+            before.own?.y !== after.own?.y ||
+            before.own?.width !== after.own?.width ||
+            before.own?.height !== after.own?.height
+          )) ||
           before.point?.x !== after.point?.x ||
           before.point?.y !== after.point?.y
         );

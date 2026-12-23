@@ -1820,6 +1820,19 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('hovers and taps a still inline link whose leading icon bounces', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = ${JSON.stringify('<style>@keyframes bounce { to { transform: translateY(4px) } }</style><a id="more" href="#more"><span style="display:inline-block;animation:bounce 0.4s linear infinite alternate">↓</span> Learn more</a>')}`);
+      const link = (await onlyNode(own, '#more')).ref;
+      await performOnNode(own, registry, link, { kind: 'hover' }, call(2_000));
+      await performOnNode(own, registry, link, { kind: 'tap' }, call(2_000));
+      expect(await own.evaluateMainWorld(own.mainFrame, 'location.hash')).toBe('#more');
+    } finally {
+      await own.close();
+    }
+  });
+
   it('taps a fixed inline link at its visible text when its leading icon is clipped offscreen', async () => {
     const own = await tab('/plain');
     try {
