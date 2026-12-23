@@ -10,6 +10,7 @@ const PAGE = `
   <plain-host data-testid="unslotted"><span>Never shown</span></plain-host>
   <closed-total data-testid="closed"></closed-total>
   <p data-testid="separated">Shared by<x-gap></x-gap><span>Mina</span></p>
+  <p data-testid="flagged">Urgent<svg style="display: block" width="9" height="9"></svg>High <shipping-cost></shipping-cost></p>
   <p data-testid="wrapped" style="width: 60px"><a>Terms</a> <a>Policy</a> <shipping-cost></shipping-cost></p>
   <p data-testid="tight">Save<x-gap style="display: inline-block"><i></i></x-gap>All</p>
   <button data-testid="save" style="text-transform: uppercase">Save<br>all <x-icon></x-icon></button>
@@ -81,6 +82,7 @@ describe('text an open shadow root renders', () => {
     expect(await texts(byTestId('card'))).toEqual(['SlottedBefore after']);
     expect(await texts(byTestId('unslotted'))).toEqual(['Only shadow']);
     expect(await texts(byTestId('separated'))).toEqual(['Shared by Mina']);
+    expect(await texts(byTestId('flagged'))).toEqual(['Urgent High $4.00']);
     expect(await texts(byTestId('tight'))).toEqual(['SaveAll']);
     expect(await texts(byTestId('wrapped'))).toEqual(['Terms Policy $4.00']);
   });

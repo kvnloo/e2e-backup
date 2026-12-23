@@ -717,8 +717,10 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       }
       if (!(node instanceof Element) || isUnrendered(node)) return;
       if (!(node instanceof HTMLElement)) {
-        const foreign = foreignTextOf(node, false, text.slice(-2));
-        add(foreign, foreign.trim() !== '');
+        const style = styleOf(node);
+        const block = localOf(node) === 'svg' && style?.visibility === 'visible' && !isInlineLevel(style);
+        const foreign = foreignTextOf(node, false, block ? '' : text.slice(-2));
+        add(block ? `\n${foreign}\n` : foreign, foreign.trim() !== '');
         return;
       }
       if (node instanceof HTMLSlotElement && node.assignedNodes().length > 0) return;
