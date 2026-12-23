@@ -766,11 +766,13 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const clippedRect = (
     target: Element,
     box: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number },
+    within?: Element | null,
   ): { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } => {
-    let left = Math.max(0, box.left);
-    let top = Math.max(0, box.top);
-    let right = Math.min(viewWidth(), box.right);
-    let bottom = Math.min(viewHeight(), box.bottom);
+    const inView = within === undefined || within === null;
+    let left = inView ? Math.max(0, box.left) : box.left;
+    let top = inView ? Math.max(0, box.top) : box.top;
+    let right = inView ? Math.min(viewWidth(), box.right) : box.right;
+    let bottom = inView ? Math.min(viewHeight(), box.bottom) : box.bottom;
     const clip = (parent: Element, style: CSSStyleDeclaration): void => {
       if (parent === document.documentElement || parent === document.body || style.overflow === 'visible' || style.display === 'inline') return;
       if (isSvgEl(parent) && parent.ownerSVGElement !== null && tagOf(parent) !== 'foreignObject') return;
@@ -811,6 +813,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         bottom = Math.min(bottom, end);
       }
     };
+    if (within !== undefined) {
+      if (within !== null) clip(within, getComputedStyle(within));
+      return { left, top, right, bottom };
+    }
     let position = getComputedStyle(target).position;
     for (let parent = inTopLayer(target) ? null : flatParent(target); parent !== null && position !== 'fixed'; parent = inTopLayer(parent) ? null : flatParent(parent)) {
       const style = getComputedStyle(parent);
@@ -819,6 +825,19 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       clip(parent, style);
     }
     return { left, top, right, bottom };
+  };
+  const scrollChain = (target: Element): Element[] => {
+    const chain: Element[] = [];
+    let position = getComputedStyle(target).position;
+    for (let parent = inTopLayer(target) ? null : flatParent(target); parent !== null && position !== 'fixed'; parent = inTopLayer(parent) ? null : flatParent(parent)) {
+      if (parent === document.documentElement || parent === document.body) break;
+      const style = getComputedStyle(parent);
+      if (style.display === 'contents' || (position === 'absolute' && style.position === 'static')) continue;
+      position = style.position;
+      if ([style.overflowX, style.overflowY].some((overflow) => overflow !== 'visible' && overflow !== 'clip')) chain.push(parent);
+    }
+    const root = ownerDocOf(target).scrollingElement;
+    return root === null ? chain : [...chain, root];
   };
   const intersection = (
     target: Element,
@@ -1499,17 +1518,48 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         scrolled = rect.left !== after.left || rect.top !== after.top;
       } else {
         const horizontal = getComputedStyle(target).writingMode.startsWith('horizontal');
-        const aligns = (box: DOMRect): readonly [block: ScrollLogicalPosition, inline: ScrollLogicalPosition] => {
-          const shown = clippedRect(target, box);
+        const aligns = (box: DOMRect, within?: Element | null): readonly [block: ScrollLogicalPosition, inline: ScrollLogicalPosition] => {
+          const shown = clippedRect(target, box, within);
           const across = shown.right > shown.left;
           const down = shown.bottom > shown.top;
           const [block, inline] = horizontal ? [down, across] : [across, down];
           return [block ? 'nearest' : 'center', inline ? 'nearest' : 'center'];
         };
-        const [block, inline] = aligns(rect);
+        const chain = scrollChain(target);
+        const root = ownerDocOf(target).scrollingElement;
+        const port = (at: Element | undefined): Element | null => at === undefined || at === root ? null : at;
+        const [block, inline] = aligns(rect, port(chain[0]));
         scroll(target, block, rect, inline, 'nearest');
-        const [outerBlock, outerInline] = aligns(elRect(target));
+        const settled = elRect(target);
+        const [outerBlock, outerInline] = aligns(settled);
+        const holds = chain.map((at) => {
+          const shown = clippedRect(target, settled, port(at));
+          return {
+            x: shown.left <= settled.left && shown.right >= settled.right,
+            y: shown.top <= settled.top && shown.bottom >= settled.bottom,
+            left: at.scrollLeft,
+            top: at.scrollTop,
+          };
+        });
         scroll(target, outerBlock, rect, outerInline);
+        const placed = elRect(target);
+        const restored = chain.findIndex((at, index) => {
+          const hold = holds[index]!;
+          return (hold.x && at.scrollLeft !== hold.left) || (hold.y && at.scrollTop !== hold.top);
+        });
+        if (restored !== -1) {
+          chain.forEach((at, index) => {
+            const hold = holds[index]!;
+            if (hold.x || hold.y) at.scrollTo({ left: hold.x ? hold.left : at.scrollLeft, top: hold.y ? hold.top : at.scrollTop, behavior: 'instant' });
+          });
+          chain.slice(restored + 1).forEach((at, index) => {
+            const hold = holds[restored + 1 + index]!;
+            const now = elRect(target);
+            at.scrollBy({ left: hold.x ? 0 : now.left - placed.left, top: hold.y ? 0 : now.top - placed.top, behavior: 'instant' });
+          });
+          const after = elRect(target);
+          scrolled = rect.left !== after.left || rect.top !== after.top;
+        }
       }
       return true;
     },

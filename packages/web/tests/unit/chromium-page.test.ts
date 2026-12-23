@@ -1381,6 +1381,17 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it.each(['visible', 'hidden'])('scrolls only the page to a tap target below the viewport that already fits in its smooth-scrolling list (row overflow %s)', async (overflow) => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = '<style>body{margin:0;height:2400px} section{margin-top:600px;height:220px;overflow:auto;scroll-behavior:smooth} button{margin-top:150px;height:50px}</style><section><div style="height:1200px;overflow:${overflow}"><button id="target" onclick="this.dataset.at = [this.closest(&quot;section&quot;).scrollTop, scrollY]">Buy</button></div></section>'`);
+      await performOnNode(own, registry, (await onlyNode(own, '#target')).ref, { kind: 'tap' }, call(2_000));
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('#target').dataset.at`)).toBe('0,475');
+    } finally {
+      await own.close();
+    }
+  });
+
   it('drags with HTML drag events inside a frame an ancestor scales', async () => {
     const own = await tab('/scaled-drag');
     try {
