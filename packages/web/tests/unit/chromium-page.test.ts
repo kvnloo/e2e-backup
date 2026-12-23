@@ -1394,6 +1394,17 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('taps an item in an overflow-hidden group hidden in a scrolling menu on a smooth-scrolling page without scrolling the page', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = '<style>html{scroll-behavior:smooth} body{margin:0;height:2000px} #menu{position:absolute;top:380px;left:20px;width:260px;height:160px;overflow:auto} .group{overflow:hidden;margin:8px} .group button{display:block;height:40px}</style><output>none</output><div id="menu"><div class="group"><button>Alice</button><button>Bob</button><button>Carol</button></div><div class="group"><button>Dave</button><button>Erin</button><button id="frank">Frank</button></div></div>'; const menu = document.querySelector('#menu'); addEventListener('scroll', () => { menu.hidden = true; }); menu.onclick = (event) => { document.querySelector('output').textContent = event.target.textContent; }`);
+      await performOnNode(own, registry, (await onlyNode(own, '#frank')).ref, { kind: 'tap' }, call(2_000));
+      expect(await own.evaluateMainWorld<[string, number, number]>(own.mainFrame, `[document.querySelector('output').textContent, scrollY, document.querySelector('#menu').scrollTop]`)).toEqual(['Frank', 0, 104]);
+    } finally {
+      await own.close();
+    }
+  });
+
   it('presses the exact centre of a box at fractional coordinates, in the page and in a frame', async () => {
     const own = await tab('/seek-bar');
     try {
