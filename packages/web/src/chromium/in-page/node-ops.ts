@@ -790,11 +790,12 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const bodyGivesOverflow = (rootStyle: CSSStyleDeclaration, bodyStyle: CSSStyleDeclaration): boolean =>
     rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible' && !contained(rootStyle) && !contained(bodyStyle);
   const holdsFixed = (style: CSSStyleDeclaration): boolean => {
-    if ([style.filter, style.backdropFilter].some((value) => value !== 'none') || /filter/.test(style.willChange)) return true;
+    const changes = style.willChange.split(',').map((change) => change.trim());
+    if ([style.filter, style.backdropFilter].some((value) => value !== 'none') || changes.some((change) => change === 'filter' || change === 'backdrop-filter')) return true;
     if (style.display === 'inline') return false;
     return [style.transform, style.translate, style.rotate, style.scale, style.perspective].some((value) => value !== 'none') ||
       /layout|paint|strict|content/.test(style.contain) ||
-      /transform|translate|rotate|scale|perspective/.test(style.willChange) ||
+      changes.some((change) => ['transform', 'translate', 'rotate', 'scale', 'perspective'].includes(change)) ||
       style.contentVisibility !== 'visible';
   };
   const containsFrom = (position: string, style: CSSStyleDeclaration): boolean => (position === 'fixed' ? holdsFixed(style) : position !== 'absolute' || style.position !== 'static');
