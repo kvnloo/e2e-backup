@@ -381,6 +381,21 @@ describe('Chromium CDP selector and role-query parity', () => {
     expect(await nameOf('later')).toEqual(['']);
   });
 
+  it('reads a located element whose role prohibits a name with the empty name Playwright reads, not its title', async () => {
+    await setBoth(`
+      <time datetime="2026-12-31" title="December 31" data-testid="due">Dec 31</time>
+      <strong title="December 31" data-testid="count">5</strong>
+      <div role="generic" title="Draft" data-testid="note">Hi</div>
+      <span title="Tooltip" data-testid="tip">i</span>
+    `);
+    const names = async (...ids: string[]) => {
+      const nodes = await Promise.all(ids.map((value) =>
+        handle.locate({ kind: 'query', query: { kind: 'testId', value: { kind: 'string', value, exact: true } } }, op)));
+      return nodes.flat().map((node) => node.name ?? '');
+    };
+    expect(await names('due', 'count', 'note', 'tip')).toEqual(['', '', '', 'Tooltip']);
+  });
+
   it('aligns raw role= descriptions for an empty error region, a repeated id, a progressbar, and a closed details', async () => {
     await setBoth(`
       <p><input aria-label="Code" title="Three capitals" aria-describedby="code-error" data-testid="code"><span id="code-error" role="alert"></span></p>

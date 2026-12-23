@@ -159,6 +159,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     accnameInputs: boolean;
     hiddenNames: boolean;
     placeholderNames: boolean;
+    prohibitedNames: boolean;
   } =
     options.mode.kind === 'tree'
       ? {
@@ -177,6 +178,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
           accnameInputs: false,
           hiddenNames: true,
           placeholderNames: true,
+          prohibitedNames: true,
         }
       : {
           attributes: null,
@@ -194,6 +196,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
           accnameInputs: true,
           hiddenNames: false,
           placeholderNames: false,
+          prohibitedNames: false,
         };
 
   const memoized = <T,>(compute: (el: Element) => T): ((el: Element) => T) => {
@@ -2286,7 +2289,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const content = secure ? '' : projectedText(el, style);
     const text = projection.textLimit === null ? content : content.slice(0, projection.textLimit);
 
-    const accname = accessibleName(el);
+    const ariaRole = projection.prohibitedNames ? null : ariaRoleOf(el);
+    const accname = ariaRole !== null && prohibitsName(ariaRole) ? null : accessibleName(el);
     let name = reportedName(el, accname !== null && !projection.hiddenNames && isHiddenForAria(el) ? '' : accname);
     if (projection.nameLimit !== null && name !== null) name = name.slice(0, projection.nameLimit);
     const labels = labelsOf(el);
