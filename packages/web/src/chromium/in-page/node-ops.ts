@@ -1251,7 +1251,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       watches.get(element)?.stop();
       const view = ownerDocOf(element).defaultView ?? globalThis;
       const types = ['pointerdown', 'touchstart', 'pointerup', 'touchend', 'pointercancel', 'touchcancel', 'mousedown', 'mouseup', 'click'];
-      const settles = ['touchstart', 'touchend'];
+      const settles = ['pointerdown', 'touchstart', 'pointerup', 'touchend'];
       const started = new Set<string>();
       let at: { readonly clientX: number; readonly clientY: number } | undefined;
       let movedAside = false;

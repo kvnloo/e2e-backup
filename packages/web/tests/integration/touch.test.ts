@@ -79,6 +79,11 @@ const ROUTES: Record<string, string> = {
     host.addEventListener('click', (event) => window.paid.push(event.target.className));
     host.addEventListener('touchstart', () => { host.innerHTML = '<button class="pressed" style="width:120px;height:60px">Pay</button>'; });
   </script>`,
+  '/removes-on-press': `<!doctype html><input id="address" aria-label="Address" value="12 m"><ul id="list" role="listbox" style="position:absolute;margin:0;padding:0;list-style:none;width:300px;background:#fff"><li role="option" style="padding:12px">12 Market Street</li><li role="option" style="padding:12px">120 Market Street</li></ul><p>Delivery time</p><p id="out">open</p>
+    <div id="backdrop" data-testid="backdrop" style="position:fixed;inset:0;background:#0006"></div><script>
+    for (const option of document.querySelectorAll('[role=option]')) option.onpointerdown = () => { document.querySelector('#address').value = option.textContent; document.querySelector('#list').remove(); };
+    document.querySelector('#backdrop').onpointerup = () => { document.querySelector('#backdrop').remove(); document.querySelector('#out').textContent = 'closed'; };
+  </script>`,
   '/moving': `<!doctype html><style>body{margin:0}</style><button id="b" style="position:fixed;left:0;top:0;width:80px;height:40px">Move</button>${LISTEN}<script>
     document.getElementById('b').addEventListener('touchstart', () => {
       document.getElementById('b').style.left = '300px';
@@ -521,6 +526,14 @@ describe('web({ touchscreen })', () => {
     await session.screen.getByRole('button', 'Pay').tap();
     await session.screen.getByRole('button', 'Pay').tap();
     expect(await session.screen.evaluate<string[]>('window.paid')).toEqual(['pressed', 'pressed']);
+  });
+
+  it('taps a backdrop and an option that the page removes in its own pointerup or pointerdown handler, as Playwright does', async () => {
+    await using session = await launch(touchHost);
+    await session.screen.navigate('/removes-on-press');
+    await session.screen.getByTestId('backdrop').tap();
+    await session.screen.getByRole('option', '120 Market Street').tap();
+    expect(await session.screen.evaluate<[string, string]>("[document.querySelector('#out').textContent, document.querySelector('#address').value]")).toEqual(['closed', '120 Market Street']);
   });
 
   it('dispatches touch hold for longPress() without advancing click detail', async () => {
