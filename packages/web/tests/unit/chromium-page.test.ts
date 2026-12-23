@@ -136,6 +136,7 @@ const PAGES: Readonly<Record<string, string>> = {
   '/perspective-card': `<!doctype html><body><div id="card" style="margin:180px 300px;width:380px;line-height:24px;transform:perspective(600px) rotateY(45deg) rotateZ(-10deg)" onclick="this.dataset.hit = event.target.textContent">
     <div>Boarding pass</div><div>Seoul to Paris</div><div>Flight 52</div><div>Terminal 1</div><div>Gate 18</div><div>Seat 24A</div><div>Group 2</div><div>Boarding 09:00</div><div>Departure 09:30</div>
   </div></body>`,
+  '/perspective-card-frame': '<!doctype html><body style="margin:0"><iframe id="card-frame" src="/perspective-card" style="display:block;width:760px;height:480px;border:0"></iframe></body>',
   '/upload': '<!doctype html><body><input id="u" type="file"></body>',
   '/reuse-upload': `<!doctype html><body><input id="u" type="file" multiple hidden><button id="all" onclick="const input = document.querySelector('#u'); input.click(); input.multiple = false">Import all</button></body>`,
   '/directory-upload': `<!doctype html><body><input id="d" type="file" webkitdirectory onchange="event.stopImmediatePropagation(); globalThis.imported = this.files[0].name"></body>`,
@@ -1907,6 +1908,19 @@ describe('CdpPage regressions on real Chromium', () => {
       const [card] = await nodesOn(own, selectorNode('#card'));
       await performOnNode(own, registry, card!.ref, { kind: 'tap' }, call());
       expect(await own.evaluateMainWorld<string>(own.mainFrame, 'document.querySelector("#card").dataset.hit')).toBe('Gate 18');
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('taps the middle of the drawn shape of an element under perspective inside an iframe, not of its box', async () => {
+    const own = await tab('/perspective-card-frame');
+    try {
+      await expect.poll(() => own.frames().filter((each) => each.mainWorldId !== undefined).length).toBe(2);
+      const [card] = await nodesOn(own, frameNode('#card-frame', selectorNode('#card')));
+      await performOnNode(own, registry, card!.ref, { kind: 'tap' }, call());
+      const inner = own.frames().find((each) => each.frameId !== own.mainFrame)!;
+      expect(await own.evaluateMainWorld<string>(inner.frameId, 'document.querySelector("#card").dataset.hit')).toBe('Gate 18');
     } finally {
       await own.close();
     }
