@@ -670,7 +670,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       if (child.nodeType === 3 && run && shown) out += casedText((child as Text).data, style.textTransform, node, preceding);
       else if (child instanceof Element) out += foreignTextOf(child, run, preceding);
     }
-    return starts ? `\n${out}\n` : out;
+    return starts && shown ? `\n${out}\n` : out;
   };
 
   const checksVisible = (el: Element, check?: CheckVisibilityOptions): boolean => {

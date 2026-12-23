@@ -22,6 +22,7 @@ const PAGE = `
   <fwd-outer data-testid="forwarded">Forwarded</fwd-outer>
   <up-case data-testid="cased">shout</up-case>
   <veil-box data-testid="veiled">Veiled</veil-box>
+  <p data-testid="pin">JR<svg width="16" height="16"><circle cx="8" cy="8" r="6"/><text visibility="hidden">Kyoto</text></svg>12 <shipping-cost></shipping-cost></p>
   <p data-testid="plain" style="text-transform: capitalize">ab<x-empty></x-empty>cd  ef<br>gh <svg><text>Label</text></svg></p>
   <p data-testid="chart"><svg><text style="text-transform: uppercase">Shown<tspan style="display: none">Hidden</tspan><tspan style="text-transform: lowercase"> Mon</tspan></text></svg> <shipping-cost></shipping-cost></p>
   <script>
@@ -99,6 +100,7 @@ describe('text an open shadow root renders', () => {
     expect(await texts(byTestId('forwarded'))).toEqual(['']);
     expect(await texts(byTestId('cased'))).toEqual(['SHOUT']);
     expect(await texts(byTestId('veiled'))).toEqual(['']);
+    expect(await texts(byTestId('pin'))).toEqual(['JR12 $4.00']);
     expect(await texts(byTestId('chart'))).toEqual(['SHOWN mon $4.00']);
   });
 
