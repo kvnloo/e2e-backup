@@ -480,8 +480,10 @@ export class Mouse {
     await this.keyboard.withModifiers(modifiers, options, async () => {
       const count = options.clickCount ?? 1;
       const resting = this.isAt(x, y);
-      if (!delay && count === 1 && this.buttons.length === 0) {
-        const settled = await Promise.allSettled([...(resting ? [] : [this.move(x, y)]), this.down({ button }), this.up({ button })]);
+      if (!delay && this.buttons.length === 0) {
+        const sent = resting ? [] : [this.move(x, y)];
+        for (let clickCount = 1; clickCount <= count; clickCount += 1) sent.push(this.down({ button, clickCount }), this.up({ button, clickCount }));
+        const settled = await Promise.allSettled(sent);
         const failed = settled.find((result) => result.status === 'rejected');
         if (failed !== undefined) throw failed.reason;
         signal?.throwIfAborted();
