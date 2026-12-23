@@ -14,6 +14,11 @@ const PAGE = `
   <p data-testid="tight">Save<x-gap style="display: inline-block"><i></i></x-gap>All</p>
   <button data-testid="save" style="text-transform: uppercase">Save<br>all <x-icon></x-icon></button>
   <button data-testid="localized" lang="ja" style="text-transform: capitalize">日本語help don't _id «&#x202f;bonjour&#x202f;» <span>ab_</span>test <span>日本語</span>help <x-icon></x-icon></button>
+  <p data-testid="masked" style="-webkit-text-security: disc">AB123456<x-icon></x-icon></p>
+  <div data-testid="masked-card" style="-webkit-text-security: disc">
+    <div>AB12</div>
+    <div><x-icon></x-icon></div>
+  </div>
   <drop-down data-testid="menu"><div>Delete item</div></drop-down>
   <details data-testid="folded"><summary>More</summary><p data-testid="inside">Folded <x-icon></x-icon></p></details>
   <div contenteditable data-testid="editor"><div>A   B</div><x-icon></x-icon></div>
@@ -85,9 +90,11 @@ describe('text an open shadow root renders', () => {
     expect(await texts(byTestId('wrapped'))).toEqual(['Terms Policy $4.00']);
   });
 
-  it('keeps reading an element around a host as innerText does: its case, its line breaks, and no slot the root hides', async () => {
+  it('keeps reading an element around a host as innerText does: its case, its masking, its line breaks, and no slot the root hides', async () => {
     expect(await texts(byTestId('save'))).toEqual(['SAVE ALL *']);
     expect(await texts(byTestId('localized'))).toEqual(["日本語Help Don't _Id « Bonjour » Ab_Test 日本語help *"]);
+    expect(await texts(byTestId('masked'))).toEqual(['•••••••••']);
+    expect(await texts(byTestId('masked-card'))).toEqual(['•••• •']);
     expect(await texts(byTestId('menu'))).toEqual(['Menu']);
   });
 

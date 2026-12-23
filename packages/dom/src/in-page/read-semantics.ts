@@ -658,6 +658,16 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
 
   const SVG_METADATA_TAGS: ReadonlySet<string> = new Set(['title', 'desc', 'metadata']);
 
+  const TEXT_SECURITY_MASKS = new Map([['disc', '\u2022'], ['circle', '\u25e6'], ['square', '\u25a0']]);
+
+  const securedText = (data: string, style: CSSStyleDeclaration): string => {
+    const mask = TEXT_SECURITY_MASKS.get(style.getPropertyValue('-webkit-text-security'));
+    if (mask === undefined) return data;
+    const Segmenter = typeof Intl === 'object' ? (Intl as Partial<typeof Intl>).Segmenter : undefined;
+    const glyphs = typeof Segmenter === 'function' ? Array.from(new Segmenter(undefined, { granularity: 'grapheme' }).segment(data)) : Array.from(data);
+    return mask.repeat(glyphs.length);
+  };
+
   const foreignTextOf = (node: Element, inRun: boolean, before: string): string => {
     if (isUnrendered(node)) return '';
     if (node instanceof HTMLElement) return isInlineLevel(styleOf(node)!) ? shadowTextOf(node) : `\n${shadowTextOf(node)}\n`;
@@ -715,7 +725,9 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         if (style?.visibility !== 'visible' || skipsContents(slot, style)) return;
         if (localOf(slot) === 'details' && isHtml(slot) && foldsBody(slot)) return;
         const data = (node as Text).data;
-        add(casedText(data, style.textTransform, slot, text), data.trim() !== '' || drawsBox(node as Text));
+        const draws = data.trim() !== '' || drawsBox(node as Text);
+        const cased = casedText(data, style.textTransform, slot, text);
+        add(draws ? securedText(cased, style) : cased, draws);
         return;
       }
       if (!(node instanceof Element) || isUnrendered(node)) return;
