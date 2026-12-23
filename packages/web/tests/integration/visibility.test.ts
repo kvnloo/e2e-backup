@@ -180,6 +180,7 @@ describe('the bounding box', () => {
     ['a curved non-scaling stroke under a rotation, measured on its control points', '<g transform="translate(60 20) rotate(30)"><path id="box" d="M0 0 c0 100 100 100 100 0" fill="none" stroke="teal" stroke-width="10" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></g>', { width: 273.56, height: 273.56 }],
     ['a non-scaling stroke under a root viewBox', '<svg width="300" height="200" viewBox="0 0 150 100"><line id="box" x1="10" x2="140" y1="50" y2="50" stroke="teal" stroke-width="8" vector-effect="non-scaling-stroke"/></svg>', { width: 268, height: 8 }],
     ['a stroked rect under a CSS perspective', '<svg width="400" height="200" style="transform:perspective(400px) rotateY(45deg)"><rect id="box" x="20" y="30" width="100" height="140" stroke="teal" stroke-width="8"/></svg>', { width: 130.75, height: 219.35 }],
+    ['a stroked rect moved toward a CSS perspective', '<svg width="400" height="200" style="transform:perspective(400px) translateZ(100px)"><rect id="box" x="20" y="30" width="100" height="140" stroke="teal" stroke-width="8"/></svg>', { width: 144, height: 197.33 }],
   ])('of an SVG shape: %s', async (_case, shape, size) => {
     await page.setContent(`<body style="margin:8px"><div style="zoom:2">${shape.startsWith('<svg') ? shape : `<svg width="300" height="200">${shape}</svg>`}</div></body>`);
     const { reader, playwright } = await boxOf('#box');

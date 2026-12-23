@@ -917,6 +917,17 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     ];
   };
 
+  const dividesByW = (el: Element): boolean => {
+    if (typeof DOMMatrix !== 'function') return false;
+    for (let at: Element | null = el; at !== null; at = isTopLayer(at) ? null : flatParentOf(at)) {
+      const transform = styleOf(at)?.transform ?? 'none';
+      if (!transform.startsWith('matrix3d')) continue;
+      const m = new DOMMatrix(transform);
+      if (m.m34 !== 0 || m.m44 !== 1) return true;
+    }
+    return false;
+  };
+
   const strokeRectOf = (el: Element, style: CSSStyleDeclaration | undefined): Box | undefined => {
     if (rawGetBBox === undefined || rawGetScreenCTM === undefined || rawGetCTM === undefined) return undefined;
     if (style === undefined || style.stroke === 'none') return undefined;
@@ -959,7 +970,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (screenCTM === null) return undefined;
     let root = el.ownerSVGElement;
     while (root?.ownerSVGElement) root = root.ownerSVGElement;
-    if (root !== null && transformMatrixOf(root) === null) {
+    if (root !== null && (transformMatrixOf(root) === null || dividesByW(root))) {
       const corners = typeof rawGetBoxQuads === 'function' ? rawGetBoxQuads.call(el).flatMap((quad): Point[] => [quad.p1, quad.p2, quad.p3, quad.p4].map((p): Point => [p.x, p.y])) : [];
       return corners.length === 0 ? undefined : boxAround(corners);
     }
