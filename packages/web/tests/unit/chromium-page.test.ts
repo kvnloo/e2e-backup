@@ -128,7 +128,7 @@ const PAGES: Readonly<Record<string, string>> = {
   </body>`,
   '/cancel-upload': `<!doctype html><body><input id="u" type="file" oncancel="this.dataset.cancelled = 'yes'"><button id="pick" onclick="document.querySelector('#u').click()">Pick</button></body>`,
   '/own-scroll-into-view': `<!doctype html><body><div style="position:relative;margin-top:1000px;overflow:auto;height:160px"><div style="height:500px">Teams</div><team-option style="display:block" onclick="this.textContent = 'Selected'">Sales</team-option></div><script>customElements.define('team-option', class extends HTMLElement { scrollIntoView() { this.parentElement.scrollTop = this.offsetTop; } });</script></body>`,
-  '/rotated-clipped': `<!doctype html><body><button style="position:fixed;left:-64px;top:90px;width:160px;height:26px;transform:rotate(45deg);transform-origin:left center" onclick="this.textContent = 'Clicked'">Release</button></body>`,
+  '/rotated-clipped': `<!doctype html><body style="margin:0"><button style="position:fixed;left:-64px;top:90px;width:160px;height:26px;transform:rotate(45deg);transform-origin:left center" onclick="this.textContent = 'Clicked'">Release</button></body>`,
   '/rotated-clipped-frames': `<!doctype html><body style="margin:0">
     <iframe id="near" src="/rotated-clipped" style="position:absolute;left:150px;top:0;width:320px;height:280px;border:0"></iframe>
     <iframe id="far" src="OTHER_SITE/rotated-clipped" style="position:absolute;left:150px;top:300px;width:320px;height:280px;border:0"></iframe>

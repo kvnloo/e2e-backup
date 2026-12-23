@@ -1155,7 +1155,8 @@ export class CdpPage {
   }
 
   async contentQuads(frameId: string, registryId: string): Promise<readonly (readonly number[])[]> {
-    const { session } = this.live(frameId);
+    const frame = this.live(frameId);
+    const { session } = frame;
     const objectGroup = newObjectGroup();
     try {
       const objectId = await this.resolveRegistryId(frameId, registryId, objectGroup);
@@ -1163,19 +1164,18 @@ export class CdpPage {
         if (cause instanceof ProtocolError && /Could not compute content quads/i.test(cause.message)) return { quads: [] };
         throw cause;
       });
-      if (frameId === this.mainFrameId || quads.length === 0) return quads;
-      const { result } = await session.send('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function () { return this.ownerDocument.documentElement; }', objectGroup });
-      if (result.objectId === undefined) return [];
-      const drawn = await session.send('DOM.getBoxModel', { objectId: result.objectId }).catch((cause: unknown) => {
+      if (frame.parentId === undefined || quads.length === 0 || this.live(frame.parentId).session !== session) return quads;
+      const { backendNodeId } = await session.send('DOM.getFrameOwner', { frameId });
+      const drawn = await session.send('DOM.getBoxModel', { backendNodeId }).catch((cause: unknown) => {
         if (cause instanceof ProtocolError && /Could not compute box model/i.test(cause.message)) return null;
         throw cause;
       });
-      const laid = await this.callOn<{ left: number; top: number; width: number; height: number }>(frameId, result.objectId, 'function () { const { left, top, width, height } = this.getBoundingClientRect(); return { left, top, width, height }; }');
-      if (drawn === null || laid.width <= 0 || laid.height <= 0 || !drawnUpright(drawn.model.border)) return [];
-      const [left = Number.NaN, top = Number.NaN, right = Number.NaN, , , bottom = Number.NaN] = drawn.model.border;
-      const scale = (right - left) / laid.width;
-      if (!(scale > 0) || Math.abs((bottom - top) / laid.height - scale) > scale * 0.01) return [];
-      return quads.map((quad) => quad.map((value, index) => index % 2 === 0 ? laid.left + (value - left) / scale : laid.top + (value - top) / scale));
+      const view = await this.callOn<{ width: number; height: number }>(frameId, objectId, 'function () { const view = this.ownerDocument.defaultView; return { width: view.innerWidth, height: view.innerHeight }; }');
+      if (drawn === null || view.width <= 0 || view.height <= 0 || !drawnUpright(drawn.model.content)) return [];
+      const [left = Number.NaN, top = Number.NaN, right = Number.NaN, , , bottom = Number.NaN] = drawn.model.content;
+      const scaleX = (right - left) / view.width;
+      const scaleY = (bottom - top) / view.height;
+      return quads.map((quad) => quad.map((value, index) => index % 2 === 0 ? (value - left) / scaleX : (value - top) / scaleY));
     } finally {
       this.releaseGroup(frameId, objectGroup);
     }
