@@ -3552,7 +3552,11 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       }
       const labels = labelsOf(el);
       if (labels.length > 0) {
-        const joined = labels.map((label) => normalizeText(rawAccTextOf(label, new Set([el]), false, includeHidden || isAriaHidden(label), false))).filter(Boolean).join(' ');
+        const joined = labels
+          .filter((label) => !labels.some((outer) => outer !== label && outer.contains(label)))
+          .map((label) => normalizeText(rawAccTextOf(label, new Set([el]), false, includeHidden || isAriaHidden(label), false)))
+          .filter(Boolean)
+          .join(' ');
         if (joined !== '') return joined;
       }
       if (isHtmlNs && local === 'input' && (el as Partial<HTMLInputElement>).type === 'file') return 'Choose File';

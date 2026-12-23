@@ -1513,6 +1513,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const readsAccname = (target: Element): boolean => accnameOnly || hasOwnName(target);
     if (labels.length > 0) {
       const joined = labels
+        .filter((label) => !labels.some((outer) => outer !== label && outer.contains(label)))
         .map((label) => (readsAccname(label) ? accnameOf(label) : nameTextOf(label, true, el)))
         .filter((text) => text !== '')
         .join(' ')

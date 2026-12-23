@@ -75,6 +75,13 @@ describe('Chromium CDP selector and role-query parity', () => {
     await expectSameAsPlaywright('role=textbox[name="Work"]', ['email']);
   });
 
+  it('reads the text of a label nested in another label of the same control once, as Playwright does', async () => {
+    await setBoth('<label>Notifications <label><input type="checkbox" role="switch" data-testid="alerts"><span>On</span></label></label>');
+    expect(await pwPage.getByRole('switch', { name: 'Notifications On', exact: true }).count()).toBe(1);
+    await expectSameAsPlaywright('role=switch[name="Notifications On"]', ['alerts']);
+    expect((await handle.locate(byRole('switch', 'Notifications On'), op)).map((node) => [node.testId, node.name])).toEqual([['alerts', 'Notifications On']]);
+  });
+
   it('filters icons by their own disabled state before reading the surrounding control', async () => {
     await setBoth(`
       <label for="q"><span role="img" aria-label="Info" data-testid="label">i</span></label><input id="q" disabled>
