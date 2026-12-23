@@ -24,6 +24,8 @@ const DOCUMENT = `
   <input id="secret" type="password" value="hunter2" style="position: absolute; left: 10px; top: 500px">
   <iframe id="frame" style="${BOX}; left: 700px; top: 10px; border: 0"
     srcdoc="<div id='framed' style='${BOX}; left: 50px; top: 0'></div>"></iframe>
+  <iframe id="scriptless" sandbox="allow-same-origin" style="${BOX}; left: 850px; top: -50px; border: 0"
+    srcdoc="<div id='framed' style='${BOX}; left: 0; top: 0'></div>"></iframe>
 `;
 
 describe('viewport intersection on the web engine', () => {
@@ -67,6 +69,7 @@ describe('viewport intersection on the web engine', () => {
     expect(await measure('#clipped-out')).toEqual({ intersects: false, ratio: 0 });
     expect(await measure('#scrolled-away')).toEqual({ intersects: false, ratio: 0 });
     expect(await measure('#framed', '#frame')).toEqual({ intersects: true, ratio: 0.5 });
+    expect(await measure('#framed', '#scriptless')).toEqual({ intersects: true, ratio: 0.5 });
   });
 
   it('reads an element with no box or an empty one as outside', async () => {

@@ -1044,9 +1044,9 @@ export class CdpPage {
     return result.value as T;
   }
 
-  async resolveBackendNode(frameId: string, backendNodeId: number, objectGroup?: string): Promise<string> {
+  async resolveBackendNode(frameId: string, backendNodeId: number, objectGroup?: string, world: 'main' | 'isolated' = 'main'): Promise<string> {
     const frame = this.live(frameId);
-    const executionContextId = await this.mainWorld(frameId);
+    const executionContextId = world === 'isolated' ? await this.ensureIsolatedWorld(frameId) : await this.mainWorld(frameId);
     const { object } = await frame.session.send('DOM.resolveNode', { backendNodeId, executionContextId, ...(objectGroup === undefined ? {} : { objectGroup }) });
     if (object.objectId === undefined) throw stale(`node ${backendNodeId} is no longer in the page`);
     return object.objectId;
