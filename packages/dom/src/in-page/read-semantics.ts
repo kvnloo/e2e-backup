@@ -621,7 +621,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   };
 
   const dropsOptionText = memoized((el: Element): boolean =>
-    el instanceof HTMLSelectElement && !isUnrendered(el) && textOf(el) === '' && optionTextOf(el) !== '');
+    el instanceof HTMLSelectElement && !isUnrendered(el) && styleOf(el)?.visibility === 'visible' && textOf(el) === '' && optionTextOf(el) !== '');
 
   const wordSegmenters = new Map<string | undefined, Intl.Segmenter | null>();
   const wordSegmenterOf = (lang: string | undefined): Intl.Segmenter | null => {
@@ -811,6 +811,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         add(style.visibility === 'visible' ? '\n' : '');
         return;
       }
+      if (localOf(node) === 'select' && style.visibility !== 'visible') return;
       const inner = walkedTextOf(node);
       shadow ||= inner.shadow;
       const block = (localOf(node) === 'select' ? listsOptions(node) : isBlockLevel(style)) && style.visibility === 'visible' && !skipsContents(node, style);

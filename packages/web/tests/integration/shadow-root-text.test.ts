@@ -18,6 +18,8 @@ const PAGE = `
   <label data-testid="plan">Plan<select><option>Standard</option></select> <shipping-cost></shipping-cost></label>
   <label data-testid="empty-plan">Plan<select></select>ned <shipping-cost></shipping-cost></label>
   <label data-testid="plain-plan">Plan<select><option>Standard</option></select></label>
+  <label data-testid="hidden-plan">Plan<select style="visibility: hidden"><option>Standard</option></select> <shipping-cost></shipping-cost></label>
+  <label data-testid="hidden-plain-plan">Plan<select style="visibility: hidden"><option>Standard</option></select></label>
   <button data-testid="save" style="text-transform: uppercase">Save<br>all <x-icon></x-icon></button>
   <article data-testid="schedule">From<span style="display: inline-block"><b style="display: block">Kyoto</b><time style="display: block">09:00</time></span>JST <x-icon></x-icon></article>
   <section data-testid="rent"><span style="display: table-cell">$1800</span>/mo <x-icon></x-icon></section>
@@ -105,6 +107,7 @@ describe('text an open shadow root renders', () => {
     expect(await texts(byTestId('wrapped'))).toEqual(['Terms Policy $4.00']);
     expect(await texts(byTestId('plan'))).toEqual(['Plan Standard $4.00']);
     expect(await texts(byTestId('empty-plan'))).toEqual(['Planned $4.00']);
+    expect(await texts(byTestId('hidden-plan'))).toEqual(['Plan $4.00']);
   });
 
   it('keeps reading an element around a host as innerText does: its case, its masking, its line breaks, and no slot the root hides', async () => {
@@ -174,8 +177,10 @@ describe.skipIf(!existsSync(firefox.executablePath()))('the options of a select,
     await app.close();
   });
 
-  it('reads them inside a label as Chromium does, with and without an open root beside the select', async () => {
+  it('reads them inside a label as Chromium does, with and without an open root beside the select, and not when the select is hidden', async () => {
     expect(await texts(byTestId('plan'))).toEqual(['Plan Standard $4.00']);
     expect(await texts(byTestId('plain-plan'))).toEqual(['Plan Standard']);
+    expect(await texts(byTestId('hidden-plan'))).toEqual(['Plan $4.00']);
+    expect(await texts(byTestId('hidden-plain-plan'))).toEqual(['Plan']);
   });
 });
