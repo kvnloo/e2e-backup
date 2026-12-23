@@ -693,6 +693,15 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return !drawsChild && styleOf(el)?.getPropertyValue('content-visibility') === 'auto';
   });
 
+  const firstLetterCased = (el: Element, text: string): string => {
+    const style = styleOf(el);
+    if (style === undefined || !/^(block|inline-block|list-item|flow-root|table-cell|table-caption)$/.test(style.display)) return text;
+    const transform = ownerDocOf(el).defaultView?.getComputedStyle(el, '::first-letter').textTransform;
+    if (transform === undefined || transform === style.textTransform) return text;
+    const [, lead = '', letter = ''] = /^([\s\p{Ps}\p{Pe}\p{Pi}\p{Pf}\p{Po}]*)([\p{L}\p{N}])/u.exec(text) ?? [];
+    return letter === '' ? text : lead + casedText(letter, transform, el, '') + text.slice(lead.length + letter.length);
+  };
+
   const walkedTextOf = memoized((el: Element): { readonly text: string; readonly shadow: boolean } => {
     if (!(el instanceof HTMLElement) || isUnrendered(el)) return { text: textOf(el), shadow: false };
     const skipped = isInSkippedAutoContent(el) || holdsSkippedAutoContent(el);
@@ -740,7 +749,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const root = openShadowOf(el);
     if (root !== null) childNodesOf(root).forEach(read);
     shadow ||= drawn;
-    return shadow || skipped ? { text, shadow } : { text: textOf(el), shadow };
+    return shadow || skipped ? { text: firstLetterCased(el, text), shadow } : { text: textOf(el), shadow };
   });
 
   const shadowTextOf = (el: Element): string => walkedTextOf(el).text;
