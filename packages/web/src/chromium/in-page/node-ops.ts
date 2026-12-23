@@ -3374,8 +3374,8 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       style.display !== 'contents' && style.visibility !== 'visible' && !(element instanceof HTMLOptionElement && elClosest(element, 'select') !== null);
     const hiddenFromName = (element: Element, style: CSSStyleDeclaration): boolean =>
       getAttr(element, 'aria-hidden')?.toLowerCase() === 'true' || style.display === 'none' || visibilityHidesFromName(element, style);
-    const embeddedInLabelledBy = (el: Element): boolean => !labelledByTargetsOf(el).includes(el);
-    const rawAccTextOf = (el: Element, visited: Set<Element>, inReference = false, hiddenAllowed = false, embedded = false, fromContent = false, inDescription?: boolean): string => {
+    const embeddedInLabelledBy = (el: Element): 'labelledBy' | false => (labelledByTargetsOf(el).includes(el) ? false : 'labelledBy');
+    const rawAccTextOf = (el: Element, visited: Set<Element>, inReference = false, hiddenAllowed = false, embedded: boolean | 'labelledBy' = false, fromContent = false, inDescription?: boolean): string => {
       if (skipForText(el) || visited.has(el)) return '';
       visited.add(el);
       if (!inReference) {
@@ -3411,7 +3411,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
         const btnTitle = getAttr(el, 'title');
         return btnTitle === null ? '' : btnTitle.trim();
       }
-      const controlText = controlTextOf(el, presentational, visited, embedded || inDescription === true);
+      const controlText = controlTextOf(el, presentational, visited, embedded === true || inDescription === true);
       if (controlText !== null) return controlText;
       const svgTitle = presentational ? null : svgTitleOf(el);
       if (svgTitle !== null) return svgTitle;
