@@ -789,11 +789,14 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     style.contain !== 'none' || (style.containerType ?? 'normal').split(' ').some((type) => type !== 'normal' && type !== 'scroll-state');
   const bodyGivesOverflow = (rootStyle: CSSStyleDeclaration, bodyStyle: CSSStyleDeclaration): boolean =>
     rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible' && !contained(rootStyle) && !contained(bodyStyle);
-  const holdsFixed = (style: CSSStyleDeclaration): boolean =>
-    [style.transform, style.translate, style.rotate, style.scale, style.perspective, style.filter, style.backdropFilter].some((value) => value !== 'none') ||
-    /layout|paint|strict|content/.test(style.contain) ||
-    /transform|translate|rotate|scale|perspective|filter/.test(style.willChange) ||
-    style.contentVisibility !== 'visible';
+  const holdsFixed = (style: CSSStyleDeclaration): boolean => {
+    if ([style.filter, style.backdropFilter].some((value) => value !== 'none') || /filter/.test(style.willChange)) return true;
+    if (style.display === 'inline') return false;
+    return [style.transform, style.translate, style.rotate, style.scale, style.perspective].some((value) => value !== 'none') ||
+      /layout|paint|strict|content/.test(style.contain) ||
+      /transform|translate|rotate|scale|perspective/.test(style.willChange) ||
+      style.contentVisibility !== 'visible';
+  };
   const containsFrom = (position: string, style: CSSStyleDeclaration): boolean => (position === 'fixed' ? holdsFixed(style) : position !== 'absolute' || style.position !== 'static');
   const clippedRect = (
     target: Element,
