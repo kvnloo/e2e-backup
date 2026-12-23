@@ -3,12 +3,12 @@ import path from 'node:path';
 import type { EngineDoctorCheck } from '@e2e-dev/core/engine';
 import { obj } from './objects.ts';
 import type { MobileAppDeclaration } from './app.ts';
-import { runCommand } from './errors.ts';
+import { message, runCommand } from './errors.ts';
 import type { AgentDeviceClient, MobileOptions } from './options.ts';
 import { deviceSelection, type SlotBinding } from './bindings.ts';
 import { parsePlistDict } from './plist.ts';
 import { attachTarget, type AttachedSession } from './attach.ts';
-import { bindConfiguredDevices, isDeviceList, listDevices } from './pool.ts';
+import { bindConfiguredDevices, harmonyPhone, isDeviceList, listDevices } from './pool.ts';
 import type { MobileRuntime } from './worker.ts';
 
 const MACHINE_CHECKS = new Set(['agent-device', 'toolchain', 'ios-runner-cache']);
@@ -40,7 +40,8 @@ export async function mobileDoctor(runtime: MobileRuntime, info: DoctorInfo): Pr
     return [{ id: 'attach-session', status: 'fail', message: cause instanceof Error ? cause.message : String(cause) }, ...build];
   }
   if (found === undefined) await runtime.ensureDaemon(info.signal);
-  const client = createClient(found !== undefined ? 'e2e-doctor' : options.session ?? 'e2e-doctor');
+  const session = found !== undefined ? 'e2e-doctor' : options.session ?? 'e2e-doctor';
+  const client = createClient(session);
   const checks: EngineDoctorCheck[] = found === undefined
     ? []
     : [{ id: 'attach-session', status: 'pass', message: `agent-device session "${found.requested}" is open on ${found.deviceName}` }];
@@ -48,13 +49,21 @@ export async function mobileDoctor(runtime: MobileRuntime, info: DoctorInfo): Pr
     ? () => classifyIosTarget(devices, client, info)
     : async (): Promise<IosTargetKind> => (found.kind === 'simulator' || found.kind === 'device' ? found.kind : 'unknown');
   checks.push(...(await buildCheck(options, info, classify)));
-  const targets = found === undefined
-    ? (await doctorBindings(devices, options, client, info.signal)).map((binding, index) => ({ name: devices[index], binding }))
-    : [{ name: found.deviceName, binding: { deviceId: found.deviceId } }];
+  const targets = await doctorTargets(found, devices, options, client, info.signal);
   const targetApp = info.app.appPath === undefined ? info.app.bundleId : undefined;
   const reported = new Set<string>();
-  for (const { name, binding } of targets) {
+  for (const { name, binding: configured } of targets) {
     info.log(`agent-device doctor${name === undefined ? '' : ` for "${name}"`}`);
+    let binding: Pick<SlotBinding, 'device' | 'deviceId'> | undefined = configured;
+    if (options.platform === 'harmonyos' && found === undefined) {
+      try {
+        const phone = await harmonyPhone(client, name === undefined ? undefined : { device: name }, session, info.signal);
+        binding = { deviceId: phone.id };
+      } catch (cause) {
+        if (info.signal.aborted) throw cause;
+        return [...checks, { id: 'device', status: 'fail', message: message(cause) }];
+      }
+    }
     const result = await runCommand(
       'doctor',
       () => client.command.doctor(obj({ ...deviceSelection(options.platform, binding), targetApp, signal: info.signal })),
@@ -73,6 +82,18 @@ export async function mobileDoctor(runtime: MobileRuntime, info: DoctorInfo): Pr
     }
   }
   return checks;
+}
+
+async function doctorTargets(
+  found: AttachedSession | undefined,
+  devices: readonly (string | undefined)[],
+  options: MobileOptions,
+  client: AgentDeviceClient,
+  signal: AbortSignal,
+): Promise<readonly { readonly name: string | undefined; readonly binding: SlotBinding | undefined }[]> {
+  if (found !== undefined) return [{ name: found.deviceName, binding: { deviceId: found.deviceId } }];
+  if (options.platform === 'harmonyos') return devices.map((name) => ({ name, binding: undefined }));
+  return (await doctorBindings(devices, options, client, signal)).map((binding, index) => ({ name: devices[index], binding }));
 }
 
 async function doctorBindings(

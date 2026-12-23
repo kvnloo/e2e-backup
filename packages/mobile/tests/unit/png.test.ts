@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { maskPng } from '../../src/png.ts';
+import { harmonyScreenshotPng, maskPng } from '../../src/png.ts';
 import { decodePng, encodePng, rawPng, type DecodedPng } from '../helpers/png.ts';
 
 async function masking(...args: Parameters<typeof maskPng>): Promise<DecodedPng> {
@@ -79,4 +80,17 @@ describe('screenshot masking', () => {
     expect([...masked.pixels.subarray(0, 4)]).toEqual([0, 0, 0, 255]);
     expect([...masked.pixels.subarray(4, 8)]).toEqual([9, 9, 9, 255]);
   });
+});
+
+it('converts HDC JPEG captures to PNG and retains a native PNG', async () => {
+  const png = encodePng(solid(4, 4, 4, 255));
+  const jpeg = readFileSync(new URL('../fixtures/square.jpg', import.meta.url));
+  expect(await harmonyScreenshotPng(png)).toBe(png);
+  const normalized = await harmonyScreenshotPng(jpeg);
+  expect(Array.from(normalized.subarray(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+  expect(decodePng(normalized)).toMatchObject({ width: 2, height: 2 });
+});
+
+it('classifies a corrupt HDC JPEG as a capture failure', async () => {
+  await expect(harmonyScreenshotPng(new Uint8Array([0xff, 0xd8]))).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
 });
