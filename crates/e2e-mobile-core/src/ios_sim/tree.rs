@@ -1,0 +1,665 @@
+//! What a snapshot says, from the elements the accessibility reader delivers.
+
+use crate::types::*;
+
+/// Raw values of `XCUIElementType`.
+pub mod kind {
+    pub const OTHER: u16 = 1;
+    pub const APPLICATION: u16 = 2;
+    pub const WINDOW: u16 = 4;
+    pub const SHEET: u16 = 5;
+    pub const ALERT: u16 = 7;
+    pub const BUTTON: u16 = 9;
+    pub const RADIO_BUTTON: u16 = 10;
+    pub const CHECK_BOX: u16 = 12;
+    pub const POPOVER: u16 = 18;
+    pub const KEYBOARD: u16 = 19;
+    pub const KEY: u16 = 20;
+    pub const NAVIGATION_BAR: u16 = 21;
+    pub const TAB_BAR: u16 = 22;
+    pub const TOOLBAR: u16 = 24;
+    pub const TABLE: u16 = 26;
+    pub const COLLECTION_VIEW: u16 = 32;
+    pub const SWITCH: u16 = 40;
+    pub const TOGGLE: u16 = 41;
+    pub const SEARCH_FIELD: u16 = 45;
+    pub const SCROLL_VIEW: u16 = 46;
+    pub const STATIC_TEXT: u16 = 48;
+    pub const TEXT_FIELD: u16 = 49;
+    pub const SECURE_TEXT_FIELD: u16 = 50;
+    pub const TEXT_VIEW: u16 = 52;
+    pub const WEB_VIEW: u16 = 58;
+    /// Content of another process, such as a web page. Not in XCTest's public table.
+    pub const REMOTE: u16 = 83;
+}
+use kind::*;
+
+const NAMES: [&str; 83] = [
+    "Any",
+    "Other",
+    "Application",
+    "Group",
+    "Window",
+    "Sheet",
+    "Drawer",
+    "Alert",
+    "Dialog",
+    "Button",
+    "RadioButton",
+    "RadioGroup",
+    "CheckBox",
+    "DisclosureTriangle",
+    "PopUpButton",
+    "ComboBox",
+    "MenuButton",
+    "ToolbarButton",
+    "Popover",
+    "Keyboard",
+    "Key",
+    "NavigationBar",
+    "TabBar",
+    "TabGroup",
+    "Toolbar",
+    "StatusBar",
+    "Table",
+    "TableRow",
+    "TableColumn",
+    "Outline",
+    "OutlineRow",
+    "Browser",
+    "CollectionView",
+    "Slider",
+    "PageIndicator",
+    "ProgressIndicator",
+    "ActivityIndicator",
+    "SegmentedControl",
+    "Picker",
+    "PickerWheel",
+    "Switch",
+    "Toggle",
+    "Link",
+    "Image",
+    "Icon",
+    "SearchField",
+    "ScrollView",
+    "ScrollBar",
+    "StaticText",
+    "TextField",
+    "SecureTextField",
+    "DatePicker",
+    "TextView",
+    "Menu",
+    "MenuItem",
+    "MenuBar",
+    "MenuBarItem",
+    "Map",
+    "WebView",
+    "IncrementArrow",
+    "DecrementArrow",
+    "Timeline",
+    "RatingIndicator",
+    "ValueIndicator",
+    "SplitGroup",
+    "Splitter",
+    "RelevanceIndicator",
+    "ColorWell",
+    "HelpTag",
+    "Matte",
+    "DockItem",
+    "Ruler",
+    "RulerMarker",
+    "Grid",
+    "LevelIndicator",
+    "Cell",
+    "LayoutArea",
+    "LayoutItem",
+    "Handle",
+    "Stepper",
+    "Tab",
+    "TouchBar",
+    "StatusItem",
+];
+
+/// Bits of `UIAccessibilityTraits`, by number.
+mod trait_bit {
+    pub const BUTTON: u32 = 0;
+    pub const LINK: u32 = 1;
+    pub const IMAGE: u32 = 2;
+    pub const SELECTED: u32 = 3;
+    pub const KEYBOARD_KEY: u32 = 5;
+    pub const STATIC_TEXT: u32 = 6;
+    pub const NOT_ENABLED: u32 = 8;
+    pub const HEADING: u32 = 16;
+    pub const TEXT_ENTRY: u32 = 18;
+    pub const PICKER: u32 = 19;
+    pub const IS_EDITING: u32 = 21;
+    pub const TAB_BAR: u32 = 22;
+    pub const SECURE: u32 = 24;
+    pub const WEB_CONTENT_MAP: u32 = 36;
+    pub const TEXT_AREA: u32 = 47;
+    pub const TOGGLE_BUTTON: u32 = 53;
+    pub const ALERT: u32 = 56;
+}
+
+const SCROLL_INDICATOR: &str = "_UIScrollViewScrollIndicator";
+const KEYBOARD_WINDOW: &str = "UIRemoteKeyboardWindow";
+
+/// A bar taller than this share of the screen is a container of floating ones, and hides nothing by itself.
+const TALLEST_BAR: f64 = 0.4;
+
+/// One element, with its frame on the screen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Element {
+    pub depth: u32,
+    pub kind: u16,
+    pub traits: u64,
+    pub frame: Rect,
+    /// The nearest public UIKit class.
+    pub class: String,
+    pub label: String,
+    pub identifier: String,
+    pub value: String,
+    pub placeholder: String,
+}
+
+impl Element {
+    fn has(&self, bit: u32) -> bool {
+        self.traits >> bit & 1 == 1
+    }
+
+    pub fn is_field(&self) -> bool {
+        matches!(self.kind, TEXT_FIELD | SECURE_TEXT_FIELD | TEXT_VIEW | SEARCH_FIELD)
+    }
+
+    fn is_secure(&self) -> bool {
+        self.kind == SECURE_TEXT_FIELD || self.has(trait_bit::SECURE)
+    }
+
+    pub fn is_focused(&self) -> bool {
+        self.has(trait_bit::IS_EDITING)
+    }
+
+    fn is_scroller(&self) -> bool {
+        matches!(self.kind, SCROLL_VIEW | TABLE | COLLECTION_VIEW | WEB_VIEW)
+    }
+
+    fn shows_hint(&self) -> bool {
+        self.is_field() && !self.placeholder.is_empty() && (self.value.is_empty() || self.value == self.placeholder)
+    }
+
+    /// Whether a field holds text. A password's value is dots, one per character.
+    pub fn is_filled(&self) -> bool {
+        !self.value.is_empty() && !self.shows_hint()
+    }
+
+    fn checked(&self, role: Option<&str>) -> Option<Checked> {
+        let word = if role.is_some() { self.value.split(", ").nth(1).unwrap_or_default() } else { self.value.as_str() };
+        let checkable = matches!(self.kind, SWITCH | TOGGLE | CHECK_BOX | RADIO_BUTTON) || (self.kind == BUTTON && self.has(trait_bit::TOGGLE_BUTTON));
+        if !checkable && role.is_none() {
+            return None;
+        }
+        match word {
+            "1" | "checked" => Some(Checked::State(true)),
+            "0" | "unchecked" => Some(Checked::State(false)),
+            "2" | "mixed" => Some(Checked::Mixed(Mixed::Mixed)),
+            _ => None,
+        }
+    }
+}
+
+/// Maps UIKit's automation type to an `XCUIElementType`, as XCTest does: the tables are the ones of XCTAutomationSupport
+/// (`XCTElementTypeFromAXAutomationType` and `XCTElementTypeFromClassAndTraits`) on iOS 27. The second covers what UIKit
+/// leaves without a type, such as the fields of a web page.
+pub fn element_kind(automation: u16, traits: u64) -> u16 {
+    use trait_bit::*;
+    const BY_TRAIT: [(u32, u16); 11] = [
+        (ALERT, kind::ALERT),
+        (TEXT_AREA, TEXT_VIEW),
+        (KEYBOARD_KEY, KEY),
+        (PICKER, 39),
+        (TAB_BAR, 44),
+        (WEB_CONTENT_MAP, 57),
+        (TEXT_ENTRY, TEXT_FIELD),
+        (BUTTON, kind::BUTTON),
+        (LINK, 42),
+        (IMAGE, 43),
+        (STATIC_TEXT, kind::STATIC_TEXT),
+    ];
+    let has = |bit: u32| traits >> bit & 1 == 1;
+    match automation {
+        // An alert is typed as a sheet whatever its style.
+        3..=8 if has(ALERT) => kind::ALERT,
+        0 if has(TEXT_ENTRY) && has(SECURE) => SECURE_TEXT_FIELD,
+        0 => BY_TRAIT.iter().find(|(bit, _)| has(*bit)).map_or(OTHER, |(_, kind)| *kind),
+        1..=8 => [APPLICATION, WINDOW, SHEET, 6, 3, kind::ALERT, 8, REMOTE][usize::from(automation) - 1],
+        kind => kind,
+    }
+}
+
+/// The role words React Native starts a value with, for a role UIKit has no trait for: `checkbox, checked`.
+const REACT_NATIVE_ROLES: [&str; 16] = [
+    "alert",
+    "checkbox",
+    "combo box",
+    "menu",
+    "menu bar",
+    "menu item",
+    "progress bar",
+    "radio button",
+    "radio group",
+    "scroll bar",
+    "spin button",
+    "switch",
+    "tab",
+    "tab list",
+    "timer",
+    "tool bar",
+];
+
+fn described_role(element: &Element) -> Option<&'static str> {
+    if !matches!(element.kind, OTHER | BUTTON) {
+        return None;
+    }
+    let word = element.value.split(", ").next()?;
+    REACT_NATIVE_ROLES.into_iter().find(|role| *role == word)
+}
+
+fn contains(rect: &Rect, point: Point) -> bool {
+    (rect.x..rect.x + rect.width).contains(&point.x) && (rect.y..rect.y + rect.height).contains(&point.y)
+}
+
+fn overlap(a: &Rect, b: &Rect) -> Rect {
+    let (left, top) = (a.x.max(b.x), a.y.max(b.y));
+    let (right, bottom) = ((a.x + a.width).min(b.x + b.width), (a.y + a.height).min(b.y + b.height));
+    Rect { x: left, y: top, width: (right - left).max(0.0), height: (bottom - top).max(0.0) }
+}
+
+/// For each element, the position after its last descendant.
+fn ends(elements: &[Element]) -> Vec<usize> {
+    let mut ends = vec![elements.len(); elements.len()];
+    let mut open: Vec<usize> = Vec::new();
+    for (at, element) in elements.iter().enumerate() {
+        while let Some(last) = open.pop_if(|last| elements[*last].depth >= element.depth) {
+            ends[last] = at;
+        }
+        open.push(at);
+    }
+    ends
+}
+
+/// Something in front of other elements.
+struct Cover {
+    at: usize,
+    end: usize,
+    rect: Rect,
+    /// A bar or the keyboard is in front of all its app shows, an alert only of what comes before it.
+    over_all: bool,
+    /// Nothing beside it takes a touch either.
+    modal: bool,
+}
+
+pub struct Tree {
+    pub nodes: Vec<RawNode>,
+    pub keyboard: KeyboardInfo,
+    pub truncated: bool,
+}
+
+/// Reads the elements of one app as the nodes of a snapshot.
+pub fn read(elements: &[Element], viewport: ViewportSize, params: &SnapshotParams) -> Tree {
+    let ends = ends(elements);
+    let screen = Rect { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
+    let on_keyboard = keyboard_parts(elements, &ends);
+    let keyboard = keyboard(elements, &on_keyboard, &screen);
+    let covers = covers(elements, &ends, viewport, &keyboard);
+
+    let mut nodes: Vec<RawNode> = Vec::with_capacity(elements.len());
+    let mut truncated = false;
+    // Per open ancestor: its depth here, whether it was kept, and what it clips its content to.
+    let mut open: Vec<(u32, bool, Rect)> = Vec::new();
+    for (at, element) in elements.iter().enumerate() {
+        while open.pop_if(|(depth, ..)| *depth >= element.depth).is_some() {}
+        let clip = open.last().map_or(screen, |(.., clip)| *clip);
+        let depth = open.iter().filter(|(_, kept, _)| *kept).count() as u32;
+        let too_deep = params.max_depth.is_some_and(|max| depth > max);
+        truncated |= too_deep;
+        let kept = !too_deep && element.class != SCROLL_INDICATOR && (!params.interactive_only || is_interactive(element));
+        let clips = element.is_scroller() && !element.frame.is_empty();
+        open.push((element.depth, kept, if clips { overlap(&clip, &element.frame) } else { clip }));
+        if !kept {
+            continue;
+        }
+        let (above, below) = if clips { hidden(elements, at, ends[at]) } else { (false, false) };
+        let center = element.frame.center();
+        let reachable = !element.frame.is_empty() && contains(&clip, center);
+        let covered = || covers.iter().any(|cover| cover.hides(at, on_keyboard[at], center, &element.frame, elements, &ends));
+        let role = described_role(element);
+        let secure = element.is_secure();
+        let text = |text: &str| Some(text.to_owned()).filter(|text| !text.is_empty());
+        let enabled = !element.has(trait_bit::NOT_ENABLED);
+        nodes.push(RawNode {
+            subrole: text(&element.class),
+            role_description: role.map(str::to_owned),
+            label: text(&element.label),
+            value: if secure { None } else { text(&element.value) },
+            identifier: text(&element.identifier),
+            placeholder: text(&element.placeholder),
+            rect: element.frame,
+            enabled,
+            selected: element.has(trait_bit::SELECTED),
+            checked: element.checked(role),
+            focused: element.is_focused(),
+            secure,
+            hint_showing: element.shows_hint(),
+            heading: element.has(trait_bit::HEADING),
+            scrollable: element.is_scroller(),
+            hidden_above: above,
+            hidden_below: below,
+            hittable: enabled && reachable && !covered(),
+            on_keyboard: on_keyboard[at],
+            ..RawNode::new(nodes.len() as u32, depth, name(element.kind))
+        });
+    }
+    Tree { nodes, keyboard, truncated }
+}
+
+pub fn name(kind: u16) -> &'static str {
+    NAMES.get(usize::from(kind)).copied().unwrap_or("Other")
+}
+
+/// Whether a user can act on the element, or needs it to place one that they can.
+fn is_interactive(element: &Element) -> bool {
+    const TEXT_AND_LAYOUT: [u16; 13] = [0, OTHER, 3, WINDOW, 25, 28, 34, 35, 36, 43, STATIC_TEXT, 65, REMOTE];
+    // An accessible view with no role is how a button looks when its app never said that it is one.
+    let named = element.kind == OTHER && !(element.label.is_empty() && element.value.is_empty());
+    named || element.is_focused() || !TEXT_AND_LAYOUT.contains(&element.kind)
+}
+
+/// Which elements belong to the software keyboard: all that its window holds.
+fn keyboard_parts(elements: &[Element], ends: &[usize]) -> Vec<bool> {
+    let mut parts = vec![false; elements.len()];
+    for (at, element) in elements.iter().enumerate() {
+        let window = element.kind == WINDOW && element.class == KEYBOARD_WINDOW;
+        if window && elements[at..ends[at]].iter().any(|element| element.kind == KEYBOARD) {
+            parts[at + 1..ends[at]].fill(true);
+        } else if element.kind == KEYBOARD {
+            parts[at..ends[at]].fill(true);
+        }
+    }
+    parts
+}
+
+/// The band of the screen the keyboard takes. One that was dismissed stays in the tree, below the screen.
+fn keyboard(elements: &[Element], on_keyboard: &[bool], screen: &Rect) -> KeyboardInfo {
+    let shown = |element: &&Element| overlap(&element.frame, screen).height >= 1.0;
+    let Some(board) = elements.iter().filter(|element| element.kind == KEYBOARD).find(shown) else { return KeyboardInfo::Absent };
+    let (mut top, mut bottom) = (board.frame.y, board.frame.y + board.frame.height);
+    // The suggestions above the keys and the buttons below them are elements beside the keyboard's own.
+    for (element, _) in elements.iter().zip(on_keyboard).filter(|(element, on)| **on && !element.frame.is_empty()) {
+        if element.frame.height < screen.height * TALLEST_BAR && element.kind != OTHER {
+            top = top.min(element.frame.y);
+            bottom = bottom.max(element.frame.y + element.frame.height);
+        }
+    }
+    let band = Rect { x: board.frame.x, y: top, width: board.frame.width, height: bottom - top };
+    KeyboardInfo::Visible { frame: overlap(&band, screen) }
+}
+
+fn covers(elements: &[Element], ends: &[usize], viewport: ViewportSize, keyboard: &KeyboardInfo) -> Vec<Cover> {
+    let mut covers: Vec<Cover> = Vec::new();
+    for (at, element) in elements.iter().enumerate() {
+        let (rect, end) = (element.frame, ends[at]);
+        let bar = matches!(element.kind, NAVIGATION_BAR | TAB_BAR | TOOLBAR) && rect.height <= viewport.height * TALLEST_BAR;
+        let panel = matches!(element.kind, ALERT | SHEET | POPOVER);
+        if (bar || panel) && !rect.is_empty() {
+            covers.push(Cover { at, end, rect, over_all: bar, modal: element.kind == ALERT });
+        }
+    }
+    if let KeyboardInfo::Visible { frame } = keyboard {
+        covers.push(Cover { at: elements.len(), end: elements.len(), rect: *frame, over_all: true, modal: false });
+    }
+    covers
+}
+
+impl Cover {
+    fn hides(&self, at: usize, on_keyboard: bool, center: Point, frame: &Rect, elements: &[Element], ends: &[usize]) -> bool {
+        let inside = (self.at..self.end).contains(&at);
+        let is_ancestor = at < self.at && ends[at] > self.at;
+        // The system lists some elements twice, once in the bar they are on and once beside it.
+        let twin = || elements.get(self.at..self.end).is_some_and(|parts| parts.iter().any(|part| part.frame == *frame));
+        if inside || is_ancestor || (on_keyboard && self.at == elements.len()) || (!self.over_all && at > self.at) {
+            return false;
+        }
+        (self.modal || contains(&self.rect, center)) && !twin()
+    }
+}
+
+/// Whether a vertical scroller has content above and below what it shows. Its indicator says how far it is scrolled and
+/// over how many pages; without one, the elements outside its frame tell.
+fn hidden(elements: &[Element], at: usize, end: usize) -> (bool, bool) {
+    let frame = elements[at].frame;
+    let parts = &elements[at + 1..end];
+    let indicator = parts.iter().find(|part| part.class == SCROLL_INDICATOR && part.depth == elements[at].depth + 1 && part.frame.height > part.frame.width);
+    if let Some(indicator) = indicator {
+        let digits =
+            |text: &str| text.chars().skip_while(|char| !char.is_ascii_digit()).take_while(char::is_ascii_digit).collect::<String>().parse::<u32>().ok();
+        if let (Some(pages), Some(percent)) = (digits(&indicator.label), digits(&indicator.value))
+            && pages > 1
+        {
+            return (percent > 0, percent < 100);
+        }
+    }
+    let mut hidden = (false, false);
+    for part in parts.iter().filter(|part| part.class != SCROLL_INDICATOR && !part.frame.is_empty()) {
+        // One that is beside the scroller belongs to a row that scrolls sideways.
+        if part.frame.x < frame.x + frame.width && part.frame.x + part.frame.width > frame.x {
+            hidden.0 |= part.frame.y + part.frame.height <= frame.y + 1.0;
+            hidden.1 |= part.frame.y >= frame.y + frame.height - 1.0;
+        }
+    }
+    hidden
+}
+
+/// The button of an alert that accepts or dismisses it. `None` when no alert shows.
+pub fn alert_button(elements: &[Element], action: AlertAction) -> Option<Element> {
+    // What people tap to agree, in English; in another language the place of a button decides.
+    const ACCEPTS: [&str; 9] = ["Allow While Using App", "Allow Full Access", "Allow", "OK", "Open", "Continue", "Yes", "Install", "Allow Once"];
+    const DISMISSES: [&str; 7] = ["Don’t Allow", "Don't Allow", "Cancel", "Not Now", "No", "Close", "Ask App Not to Track"];
+    let ends = ends(elements);
+    let at = elements.iter().rposition(|element| element.kind == ALERT)?;
+    let mut buttons: Vec<&Element> = Vec::new();
+    for element in &elements[at..ends[at]] {
+        if element.kind == BUTTON && !element.frame.is_empty() && !buttons.iter().any(|known| known.frame == element.frame) {
+            buttons.push(element);
+        }
+    }
+    let known = |labels: &[&str]| labels.iter().find_map(|label| buttons.iter().find(|button| button.label == *label));
+    let row = buttons.iter().all(|button| (button.frame.y - buttons[0].frame.y).abs() < 1.0);
+    // UIKit puts the button that goes on last, on the right, and a stack of them with the one that cancels at the end.
+    let by_place = match (action, row) {
+        (AlertAction::Accept, true) => buttons.iter().max_by(|a, b| a.frame.x.total_cmp(&b.frame.x)),
+        (AlertAction::Dismiss, true) => buttons.iter().min_by(|a, b| a.frame.x.total_cmp(&b.frame.x)),
+        (AlertAction::Accept, false) => buttons.iter().min_by(|a, b| a.frame.y.total_cmp(&b.frame.y)),
+        (AlertAction::Dismiss, false) => buttons.iter().max_by(|a, b| a.frame.y.total_cmp(&b.frame.y)),
+    };
+    let by_name = match action {
+        AlertAction::Accept => known(&ACCEPTS),
+        AlertAction::Dismiss => known(&DISMISSES),
+    };
+    by_name.or(by_place).copied().cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREEN: ViewportSize = ViewportSize { width: 390.0, height: 844.0 };
+    const ALL: SnapshotParams = SnapshotParams { interactive_only: false, max_depth: None, max_children: None };
+
+    fn el(depth: u32, kind: u16, label: &str, frame: [f64; 4]) -> Element {
+        let [x, y, width, height] = frame;
+        Element { depth, kind, label: label.into(), frame: Rect { x, y, width, height }, ..Default::default() }
+    }
+
+    fn node<'a>(tree: &'a Tree, label: &str) -> &'a RawNode {
+        tree.nodes.iter().find(|node| node.label.as_deref() == Some(label)).unwrap_or_else(|| panic!("no {label}"))
+    }
+
+    fn app() -> Vec<Element> {
+        vec![el(0, APPLICATION, "App", [0.0, 0.0, 390.0, 844.0]), el(1, WINDOW, "", [0.0, 0.0, 390.0, 844.0])]
+    }
+
+    #[test]
+    fn a_type_comes_from_uikit_or_from_the_traits() {
+        assert_eq!(name(element_kind(1, 0)), "Application");
+        assert_eq!(name(element_kind(9, 0)), "Button");
+        assert_eq!(name(element_kind(3, 1 << 56)), "Alert");
+        assert_eq!(name(element_kind(0, 1 << 18)), "TextField");
+        assert_eq!(name(element_kind(0, 1 << 18 | 1 << 24)), "SecureTextField");
+        assert_eq!(name(element_kind(0, 1 << 6)), "StaticText");
+        assert_eq!(name(element_kind(0, 0)), "Other");
+        assert_eq!(name(element_kind(8, 0)), "Other", "content of another process has no name of its own");
+        assert_eq!(NAMES[usize::from(WEB_VIEW)], "WebView");
+        assert_eq!(NAMES[usize::from(SEARCH_FIELD)], "SearchField");
+    }
+
+    #[test]
+    fn a_react_native_value_names_the_role_and_the_state() {
+        let read = |value: &str, kind: u16| {
+            let element = Element { value: value.into(), ..el(2, kind, "x", [0.0, 0.0, 10.0, 10.0]) };
+            let tree = super::read(&[app(), vec![element]].concat(), SCREEN, &ALL);
+            let node = node(&tree, "x").clone();
+            (node.role_description, node.checked, node.value)
+        };
+        assert_eq!(read("checkbox, checked", OTHER), (Some("checkbox".into()), Some(Checked::State(true)), Some("checkbox, checked".into())));
+        assert_eq!(read("checkbox, mixed", OTHER).1, Some(Checked::Mixed(Mixed::Mixed)));
+        assert_eq!(read("tab, expanded", OTHER), (Some("tab".into()), None, Some("tab, expanded".into())));
+        // What a user typed is no role.
+        assert_eq!(read("menu, checked", TEXT_FIELD).0, None);
+        assert_eq!((read("1", SWITCH).1, read("0", SWITCH).1, read("1", SLIDER).1), (Some(Checked::State(true)), Some(Checked::State(false)), None));
+    }
+    const SLIDER: u16 = 33;
+
+    #[test]
+    fn a_password_is_never_in_the_tree() {
+        let mut elements = app();
+        elements.push(Element { value: "••••".into(), traits: 1 << 24, ..el(2, SECURE_TEXT_FIELD, "PIN", [0.0, 100.0, 200.0, 40.0]) });
+        elements.push(Element { value: "Name".into(), placeholder: "Name".into(), ..el(2, TEXT_FIELD, "Name", [0.0, 200.0, 200.0, 40.0]) });
+        assert!(elements[2].is_filled() && !elements[3].is_filled());
+        let tree = read(&elements, SCREEN, &ALL);
+        let pin = node(&tree, "PIN");
+        assert!(pin.secure && pin.value.is_none());
+        assert!(node(&tree, "Name").hint_showing);
+    }
+
+    #[test]
+    fn only_a_node_a_tap_reaches_is_hittable() {
+        let mut elements = app();
+        elements.push(el(2, NAVIGATION_BAR, "bar", [0.0, 47.0, 390.0, 54.0]));
+        elements.push(el(3, BUTTON, "back", [16.0, 47.0, 44.0, 44.0]));
+        elements.push(el(2, SCROLL_VIEW, "list", [0.0, 0.0, 390.0, 700.0]));
+        elements.push(el(3, BUTTON, "under the bar", [0.0, 50.0, 390.0, 40.0]));
+        elements.push(el(3, BUTTON, "shown", [0.0, 300.0, 390.0, 40.0]));
+        elements.push(el(3, BUTTON, "scrolled out", [0.0, 720.0, 390.0, 40.0]));
+        elements.push(Element { traits: 1 << 8, ..el(3, BUTTON, "disabled", [0.0, 400.0, 390.0, 40.0]) });
+        elements.push(el(2, BUTTON, "back twin", [16.0, 47.0, 44.0, 44.0]));
+        elements.push(el(2, BUTTON, "off screen", [400.0, 300.0, 44.0, 44.0]));
+        elements.push(el(2, BUTTON, "no size", [10.0, 300.0, 0.0, 0.0]));
+        // UIKit's floating bars sit in a container as large as the screen.
+        elements.push(el(2, TOOLBAR, "container", [0.0, 0.0, 390.0, 844.0]));
+        let tree = read(&elements, SCREEN, &ALL);
+        let hittable: Vec<_> = tree.nodes.iter().filter(|node| node.hittable && node.role == "Button").filter_map(|node| node.label.as_deref()).collect();
+        assert_eq!(hittable, ["back", "shown", "back twin"]);
+    }
+
+    #[test]
+    fn an_alert_takes_every_touch_until_it_is_answered() {
+        let mut elements = app();
+        elements.push(el(2, BUTTON, "behind", [0.0, 700.0, 390.0, 40.0]));
+        elements.push(el(2, ALERT, "Open?", [50.0, 300.0, 290.0, 200.0]));
+        elements.push(el(3, BUTTON, "Cancel", [60.0, 440.0, 130.0, 44.0]));
+        elements.push(el(3, BUTTON, "Open", [200.0, 440.0, 130.0, 44.0]));
+        elements.push(el(2, BUTTON, "Open", [200.0, 440.0, 130.0, 44.0]));
+        let tree = read(&elements, SCREEN, &ALL);
+        assert!(!node(&tree, "behind").hittable);
+        assert_eq!(tree.nodes.iter().filter(|node| node.hittable && node.label.as_deref() == Some("Open")).count(), 2);
+    }
+
+    #[test]
+    fn a_keyboard_covers_what_is_behind_it_only_while_it_is_on_screen() {
+        let with = |y: f64| {
+            let mut elements = app();
+            elements.push(el(2, BUTTON, "submit", [0.0, 700.0, 390.0, 40.0]));
+            elements.push(Element { class: KEYBOARD_WINDOW.into(), ..el(1, WINDOW, "", [0.0, 0.0, 390.0, 844.0]) });
+            elements.push(el(2, OTHER, "holder", [0.0, 0.0, 390.0, 844.0]));
+            elements.push(el(3, KEYBOARD, "", [0.0, y, 390.0, 227.0]));
+            elements.push(el(4, KEY, "a", [5.0, y + 5.0, 30.0, 50.0]));
+            elements.push(el(3, BUTTON, "Dictate", [313.0, y + 216.0, 68.0, 69.0]));
+            read(&elements, SCREEN, &ALL)
+        };
+        let shown = with(559.0);
+        assert_eq!(shown.keyboard, KeyboardInfo::Visible { frame: Rect { x: 0.0, y: 559.0, width: 390.0, height: 285.0 } });
+        assert!(!node(&shown, "submit").hittable && node(&shown, "a").hittable);
+        assert!(node(&shown, "Dictate").on_keyboard && !node(&shown, "submit").on_keyboard);
+        let gone = with(888.0);
+        assert_eq!(gone.keyboard, KeyboardInfo::Absent);
+        assert!(node(&gone, "submit").hittable);
+    }
+
+    #[test]
+    fn a_scroller_tells_what_it_hides() {
+        let read = |parts: Vec<Element>| {
+            let list = el(2, SCROLL_VIEW, "list", [0.0, 100.0, 390.0, 500.0]);
+            let tree = super::read(&[app(), vec![list], parts].concat(), SCREEN, &ALL);
+            assert!(tree.nodes.iter().all(|node| node.subrole.as_deref() != Some(SCROLL_INDICATOR)));
+            let list = node(&tree, "list");
+            (list.hidden_above, list.hidden_below)
+        };
+        let indicator = |label: &str, value: &str| {
+            vec![Element { class: SCROLL_INDICATOR.into(), value: value.into(), ..el(3, OTHER, label, [357.0, 100.0, 30.0, 500.0]) }]
+        };
+        assert_eq!(read(indicator("Vertical scroll bar, 3 pages", "0%")), (false, true));
+        assert_eq!(read(indicator("Vertical scroll bar, 3 pages", "40%")), (true, true));
+        assert_eq!(read(indicator("Vertical scroll bar, 3 pages", "100%")), (true, false));
+        assert_eq!(read(indicator("Vertical scroll bar, 1 page", "0%")), (false, false));
+        assert_eq!(read(vec![el(3, BUTTON, "above", [0.0, 40.0, 390.0, 50.0]), el(3, BUTTON, "shown", [0.0, 200.0, 390.0, 50.0])]), (true, false));
+        // The next card of a carousel is beside the screen, not below it.
+        assert_eq!(read(vec![el(3, BUTTON, "card", [400.0, 700.0, 300.0, 50.0])]), (false, false));
+    }
+
+    #[test]
+    fn leaving_out_layout_keeps_each_control_under_its_nearest_kept_ancestor() {
+        let mut elements = app();
+        elements.push(el(2, SCROLL_VIEW, "list", [0.0, 0.0, 390.0, 844.0]));
+        elements.push(el(3, OTHER, "", [0.0, 0.0, 390.0, 100.0]));
+        elements.push(el(4, BUTTON, "deep", [0.0, 0.0, 390.0, 50.0]));
+        elements.push(el(2, OTHER, "", [0.0, 0.0, 390.0, 100.0]));
+        elements.push(el(3, BUTTON, "beside", [0.0, 0.0, 390.0, 50.0]));
+        let tree = read(&elements, SCREEN, &SnapshotParams { interactive_only: true, ..ALL });
+        let shape: Vec<_> = tree.nodes.iter().map(|node| (node.index, node.depth, node.label.as_deref().unwrap_or_default())).collect();
+        assert_eq!(shape, [(0, 0, "App"), (1, 1, "list"), (2, 2, "deep"), (3, 1, "beside")]);
+        let cut = read(&elements, SCREEN, &SnapshotParams { max_depth: Some(2), ..ALL });
+        assert!(cut.truncated && cut.nodes.iter().all(|node| node.depth <= 2));
+        assert!(!tree.truncated);
+    }
+
+    #[test]
+    fn an_alert_is_answered_by_name_and_else_by_place() {
+        let answer = |buttons: &[(&str, [f64; 4])], action| {
+            let mut elements = app();
+            elements.push(el(2, ALERT, "Allow?", [50.0, 300.0, 290.0, 200.0]));
+            elements.extend(buttons.iter().map(|(label, frame)| el(3, BUTTON, label, *frame)));
+            alert_button(&elements, action).map(|button| button.label)
+        };
+        let (left, right) = ([60.0, 440.0, 130.0, 44.0], [200.0, 440.0, 130.0, 44.0]);
+        let row = [("Abbrechen", left), ("Öffnen", right)];
+        assert_eq!(answer(&row, AlertAction::Accept).as_deref(), Some("Öffnen"));
+        assert_eq!(answer(&row, AlertAction::Dismiss).as_deref(), Some("Abbrechen"));
+        let stack =
+            [("Allow Once", [60.0, 340.0, 270.0, 44.0]), ("Allow While Using App", [60.0, 390.0, 270.0, 44.0]), ("Don’t Allow", [60.0, 440.0, 270.0, 44.0])];
+        assert_eq!(answer(&stack, AlertAction::Accept).as_deref(), Some("Allow While Using App"));
+        assert_eq!(answer(&stack, AlertAction::Dismiss).as_deref(), Some("Don’t Allow"));
+        // The only button does both.
+        assert_eq!(answer(&[("OK", left)], AlertAction::Dismiss).as_deref(), Some("OK"));
+        assert!(alert_button(&app(), AlertAction::Accept).is_none());
+    }
+}
