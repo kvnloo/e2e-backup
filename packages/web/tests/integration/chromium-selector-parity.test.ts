@@ -583,6 +583,15 @@ describe('Chromium CDP selector and role-query parity', () => {
     await expectSameAsPlaywright(':is(:is(.seat, .berth))', ['3a', '9a']);
   });
 
+  it('keeps a :light() inside :is() or :where() to the light DOM, while the other branches still reach an open shadow root, as Playwright does', async () => {
+    await setBoth('<footer><help-widget></help-widget><a href="#" data-testid="terms">Terms</a><button data-testid="save">Save</button></footer>', () => {
+      document.querySelector('help-widget')!.attachShadow({ mode: 'open' }).innerHTML = '<a href="#" data-testid="help">Help</a><button data-testid="chat">Chat</button>';
+    });
+    await expectSameAsPlaywright('footer :is(a, :light(button))', ['help', 'terms', 'save']);
+    await expectSameAsPlaywright('footer :where(:light(button))', ['save']);
+    await expectSameAsPlaywright('footer button:is(:light(button))', ['save', 'chat']);
+  });
+
   it('orders layout matches by the last layout pseudo-class, including one inside :is(), as Playwright does', async () => {
     await setBoth(`
       <style>button, div { display: block; width: 100px; height: 40px }</style>

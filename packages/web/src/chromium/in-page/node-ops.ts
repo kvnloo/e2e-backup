@@ -2490,8 +2490,9 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       }
       return { compounds, combinators: raw.combinators, scoped: hasScopePseudo(trimmedItem, true), widensRoot: compounds.some((parsed) => hasScopePseudo(parsed.css, true)) };
     });
-    return items.some(({ compounds, combinators, scoped, widensRoot }) =>
-      matchesFrom(element, compounds, combinators, compounds.length - 1, scope, limit, expanded || scoped, expanded || widensRoot, widensRoot ? widenForScope(queryRoot) : queryRoot, light));
+    const queried = lightRoot;
+    return items.some(({ compounds, combinators, scoped, widensRoot }) => queryingIn(queried, () =>
+      matchesFrom(element, compounds, combinators, compounds.length - 1, scope, limit, expanded || scoped, expanded || widensRoot, widensRoot ? widenForScope(queryRoot) : queryRoot, light)));
   };
   const hasLeadingCombinator = (source: string): boolean => {
     let quote = '';
@@ -2597,6 +2598,16 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     layoutScores = outer;
     return result;
   };
+  let lightRoot: Node | undefined;
+  const queryingIn = <T,>(root: Node | undefined, run: () => T): T => {
+    const outer = lightRoot;
+    lightRoot = root;
+    const result = run();
+    lightRoot = outer;
+    return result;
+  };
+  const leadOf = (compound: { readonly css: string; readonly pseudos: readonly PwPseudo[] }): PwPseudo | undefined =>
+    (compound.css === '*' ? compound.pseudos.find((p) => p.kind === 'is' || p.kind === 'light' || p.kind === 'nth-match') : undefined);
   const matchesCompound = (
     element: Element,
     parsed: { readonly css: string; readonly pseudos: readonly PwPseudo[] },
@@ -2607,6 +2618,10 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     light = false,
   ): boolean => {
     const { css: compound, pseudos } = parsed;
+    const queried = lightRoot;
+    lightRoot = undefined;
+    const lead = queried === undefined ? undefined : leadOf(parsed);
+    if (lead?.kind === 'light' && rootNodeOf(element) !== queried) return false;
     if (!matchesBase(element, compound, scope)) return false;
     for (const pseudo of pseudos) {
       if (pseudo.kind === 'visible') {
@@ -2622,7 +2637,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       } else if (pseudo.kind === 'not') {
         if (matchesSelectorList(element, pseudo.arg, scope, limit, expanded, queryRoot, light)) return false;
       } else if (pseudo.kind === 'is') {
-        const matchesList = (): boolean => matchesSelectorList(element, pseudo.arg, scope, limit, expanded, queryRoot, light);
+        const matchesList = (): boolean => queryingIn(pseudo === lead ? queried : undefined, () => matchesSelectorList(element, pseudo.arg, scope, limit, expanded, queryRoot, light));
         if (!(pseudo === leadIs?.pseudo ? withLayoutScores(leadIs.scores, matchesList) : matchesList())) return false;
       } else if (pseudo.kind === 'light') {
         if (!matchesSelectorList(element, pseudo.arg, scope, limit, expanded, queryRoot, true)) return false;
@@ -2740,8 +2755,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     validateItems(parsed);
   };
   const leadIsOf = (compound: { readonly css: string; readonly pseudos: readonly PwPseudo[] }): (PwPseudo & { readonly arg: string }) | undefined => {
-    if (compound.css !== '*') return undefined;
-    const lead = compound.pseudos.find((p) => p.kind === 'is' || p.kind === 'light' || p.kind === 'nth-match');
+    const lead = leadOf(compound);
     return lead?.kind === 'is' ? lead : undefined;
   };
   const sortsInDocOrder = (compound: { readonly css: string; readonly pseudos: readonly PwPseudo[] }): boolean => {
@@ -2797,11 +2811,8 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
             })));
       };
       const leadingSibling = reachesFollowingSibling(compounds, raw.combinators);
-      const terminal = compounds.at(-1)!;
-      const terminalLight = !light && terminal.css === '*'
-        && terminal.pseudos.find((p) => p.kind === 'is' || p.kind === 'light' || p.kind === 'nth-match')?.kind === 'light';
       const widensRoot = compounds.some((parsed) => hasScopePseudo(parsed.css, true));
-      return { compounds, combinators: raw.combinators, scoped: hasOuterScope(compounds), leadingSibling, terminalLight, widensRoot };
+      return { compounds, combinators: raw.combinators, scoped: hasOuterScope(compounds), leadingSibling, widensRoot };
     });
     const scoped = items.some((item) => item.scoped);
     const isElementScope = nodeTypeOf(scope) === 1;
@@ -2844,8 +2855,8 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       const fromSibling = siblingCandidates.has(element);
       return items.some((item) => {
         if (fromSibling && !item.leadingSibling) return false;
-        if (item.terminalLight && rootNodeOf(element) !== scopeRootNode) return false;
-        return matchesFrom(element, item.compounds, item.combinators, item.compounds.length - 1, from, limit, item.scoped, item.widensRoot, item.widensRoot ? widenedRoot : scope, light);
+        return queryingIn(light ? undefined : scopeRootNode, () =>
+          matchesFrom(element, item.compounds, item.combinators, item.compounds.length - 1, from, limit, item.scoped, item.widensRoot, item.widensRoot ? widenedRoot : scope, light));
       });
     }));
     leadIs = outerLead;
