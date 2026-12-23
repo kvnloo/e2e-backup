@@ -828,6 +828,36 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const ys = [box.y - grow, box.y + box.height + grow];
     return boxAround(xs.flatMap((x) => ys.map((y) => mappedPoint(matrix, [x, y]))));
   };
+  const arcPointsOf = (from: Point, [rx = 0, ry = 0, angle = 0, large = 0, sweep = 0]: readonly number[], to: Point): Point[] => {
+    if (rx === 0 || ry === 0 || (from[0] === to[0] && from[1] === to[1])) return [];
+    const turn = (angle * Math.PI) / 180;
+    const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+    const [mx, my] = [(from[0] - to[0]) / 2, (from[1] - to[1]) / 2];
+    const [tx, ty] = [cos * mx + sin * my, cos * my - sin * mx];
+    const fit = Math.sqrt(Math.max(1, (tx * tx) / (rx * rx) + (ty * ty) / (ry * ry)));
+    const [sx, sy] = [Math.abs(rx) * fit, Math.abs(ry) * fit];
+    const unit = ([x, y]: Point): Point => [(cos * x + sin * y) / sx, (cos * y - sin * x) / sy];
+    const back = ([x, y]: Point): Point => [cos * sx * x - sin * sy * y, sin * sx * x + cos * sy * y];
+    const [u1, u2] = [unit(from), unit(to)];
+    const [dx, dy] = [u2[0] - u1[0], u2[1] - u1[1]];
+    const scale = Math.sqrt(Math.max(1 / (dx * dx + dy * dy) - 0.25, 0)) * (sweep === large ? -1 : 1);
+    const [cx, cy] = [(u1[0] + u2[0]) / 2 - dy * scale, (u1[1] + u2[1]) / 2 + dx * scale];
+    const start = Math.atan2(u1[1] - cy, u1[0] - cx);
+    let sweepAngle = Math.atan2(u2[1] - cy, u2[0] - cx) - start;
+    if (sweepAngle < 0 && sweep === 1) sweepAngle += 2 * Math.PI;
+    else if (sweepAngle > 0 && sweep === 0) sweepAngle -= 2 * Math.PI;
+    if (Math.abs(sweepAngle) < Math.PI / 1e6) return [];
+    const segments = Math.ceil(Math.abs(sweepAngle / ((2 * Math.PI) / 3)));
+    const step = sweepAngle / segments;
+    const t = Math.tan(step / 2);
+    const points: Point[] = [];
+    for (let k = 1; k <= segments; k++) {
+      const [ex, ey] = [Math.cos(start + k * step), Math.sin(start + k * step)];
+      points.push(back([cx + ex + t * ey, cy + ey - t * ex]));
+      if (k < segments) points.push(back([cx + ex, cy + ey]));
+    }
+    return points;
+  };
   const PATH_ARITY: Readonly<Record<string, number>> = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
   const pathPointsOf = (data: string): Point[] | null => {
     const tokens = Array.from(data.matchAll(PATH_TOKEN), ([token]) => token);
@@ -844,7 +874,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       const kind = command.toUpperCase();
       const arity = PATH_ARITY[kind];
       if (arity === undefined || (arity === 0 && !letter)) break;
-      if (kind === 'A') return null;
+      if (kind === 'A' && !tokens.slice(i + 3, i + 5).every((flag) => flag === '0' || flag === '1')) return null;
       const args = tokens.slice(i, i + arity).map(Number);
       if (args.length < arity || args.some(Number.isNaN)) break;
       i += arity;
@@ -858,6 +888,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       } else if (kind === 'Q' || kind === 'T') {
         lastControl = kind === 'Q' ? point(0) : reflected('QT');
         points.push(lastControl);
+      } else if (kind === 'A') {
+        points.push(...arcPointsOf(at, args, point(5)));
       }
       if (kind === 'Z') at = start;
       else if (kind === 'H') at = [ox + args[0]!, at[1]];
