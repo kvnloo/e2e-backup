@@ -3370,7 +3370,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
         const refTargets = labelledByTargetsOf(el);
         if (refTargets.length > 0) {
           const refParts = refTargets
-            .map((node) => rawAccTextOf(node, visited, true, hiddenAllowed || isAriaHidden(node), false, false).trim())
+            .map((node) => rawAccTextOf(node, visited, true, hiddenAllowed || (node !== el && isAriaHidden(node)), false, false).trim())
             .filter(Boolean);
           if (refParts.length > 0) return refParts.join(' ');
         }
