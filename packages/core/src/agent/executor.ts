@@ -130,10 +130,9 @@ export interface ExecutorObservation {
   readonly truncated: boolean;
   readonly viewport: ViewportSize;
   /**
-   * Whether an on-screen keyboard is showing, as the engine measured it apart
-   * from the tree; `false` when it measured none. Absent only when the engine
-   * did not measure it; the tree's `keyboard` and `key` nodes, or a
-   * screenshot, are then the evidence.
+   * Whether an on-screen keyboard is showing. The engine can infer `true`
+   * from visible keys or dock buttons in the tree. Only a platform reading
+   * can establish `false`. When absent, visibility is unknown.
    */
   readonly keyboardVisible?: boolean;
   /**

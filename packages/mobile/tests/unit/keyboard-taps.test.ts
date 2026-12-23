@@ -215,6 +215,9 @@ describe('keyboard tap safety', () => {
     const tap = () => h.handle.performAt!(at, { kind: 'tap' }, testCall());
     h.fake.respond('capture.snapshot', () => ({ ...hosted, truncated: true }));
     await expect(tap()).rejects.toMatchObject(blocked);
+    const [hold] = await h.handle.locate!(testIdQuery('ABOUT'), testCall());
+    await expect(h.handle.perform!(hold!.ref, { kind: 'longPress' }, testCall())).rejects.toMatchObject(blocked);
+    expect(h.fake.methods()).not.toContain('interactions.longPress');
     const [about] = await h.handle.locate!(testIdQuery('ABOUT'), testCall());
     await h.handle.perform!(about!.ref, { kind: 'tap' }, testCall());
     expect(h.fake.lastArgs('interactions.press')).toMatchObject({ ref: '@e4' });
