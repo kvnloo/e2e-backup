@@ -37,6 +37,8 @@ reviews:
     - '!**/boxes/**'
     - '!apps/*/.e2e/cache/**'
     - '!packages/desktop/src/native.ts'
+    - '!packages/mobile/src/native.ts'
+    - '!packages/mobile/src/wire.ts'
 
   path_instructions:
     - path: '**/*'

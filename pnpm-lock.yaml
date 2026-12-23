@@ -1109,6 +1109,14 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(jsdom@26.1.0(supports-color@8.1.1))(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
+  packages/mobile/npm/darwin-arm64: {}
+
+  packages/mobile/npm/darwin-x64: {}
+
+  packages/mobile/npm/linux-x64-gnu: {}
+
+  packages/mobile/npm/win32-x64: {}
+
   packages/moli:
     devDependencies:
       '@e2e-dev/web':

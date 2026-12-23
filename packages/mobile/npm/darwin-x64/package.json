@@ -1,0 +1,45 @@
+{
+  "name": "@e2e-dev/mobile-darwin-x64",
+  "version": "0.13.1",
+  "private": true,
+  "description": "The macOS x64 native driver of @e2e-dev/mobile, which npm installs with it",
+  "keywords": [
+    "e2e",
+    "mobile-testing",
+    "ios",
+    "android"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/e2e-inc/e2e.git",
+    "directory": "packages/mobile/npm/darwin-x64"
+  },
+  "bugs": {
+    "url": "https://github.com/e2e-inc/e2e/issues"
+  },
+  "homepage": "https://e2e.com/docs/mobile",
+  "engines": {
+    "node": "^22.22.3 || >=24.8.0"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public",
+    "tag": "latest"
+  },
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "main": "mobile.darwin-x64.node",
+  "files": [
+    "mobile.darwin-x64.node",
+    "NOTICE",
+    "THIRD_PARTY_LICENSES.md"
+  ],
+  "scripts": {
+    "prepublishOnly": "node ../../../../scripts/native/check-native.ts mobile"
+  }
+}

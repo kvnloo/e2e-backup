@@ -88,7 +88,7 @@
   "jsPlugins": [{ "name": "e2e", "specifier": "./scripts/oxlint-plugin/index.ts" }],
   "overrides": [
     {
-      "files": ["packages/desktop/src/native.ts"],
+      "files": ["packages/desktop/src/native.ts", "packages/mobile/src/native.ts"],
       "rules": {
         // napi-rs emits both `?` and `| undefined` for optional native parameters.
         "typescript/no-duplicate-type-constituents": "off"
@@ -327,7 +327,7 @@
       }
     },
     {
-      "files": ["docs/examples/**", "apps/web-benchmark/app/src/Examples/**", "packages/desktop/src/native.ts"],
+      "files": ["docs/examples/**", "apps/web-benchmark/app/src/Examples/**", "packages/desktop/src/native.ts", "packages/mobile/src/native.ts", "packages/mobile/src/wire.ts"],
       "rules": {
         "e2e/no-comments": "off"
       }

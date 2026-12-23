@@ -16,6 +16,7 @@ interface CargoPackage {
   readonly license: string | null;
   readonly repository: string | null;
   readonly manifest_path: string;
+  readonly source: string | null;
   readonly targets: readonly Target[];
 }
 
@@ -81,7 +82,7 @@ function linked(graph: Metadata, manifest: string): CargoPackage[] {
   }
   return [...seen]
     .map((id) => byId.get(id))
-    .filter((cargoPackage): cargoPackage is CargoPackage => cargoPackage !== undefined)
+    .filter((cargoPackage): cargoPackage is CargoPackage => cargoPackage !== undefined && cargoPackage.source !== null)
     .toSorted((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 }
 

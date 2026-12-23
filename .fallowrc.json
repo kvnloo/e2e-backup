@@ -57,6 +57,7 @@
     "packages/acp/tests/live/*.ts",
     "packages/e2e/tests/live/*.ts",
     "packages/e2e/src/config/register.ts",
+    "packages/mobile/src/native.ts",
     "plugins/e2e/scripts/claude-mcp.mjs",
     "scripts/docs-sync/cli.ts",
     "scripts/microbench/child.mjs"

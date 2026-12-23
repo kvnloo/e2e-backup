@@ -29,6 +29,8 @@ reviews:
       - '**/boxes/**'
       - 'apps/*/.e2e/cache/**'
       - 'packages/desktop/src/native.ts'
+      - 'packages/mobile/src/native.ts'
+      - 'packages/mobile/src/wire.ts'
 
   custom_instructions: |-
     ## Scope
