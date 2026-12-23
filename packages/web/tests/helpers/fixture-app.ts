@@ -504,7 +504,7 @@ export function startFixtureApp(): Promise<FixtureApp> {
       const timer = setTimeout(() => {
         response.writeHead(200, { 'content-type': 'font/ttf', 'cache-control': 'no-store' });
         response.end();
-      }, LATE_FONT_MS);
+      }, Number(url.searchParams.get('ms') ?? LATE_FONT_MS));
       request.on('close', () => clearTimeout(timer));
       return;
     }

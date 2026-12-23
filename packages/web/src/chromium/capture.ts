@@ -334,16 +334,24 @@ function heldFailure(before: FrameMasks, now: FrameMasks | undefined): string | 
   return undefined;
 }
 
-async function settleFonts(page: CdpPage, budget: CallBudget): Promise<void> {
+function fontsTimedOut(): EngineError {
+  return new EngineError('OPERATION_TIMEOUT', "the screenshot timed out waiting for the page's web fonts to load", { retryable: false });
+}
+
+async function settleFonts(page: CdpPage, budget: CallBudget, wholeTimeout: boolean): Promise<void> {
+  const ready = page.nonStallingEvaluate('document.fonts.ready.then(() => undefined)').catch(() => undefined);
+  if (wholeTimeout) {
+    await withTimeout(raceAbort(ready, budget.call.signal, 'screenshot fonts'), Math.max(1, budget.waits.remaining()), fontsTimedOut);
+    return;
+  }
   const timeoutMs = Math.min(FONTS_TIMEOUT_MS, budget.deadline.remaining() / 2);
   if (timeoutMs < 1) return;
-  const ready = page.nonStallingEvaluate('document.fonts.ready.then(() => undefined)');
   await withTimeout(raceAbort(ready, budget.call.signal, 'screenshot fonts'), timeoutMs, busy).catch(() => undefined);
 }
 
-async function captureUnderMasks(page: CdpPage, region: Region, scale: 'css' | 'device', selector: string, budget: CallBudget): Promise<MaskedCapture> {
+async function captureUnderMasks(page: CdpPage, region: Region, scale: 'css' | 'device', selector: string, budget: CallBudget, wholeFontWait: boolean): Promise<MaskedCapture> {
   const generation = page.generation;
-  await settleFonts(page, budget);
+  await settleFonts(page, budget, wholeFontWait);
   budget.check();
   if (page.generation !== generation) return { masked: 0, withheld: 'the page loaded another document while the screenshot waited for its fonts, so it is withheld' };
   const changes = page.frameChanges;
@@ -457,7 +465,7 @@ export function capturePixels(
 ): Promise<PixelCapture> {
   const budget = new CallBudget({ ...call, timeoutMs: Math.max(1, Math.min(call.timeoutMs, PIXEL_CAPTURE_TIMEOUT_MS)) }, 'observation screenshot', translateCdpError);
   return budget.run(async () => {
-    const capture = await inTurn(page, budget, () => captureUnderMasks(page, { fullPage }, scale, SECURE_FIELD_SELECTOR, budget));
+    const capture = await inTurn(page, budget, () => captureUnderMasks(page, { fullPage }, scale, SECURE_FIELD_SELECTOR, budget, false));
     if ('withheld' in capture) throw new ConfigurationError('POLICY_DENIED', capture.withheld);
     return {
       pixels: {
@@ -482,7 +490,7 @@ export function captureScreenshot(page: CdpPage, options: ScreenshotOptions, cal
   const budget = new CallBudget(call, 'screenshot', translateCdpError);
   return budget.run(async () => {
     const region: Region = { fullPage: options.fullPage === true || options.clip !== undefined, ...(options.clip === undefined ? {} : { clip: options.clip }) };
-    const capture = await inTurn(page, budget, () => captureUnderMasks(page, region, 'device', maskSelector(options.masks ?? []), budget));
+    const capture = await inTurn(page, budget, () => captureUnderMasks(page, region, 'device', maskSelector(options.masks ?? []), budget, true));
     if ('withheld' in capture) throw new ConfigurationError('POLICY_DENIED', capture.withheld);
     return new Blob([capture.image], { type: 'image/png' });
   });
