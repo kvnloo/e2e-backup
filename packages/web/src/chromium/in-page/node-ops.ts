@@ -213,6 +213,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const rawOptionLabel: ((this: HTMLOptionElement) => string) | undefined = Object.getOwnPropertyDescriptor(HTMLOptionElement.prototype, 'label')?.get;
   const rawSetFiles: ((this: HTMLInputElement, files: FileList) => void) | undefined = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'files')?.set;
   const rawSetSelectedIndex: ((this: HTMLSelectElement, index: number) => void) | undefined = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex')?.set;
+  const rawSetOptionSelected: ((this: HTMLOptionElement, selected: boolean) => void) | undefined = Object.getOwnPropertyDescriptor(HTMLOptionElement.prototype, 'selected')?.set;
   const rawExecCommand = typeof Document.prototype.execCommand === 'function' ? Document.prototype.execCommand : undefined;
   const rawParentElement: ((this: Node) => HTMLElement | null) | undefined = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'parentElement')?.get : undefined;
   const rawChildNodes: ((this: Node) => NodeListOf<ChildNode>) | undefined = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'childNodes')?.get : undefined;
@@ -642,7 +643,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     return options.findIndex((option) => normalize(optionLabelOf(option)) === needle);
   };
 
-  const findOption = (select: HTMLSelectElement, wanted: WantedOption): { readonly index: number } | Readiness => {
+  const findOption = (select: HTMLSelectElement, wanted: WantedOption): { readonly option: HTMLOptionElement } | Readiness => {
     const options = [...select.options];
     const index = optionIndex(options, wanted);
     const option = options[index];
@@ -651,7 +652,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       return { ok: false, reason: `no option matches ${JSON.stringify(wanted)}; the options are ${options.map((each) => JSON.stringify(optionLabelOf(each))).join(', ')}${byValue}` };
     }
     if (elMatches(option, ':disabled') || isAriaDisabled(option)) return { ok: false, reason: `option being selected is not enabled: ${JSON.stringify(optionLabelOf(option))} is disabled` };
-    return { index };
+    return { option };
   };
   const selectReadiness = (element: Element, wanted: WantedOption, shown: boolean): Readiness => {
     if (isDisabled(element)) return { ok: false, reason: 'it is disabled' };
@@ -659,7 +660,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     if (!shown) return { ok: false, reason: 'it is not visible' };
     if (!isSelect(element)) return { ok: false, reason: 'Element is not a <select> element', final: true };
     const found = findOption(element, wanted);
-    return 'index' in found ? { ok: true } : found;
+    return 'option' in found ? { ok: true } : found;
   };
   const labelled = (target: Element = live()): Element => {
     const element = widgetOf(target);
@@ -1178,9 +1179,11 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (!ready.ok) return ready;
       if (!isSelect(element)) return { ok: false, reason: 'Element is not a <select> element', final: true };
       const found = findOption(element, wanted);
-      if (!('index' in found)) return found;
-      if (rawSetSelectedIndex !== undefined) rawSetSelectedIndex.call(element, found.index);
-      else element.selectedIndex = found.index;
+      if (!('option' in found)) return found;
+      if (rawSetSelectedIndex !== undefined) rawSetSelectedIndex.call(element, -1);
+      else element.selectedIndex = -1;
+      if (rawSetOptionSelected !== undefined) rawSetOptionSelected.call(found.option, true);
+      else found.option.selected = true;
       fire(element);
       return { ok: true };
     },

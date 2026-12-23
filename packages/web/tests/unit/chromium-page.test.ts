@@ -1160,6 +1160,24 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('keeps a scrolled multiple select where it is when selecting an option out of view, as Playwright does', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        document.body.innerHTML = '<select id="top" multiple size="4">' + ['Basil', 'Bacon', 'Corn', 'Feta', 'Ham', 'Kale', 'Olives', 'Onion', 'Pepper', 'Tuna'].map((name) => '<option' + (name === 'Tuna' ? ' selected' : '') + '>' + name + '</option>').join('') + '</select>';
+        const top = document.querySelector('#top');
+        top.scrollTop = top.scrollHeight;
+        window.scrolledTo = top.scrollTop;
+      })()`);
+      await performOnNode(own, registry, (await onlyNode(own, '#top')).ref, { kind: 'selectOption', value: 'Basil' }, call());
+      const [before, after, selected] = await own.evaluateMainWorld(own.mainFrame, `[window.scrolledTo, document.querySelector('#top').scrollTop, [...document.querySelector('#top').selectedOptions].map((option) => option.label)]`) as [number, number, string[]];
+      expect(before).toBeGreaterThan(0);
+      expect([after, selected]).toEqual([before, ['Basil']]);
+    } finally {
+      await own.close();
+    }
+  });
+
   it('refuses to select from an option inside a label-wrapped select rather than following the label to its select', async () => {
     const own = await tab('/plain');
     try {
