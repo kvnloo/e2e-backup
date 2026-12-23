@@ -3290,8 +3290,8 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     const embeddedControlValueOf = (el: Element, visited: Set<Element>, inReference: boolean, hiddenAllowed: boolean): string | null => {
       const role = implicitRoleOf(el);
       if (role === null) return null;
+      if (el instanceof HTMLInputElement && el.type === 'password') return '';
       if (role === 'textbox' || role === 'searchbox') {
-        if (el instanceof HTMLInputElement && el.type === 'password') return '';
         return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? el.value : (textContentOf(el) ?? '');
       }
       if (role === 'combobox' || role === 'listbox') {
