@@ -197,6 +197,14 @@ describe('the bounding box', () => {
     expect(reader).toEqual(playwright);
   });
 
+  it('of an SVG shape: a stroked line under a preserve-3d parent, in a Chromium without getBoxQuads', async () => {
+    await page.setContent('<body style="margin:8px"><div style="transform-style:preserve-3d"><svg width="300" height="200"><line id="box" x1="20" x2="240" y1="70" y2="70" stroke="teal" stroke-width="10"/></svg></div></body>');
+    await page.evaluate(() => delete (Element.prototype as { getBoxQuads?: unknown }).getBoxQuads);
+    const { reader, playwright } = await boxOf('#box');
+    expect(reader).toEqual({ x: 23, y: 73, width: 230, height: 10 });
+    expect(reader).toEqual(playwright);
+  });
+
   it('of an SVG shape: a stroked line under display: none', async () => {
     await page.setContent('<body style="margin:8px"><div style="zoom:2"><svg width="300" height="200"><g style="display:none"><line id="box" x1="20" x2="240" y1="70" y2="70" stroke="teal" stroke-width="12"/></g></svg></div></body>');
     expect((await boxOf('#box')).reader).toBeNull();

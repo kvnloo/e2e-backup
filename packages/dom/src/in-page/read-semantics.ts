@@ -1108,8 +1108,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (screenCTM === null) return undefined;
     let root = el.ownerSVGElement;
     while (root?.ownerSVGElement) root = root.ownerSVGElement;
-    if (root !== null && (transformMatrixOf(root) === null || dividesByW(root))) {
-      const corners = typeof rawGetBoxQuads === 'function' ? rawGetBoxQuads.call(el).flatMap((quad): Point[] => [quad.p1, quad.p2, quad.p3, quad.p4].map((p): Point => [p.x, p.y])) : [];
+    if (typeof rawGetBoxQuads === 'function' && root !== null && (transformMatrixOf(root) === null || dividesByW(root))) {
+      const corners = rawGetBoxQuads.call(el).flatMap((quad): Point[] => [quad.p1, quad.p2, quad.p3, quad.p4].map((p): Point => [p.x, p.y]));
       return corners.length === 0 ? undefined : boxAround(corners);
     }
     const screen = affineOf(screenCTM);
