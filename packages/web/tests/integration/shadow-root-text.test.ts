@@ -14,6 +14,7 @@ const PAGE = `
   <p data-testid="tight">Save<x-gap style="display: inline-block"><i></i></x-gap>All</p>
   <button data-testid="save" style="text-transform: uppercase">Save<br>all <x-icon></x-icon></button>
   <button data-testid="localized" lang="ja" style="text-transform: capitalize">日本語help don't _id «&#x202f;bonjour&#x202f;» <span>ab_</span>test <span>日本語</span>help <x-icon></x-icon></button>
+  <h2 data-testid="dutch" lang="nl" style="text-transform: capitalize">ijsselmeer <x-icon></x-icon></h2>
   <drop-down data-testid="menu"><div>Delete item</div></drop-down>
   <details data-testid="folded"><summary>More</summary><p data-testid="inside">Folded <x-icon></x-icon></p></details>
   <div contenteditable data-testid="editor"><div>A   B</div><x-icon></x-icon></div>
@@ -88,6 +89,7 @@ describe('text an open shadow root renders', () => {
   it('keeps reading an element around a host as innerText does: its case, its line breaks, and no slot the root hides', async () => {
     expect(await texts(byTestId('save'))).toEqual(['SAVE ALL *']);
     expect(await texts(byTestId('localized'))).toEqual(["日本語Help Don't _Id « Bonjour » Ab_Test 日本語help *"]);
+    expect(await texts(byTestId('dutch'))).toEqual(['IJsselmeer *']);
     expect(await texts(byTestId('menu'))).toEqual(['Menu']);
   });
 

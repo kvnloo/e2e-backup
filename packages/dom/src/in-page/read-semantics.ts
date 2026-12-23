@@ -636,6 +636,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         return data.replace(/(^|[^\p{L}\p{N}'])(\p{L})/gu, (_all, gap: string, letter: string, at: number) =>
           gap + (at === 0 && gap === '' && inWord ? letter : upper(letter)));
       }
+      const dutch = lang !== undefined && /^nl(?:[-_]|$)/i.test(lang);
       const previous = /\p{L}$/u.test(before) ? 'a' : ' ';
       let cased = '';
       let from = 0;
@@ -643,7 +644,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         const first = /[\p{L}\p{N}]/u.exec(segment);
         const at = first === null ? -1 : index - previous.length + first.index;
         if (at < 0) continue;
-        const letter = String.fromCodePoint(data.codePointAt(at)!);
+        const letter = dutch && /^[iI][jJ]/.test(data.slice(at, at + 2)) ? data.slice(at, at + 2) : String.fromCodePoint(data.codePointAt(at)!);
         cased += data.slice(from, at) + upper(letter);
         from = at + letter.length;
       }
