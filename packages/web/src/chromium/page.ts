@@ -72,7 +72,8 @@ function settleScripts(): Promise<void> | undefined {
 
 const CALL_SELF = 'function (...args) { return this(...args); }';
 
-const GESTURE_OPS: ReadonlySet<keyof NodeOps> = new Set(['focus', 'blur', 'fillValue', 'commitSetValue', 'selectOption', 'setFiles', 'clearFiles']);
+const GESTURE_OPS: ReadonlySet<keyof NodeOps> = new Set(['focus', 'blur', 'fillValue', 'commitSetValue', 'selectOption', 'setFiles', 'announceFiles']);
+const ISOLATED_OPS: ReadonlySet<keyof NodeOps> = new Set(['setFiles']);
 
 const NODE_OP_SOURCE = `((mayAffectGeometry, readSemanticsFunction, SECURE_FIELD_SELECTOR) => (${nodeOp.toString()}))(${mayAffectGeometry.toString()}, ${readSemanticsFunction.toString()}, ${JSON.stringify(SECURE_FIELD_SELECTOR)})`;
 const CALL_REGISTRY_OP = withOwnBuiltins(`function (id, op, args) {
@@ -1034,18 +1035,32 @@ export class CdpPage {
     dispatch: <T>(input: () => Promise<T>) => Promise<T> = (input) => input(),
   ): Promise<Awaited<ReturnType<NodeOps[K]>>> {
     const frame = this.live(frameId);
-    const contextId = await this.mainWorld(frameId);
-    const objectId = await this.installed(frame, contextId, NODE_OP_SOURCE);
-    const { result, exceptionDetails } = await dispatch(() => frame.session.send('Runtime.callFunctionOn', {
-      objectId,
-      functionDeclaration: node.objectId === undefined ? CALL_REGISTRY_OP : CALL_SELF,
-      arguments: [node, { value: op }, { value: args }],
-      userGesture: GESTURE_OPS.has(op),
-      returnByValue: true,
-      awaitPromise: true,
-    }));
-    if (exceptionDetails !== undefined) throw new PageScriptError(thrown(exceptionDetails));
-    return result.value as Awaited<ReturnType<NodeOps[K]>>;
+    const objectGroup = ISOLATED_OPS.has(op) ? newObjectGroup() : undefined;
+    try {
+      const contextId = objectGroup === undefined ? await this.mainWorld(frameId) : await this.ensureIsolatedWorld(frameId);
+      const target = objectGroup === undefined ? node : { objectId: await this.isolatedNode(frameId, node, contextId, objectGroup) };
+      const objectId = await this.installed(frame, contextId, NODE_OP_SOURCE);
+      const { result, exceptionDetails } = await dispatch(() => frame.session.send('Runtime.callFunctionOn', {
+        objectId,
+        functionDeclaration: target.objectId === undefined ? CALL_REGISTRY_OP : CALL_SELF,
+        arguments: [target, { value: op }, { value: args }],
+        userGesture: GESTURE_OPS.has(op),
+        returnByValue: true,
+        awaitPromise: true,
+      }));
+      if (exceptionDetails !== undefined) throw new PageScriptError(thrown(exceptionDetails));
+      return result.value as Awaited<ReturnType<NodeOps[K]>>;
+    } finally {
+      if (objectGroup !== undefined) this.releaseGroup(frameId, objectGroup);
+    }
+  }
+
+  private async isolatedNode(frameId: string, node: Protocol.Runtime.CallArgument, executionContextId: number, objectGroup: string): Promise<string> {
+    const main = node.objectId ?? await this.resolveRegistryId(frameId, node.value as string, objectGroup);
+    const backendNodeId = await this.backendNodeOf(frameId, main);
+    const { object } = await this.live(frameId).session.send('DOM.resolveNode', { backendNodeId, executionContextId, objectGroup });
+    if (object.objectId === undefined) throw stale(`node ${backendNodeId} is no longer in the page`);
+    return object.objectId;
   }
 
   async checkPressable(frameId: string, registryId: string, x: number, y: number, enabled = true): Promise<Readiness> {

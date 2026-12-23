@@ -65,7 +65,8 @@ export interface NodeOps {
   checkControlEnabled(): Readiness;
   readCheckedAsLeft(): boolean | null;
   fileInputKind(): { readonly directory: boolean; readonly multiple: boolean };
-  setFiles(files: readonly { readonly name: string; readonly mimeType: string; readonly base64: string; readonly lastModified?: number; readonly relativePath?: string }[], inDocument?: boolean): void;
+  setFiles(files: readonly { readonly name: string; readonly mimeType: string; readonly base64: string; readonly lastModified?: number }[], inDocument?: boolean): void;
+  announceFiles(relativePaths: readonly (string | null)[]): void;
   checkVisible(): Readiness;
   checkConnected(): Readiness;
   checkEnabled(enabled: boolean): Readiness;
@@ -79,7 +80,6 @@ export interface NodeOps {
   readChecked(): boolean | null;
   checkSelect(wanted: WantedOption): Readiness;
   selectOption(wanted: WantedOption): Readiness;
-  clearFiles(inDocument?: boolean): void;
   isNativeRadio(): boolean;
   takesText(replacing: boolean): boolean;
   viewportIntersection(): { readonly intersects: boolean; readonly ratio: number };
@@ -1186,27 +1186,27 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const input = owner instanceof HTMLInputElement ? owner : null;
       return { directory: input?.webkitdirectory === true, multiple: input?.multiple === true };
     },
-    clearFiles(inDocument = true) {
-      const input = fileInput(inDocument);
-      setFilesOf(input, new globalThis.DataTransfer().files);
-      fire(input);
-    },
     setFiles(files, inDocument = true) {
       const input = fileInput(inDocument);
       if (files.length > 1 && !input.multiple && !input.webkitdirectory) throw new Error('Non-multiple file input can only accept single file');
       const transfer = new globalThis.DataTransfer();
       for (const file of files) {
-        const entry = new globalThis.File(
+        transfer.items.add(new globalThis.File(
           [globalThis.Uint8Array.from(globalThis.atob(file.base64), (character) => character.charCodeAt(0))],
           file.name,
           { type: file.mimeType, ...(file.lastModified === undefined ? {} : { lastModified: file.lastModified }) },
-        );
-        if (file.relativePath !== undefined) {
-          Object.defineProperty(entry, 'webkitRelativePath', { value: file.relativePath, enumerable: true, configurable: true });
-        }
-        transfer.items.add(entry);
+        ));
       }
       setFilesOf(input, transfer.files);
+    },
+    announceFiles(relativePaths) {
+      const input = fileInput(false);
+      relativePaths.forEach((relativePath, index) => {
+        const entry = input.files?.[index];
+        if (relativePath !== null && entry !== undefined) {
+          Object.defineProperty(entry, 'webkitRelativePath', { value: relativePath, enumerable: true, configurable: true });
+        }
+      });
       fire(input);
     },
     isNativeRadio() {

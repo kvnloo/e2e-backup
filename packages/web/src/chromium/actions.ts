@@ -666,10 +666,15 @@ async function setInputFiles(step: Step, upload: Upload): Promise<void> {
   await withHandle(target, (objectId) => attach(step.budget, { page: target.page, frameId: target.frameId, objectId }, upload, true));
 }
 
+async function putFiles(budget: CallBudget, input: { page: CdpPage; frameId: string; objectId: string }, files: readonly FilePayload[], inDocument: boolean): Promise<void> {
+  await sendOp(budget, input, 'setFiles', files, inDocument);
+  await sendOp(budget, input, 'announceFiles', files.map((file) => file.relativePath ?? null));
+}
+
 async function attach(budget: CallBudget, input: { page: CdpPage; frameId: string; objectId: string }, upload: Upload, inDocument: boolean): Promise<void> {
   const count = upload.kind === 'paths' ? upload.paths.length : upload.files.length;
   if (count === 0) {
-    await sendOp(budget, input, 'clearFiles', inDocument);
+    await putFiles(budget, input, [], inDocument);
     return;
   }
   budget.check();
@@ -677,14 +682,14 @@ async function attach(budget: CallBudget, input: { page: CdpPage; frameId: strin
   if (count > 1 && !multiple && !takesDirectory) throw new TestError('INVALID_ARGUMENT', 'setInputFiles: Non-multiple file input can only accept single file');
   if (upload.kind === 'payloads') {
     if (takesDirectory) throw new TestError('INVALID_ARGUMENT', 'setInputFiles: [webkitdirectory] input requires passing a path to a directory');
-    await sendOp(budget, input, 'setFiles', upload.files, inDocument);
+    await putFiles(budget, input, upload.files, inDocument);
     return;
   }
   if (upload.directory && !takesDirectory) throw new TestError('INVALID_ARGUMENT', 'setInputFiles: File input does not support directories, pass individual files instead');
   if (!upload.directory && takesDirectory) throw new TestError('INVALID_ARGUMENT', 'setInputFiles: [webkitdirectory] input requires passing a path to a directory');
   const { carried } = upload;
   if (carried !== undefined) {
-    await sendOp(budget, input, 'setFiles', carried, inDocument);
+    await putFiles(budget, input, carried, inDocument);
     return;
   }
   const frame = input.page.frame(input.frameId);

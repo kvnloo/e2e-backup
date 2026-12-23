@@ -150,6 +150,14 @@ const PAGES: Readonly<Record<string, string>> = {
     globalThis.changed = [];
     for (const control of document.querySelectorAll('input, select')) control.addEventListener('change', () => globalThis.changed.push(control.id));
   </script></body>`,
+  '/replaced-globals': `<!doctype html><body><input id="u" type="file"><script>var File = { open() {}, save() {} };</script><script>window.nativeAtob = window.atob;</script><script>
+    function atob(s) { return decodeURIComponent(escape(window.nativeAtob(s))); }
+    window.DataTransfer = function DataTransfer() { this.items = []; this.files = []; };
+    document.querySelector('#u').addEventListener('change', async (event) => {
+      const [file] = event.target.files;
+      globalThis.uploaded = file === undefined ? 'cleared' : file.name + ' ' + file.size + ' bytes: ' + await new Response(file).text();
+    });
+  </script></body>`,
   '/frame-resizes': `<!doctype html><body><iframe srcdoc="<input type=password value=hunter2 style='position:absolute;left:0;top:0'>${resizes('150px', '100px')}" style="width:300px;height:100px"></iframe></body>`,
   '/frame-reflows': `<!doctype html><body><iframe srcdoc="<input type=password value=hunter2 style='float:right'>${resizes('150px', '100px')}" style="width:300px;height:100px"></iframe></body>`,
   '/frame-one-pixel': `<!doctype html><body><iframe srcdoc="<input type=password value=hunter2 style='float:right'>${resizes('1px', '1px')}" style="width:300px;height:100px"></iframe></body>`,
@@ -2094,6 +2102,18 @@ describe('CdpPage regressions on real Chromium', () => {
       await performOnNode(own, registry, (await onlyNode(own, '#d')).ref, { kind: 'fill', value: '2027-01-04', sensitive: false }, call());
       expect(await own.evaluateMainWorld<string>(own.mainFrame, 'document.querySelector("#s").value + " " + document.querySelector("#d").value')).toBe('Monday 2027-01-04');
       expect(await own.evaluateMainWorld<string[]>(own.mainFrame, 'globalThis.changed')).toEqual(['u', 'u', 's', 'd']);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('uploads and clears a payload on a page that replaces the global File, DataTransfer, and atob', async () => {
+    const own = await tab('/replaced-globals');
+    try {
+      await performOnNode(own, registry, (await onlyNode(own, '#u')).ref, { kind: 'setInputFilePayloads', files: [{ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('café') }] }, call());
+      await expect.poll(() => own.evaluateMainWorld<string | undefined>(own.mainFrame, 'globalThis.uploaded')).toBe('note.txt 5 bytes: café');
+      await performOnNode(own, registry, (await onlyNode(own, '#u')).ref, { kind: 'setInputFilePayloads', files: [] }, call());
+      await expect.poll(() => own.evaluateMainWorld<string | undefined>(own.mainFrame, 'globalThis.uploaded')).toBe('cleared');
     } finally {
       await own.close();
     }
