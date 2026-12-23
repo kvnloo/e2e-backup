@@ -29,6 +29,7 @@ type ActionableProbe =
       readonly ok: false;
       readonly reason: string;
       readonly covered?: true;
+      readonly outside?: true;
       readonly final?: true;
       readonly turned?: { readonly width: number; readonly height: number };
     };
@@ -921,7 +922,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     const top = Math.max(within.top, box.y);
     const right = Math.min(within.right, box.x + box.width);
     const bottom = Math.min(within.bottom, box.y + box.height);
-    if (right <= left || bottom <= top) return { ok: false, reason: 'it is outside the viewport' };
+    if (right <= left || bottom <= top) return { ok: false, reason: 'it is outside the viewport', outside: true };
     const centre = { x: left + (right - left) / 2, y: top + (bottom - top) / 2 };
     const hit = ops.hitTest(centre.x, centre.y);
     if (!hit.ok) return { ok: false, reason: hit.reason, covered: true, ...(isSvgEl(live()) || turned(live()) ? { turned: { width: viewWidth(), height: viewHeight() } } : {}) };

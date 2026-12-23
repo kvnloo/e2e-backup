@@ -128,6 +128,7 @@ const PAGES: Readonly<Record<string, string>> = {
   </body>`,
   '/cancel-upload': `<!doctype html><body><input id="u" type="file" oncancel="this.dataset.cancelled = 'yes'"><button id="pick" onclick="document.querySelector('#u').click()">Pick</button></body>`,
   '/own-scroll-into-view': `<!doctype html><body><div style="position:relative;margin-top:1000px;overflow:auto;height:160px"><div style="height:500px">Teams</div><team-option style="display:block" onclick="this.textContent = 'Selected'">Sales</team-option></div><script>customElements.define('team-option', class extends HTMLElement { scrollIntoView() { this.parentElement.scrollTop = this.offsetTop; } });</script></body>`,
+  '/pane-below-window': `<!doctype html><style>body { margin: 0 } .shell { position: fixed; inset: 0 } header { height: 64px } main { height: 100vh; overflow: auto } main button { display: block; height: 30px; margin: 0 }</style><div class="shell"><header>Rooms</header><main></main></div><script>for (let i = 0; i < 60; i++) { const b = document.createElement('button'); b.id = 'r' + i; b.textContent = 'Room ' + i; b.onclick = () => { b.textContent = 'Opened'; }; document.querySelector('main').append(b); }</script>`,
   '/rotated-clipped': `<!doctype html><body><button style="position:fixed;left:-64px;top:90px;width:160px;height:26px;transform:rotate(45deg);transform-origin:left center" onclick="this.textContent = 'Clicked'">Release</button></body>`,
   '/rotated-clipped-frames': `<!doctype html><body style="margin:0">
     <iframe id="near" src="/rotated-clipped" style="position:absolute;left:150px;top:0;width:320px;height:280px;border:0"></iframe>
@@ -1884,6 +1885,16 @@ describe('CdpPage regressions on real Chromium', () => {
     try {
       await performOnNode(own, registry, (await onlyNode(own, 'team-option')).ref, { kind: 'tap' }, call(3_000));
       expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('team-option').textContent`)).toBe('Selected');
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('taps a row of a scrolling pane that shows it below the bottom edge of the window', async () => {
+    const own = await tab('/pane-below-window');
+    try {
+      await performOnNode(own, registry, (await onlyNode(own, '#r19')).ref, { kind: 'tap' }, call(3_000));
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('#r19').textContent`)).toBe('Opened');
     } finally {
       await own.close();
     }

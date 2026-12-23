@@ -192,7 +192,7 @@ export async function actionableTarget(
         if (aimed !== undefined) checked = aimed;
       }
     } else {
-      covered = probed.covered === true;
+      covered = probed.covered === true || probed.outside === true;
       if (probed.turned === undefined) return probed.reason;
       const aimed = await beforeDeadline(target, aimAtQuads(target, probed.turned));
       if (aimed === ENDED || target.call.signal.aborted) return reason;
