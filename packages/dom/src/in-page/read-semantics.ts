@@ -683,8 +683,15 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const transform = ownerDocOf(block).defaultView?.getComputedStyle(block, '::first-line').textTransform;
     if (transform === undefined || transform === own) return null;
     const range = ownerDocOf(block).createRange();
+    const flatChildrenOf = (node: Node): readonly Node[] => {
+      const shadow = node.nodeType === 1 ? openShadowOf(node as Element) : null;
+      if (node instanceof HTMLSlotElement && node.assignedNodes().length > 0) return node.assignedNodes();
+      const kids: Node[] = [];
+      for (let child = firstChildOf(shadow ?? node); child !== null; child = nextSiblingOf(child)) kids.push(child);
+      return kids;
+    };
     const firstGlyph = (node: Node): number | null => {
-      for (let child = firstChildOf(node); child !== null; child = nextSiblingOf(child)) {
+      for (const child of flatChildrenOf(node)) {
         if (child.nodeType === 3) {
           const at = (child as Text).data.search(/\S/);
           if (at < 0) continue;
