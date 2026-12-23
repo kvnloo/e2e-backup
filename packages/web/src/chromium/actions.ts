@@ -668,7 +668,7 @@ async function setInputFiles(step: Step, upload: Upload): Promise<void> {
 
 async function putFiles(budget: CallBudget, input: { page: CdpPage; frameId: string; objectId: string }, files: readonly FilePayload[], inDocument: boolean): Promise<void> {
   await sendOp(budget, input, 'setFiles', files, inDocument);
-  await sendOp(budget, input, 'announceFiles', files.map((file) => file.relativePath ?? null));
+  await input.page.callNodeOp(input.frameId, input.objectId, 'announceFiles', [files.map((file) => file.relativePath ?? null)]);
 }
 
 async function attach(budget: CallBudget, input: { page: CdpPage; frameId: string; objectId: string }, upload: Upload, inDocument: boolean): Promise<void> {

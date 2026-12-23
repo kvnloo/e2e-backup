@@ -2119,6 +2119,27 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('fires the change event for an upload whose timeout ends just after its files were set', async () => {
+    const own = await tab('/replaced-globals');
+    onTestFinished(() => void vi.useRealTimers());
+    try {
+      const { ref } = await onlyNode(own, '#u');
+      const send = own.session.send.bind(own.session) as (method: string, params?: unknown) => Promise<unknown>;
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+      own.session.send = (async (method: string, params?: { arguments?: readonly { value?: unknown }[] }) => {
+        const result = await send(method, params);
+        if (method === 'Runtime.callFunctionOn' && params?.arguments?.[1]?.value === 'setFiles') vi.advanceTimersByTime(10_000);
+        return result;
+      }) as typeof own.session.send;
+      await expect(performOnNode(own, registry, ref, { kind: 'setInputFilePayloads', files: [{ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('café') }] }, call(10_000))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+      vi.useRealTimers();
+      await expect.poll(() => own.evaluateMainWorld<string | undefined>(own.mainFrame, 'globalThis.uploaded')).toBe('note.txt 5 bytes: café');
+    } finally {
+      vi.useRealTimers();
+      await own.close();
+    }
+  });
+
   it('keeps a queued upload whose budget ran out from starting the next one ahead of the upload still running', async () => {
     const own = await tab('/upload');
     try {
