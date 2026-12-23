@@ -15,8 +15,9 @@ const POLL: Duration = Duration::from_millis(32);
 /// Longer than Android takes to turn a radio or the display, and short enough to go on when it does not.
 const TAKES_EFFECT: Duration = Duration::from_secs(3);
 
-/// How long an unlock may take, its animation included.
-const UNLOCKS: Duration = Duration::from_secs(5);
+/// How long a change that Android accepted may take to show. A busy device takes many times what an idle one does, and giving
+/// up sooner fails a call whose change is still on its way.
+const SHOWS: Duration = Duration::from_secs(20);
 
 const FOLDS: Duration = Duration::from_secs(15);
 
@@ -75,7 +76,7 @@ impl AndroidSession {
     }
 
     /// Waits until the device says so. False when it still does not after `limit`.
-    fn until(&mut self, limit: Duration, call: &Call, mut done: impl FnMut(&mut Self) -> Outcome<bool>) -> Outcome<bool> {
+    pub(super) fn until(&mut self, limit: Duration, call: &Call, mut done: impl FnMut(&mut Self) -> Outcome<bool>) -> Outcome<bool> {
         let started = Instant::now();
         loop {
             if done(self)? {
@@ -144,7 +145,7 @@ impl AndroidSession {
         command.extend(params.arguments.iter().map(String::as_str));
         let ended = bundle_id.filter(|_| params.relaunch);
         if let Some(package) = ended {
-            self.silent(&["activity", "force-stop", package], call)?;
+            self.stop_app(package, call)?;
         }
         let started = self.device.cmd(&command, call).and_then(|answer| {
             started_package(&answer).map_err(|reason| said(call, "Android did not open the app", &reason))?;
@@ -153,6 +154,7 @@ impl AndroidSession {
         let answer = started.map_err(|failure| if ended.is_some() { failure.delivered() } else { failure })?;
         let started = started_package(&answer).unwrap_or_default();
         let package = bundle_id.or(started).ok_or_else(|| said(call, "Android did not name the app it opened", &answer).delivered())?.to_owned();
+        self.opened = Some(package.clone());
         let front = self.front(call).ok().flatten().filter(|front| front.bundle_id == package);
         Ok(front.unwrap_or(ForegroundAppInfo { bundle_id: package, name: None, pid: None }))
     }
@@ -173,7 +175,13 @@ impl AndroidSession {
     }
 
     pub(super) fn stop_app(&mut self, package: &str, call: &Call) -> Outcome<()> {
-        self.silent(&["activity", "force-stop", package], call)
+        self.silent(&["activity", "force-stop", package], call)?;
+        self.has_ended(package);
+        Ok(())
+    }
+
+    fn has_ended(&mut self, package: &str) {
+        self.opened.take_if(|opened| opened == package);
     }
 
     pub(super) fn install(&mut self, params: &AppInstallParams, call: &Call) -> Outcome<InstalledAppInfo> {
@@ -224,6 +232,7 @@ impl AndroidSession {
         }
         let user = self.user(call)?;
         let answer = self.device.cmd(&["package", "uninstall", "--user", &user, package], call)?;
+        self.has_ended(package);
         if answer.contains("Success") { Ok(true) } else { Err(said(call, &format!("Android did not remove {package}"), &answer)) }
     }
 
@@ -236,13 +245,33 @@ impl AndroidSession {
         self.require_installed(package, call)?;
         let user = self.user(call)?;
         let answer = self.device.cmd(&["package", "clear", "--user", &user, package], call)?;
+        self.has_ended(package);
         if answer.contains("Success") { Ok(()) } else { Err(said(call, &format!("Android did not clear {package}"), &answer)) }
     }
 
-    pub(super) fn front(&mut self, call: &Call) -> Outcome<Option<ForegroundAppInfo>> {
+    fn foreground(&mut self, call: &Call) -> Outcome<super::protocol::Foreground> {
         let answer = self.agent.request(Operation::Foreground, &Arguments::default(), call)?;
-        let front = Reader::new(&answer).foreground()?;
-        Ok(front.package.filter(|_| !front.is_home).map(|bundle_id| ForegroundAppInfo { bundle_id, name: front.label, pid: front.pid }))
+        Reader::new(&answer).foreground()
+    }
+
+    /// The app in front. The home screen is an app too, but only where the user went there from one: with none open, it is what
+    /// is left.
+    pub(super) fn front(&mut self, call: &Call) -> Outcome<Option<ForegroundAppInfo>> {
+        let front = self.foreground(call)?;
+        let leftover = front.is_home && self.opened.is_none();
+        Ok(front.package.filter(|_| !leftover).map(|bundle_id| ForegroundAppInfo { bundle_id, name: front.label, pid: front.pid }))
+    }
+
+    /// Android goes home a moment after it took the key, and the app stays in front until then.
+    pub(super) fn go_home(&mut self, call: &Call) -> Outcome<()> {
+        self.agent.key(keycode::HOME, 0, call)?;
+        match self.until(SHOWS, call, |session| Ok(session.foreground(call)?.is_home)) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(DriverFailure::engine(format!("{}: the home screen did not show", call.label()))
+                .with_hint("unlock the device first, if it is locked")
+                .delivered()),
+            Err(failure) => Err(failure.delivered()),
+        }
     }
 
     /// The name of an app under its icon, asked for once.
@@ -336,7 +365,7 @@ impl AndroidSession {
 
     /// Fails when a change that Android accepted does not show.
     fn confirm(&mut self, what: &str, call: &Call, done: impl FnMut(&mut Self) -> Outcome<bool>) -> Outcome<()> {
-        match self.until(TAKES_EFFECT, call, done) {
+        match self.until(SHOWS, call, done) {
             Ok(true) => Ok(()),
             Ok(false) => Err(DriverFailure::engine(format!("{}: Android accepted the change, but {what} did not follow", call.label())).delivered()),
             Err(failure) => Err(failure.delivered()),
@@ -537,7 +566,7 @@ impl AndroidSession {
             return Ok(());
         }
         self.wake(call)?;
-        let unlocked = self.until(UNLOCKS, call, |session| {
+        let unlocked = self.until(SHOWS, call, |session| {
             let state = session.lock_state(call)?;
             Ok(state.awake && !state.locked)
         });

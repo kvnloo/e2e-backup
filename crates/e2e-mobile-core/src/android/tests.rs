@@ -177,6 +177,13 @@ fn a_tap_at_a_covered_element_waits_until_it_is_uncovered() {
     covered.store(false, Ordering::SeqCst);
     session.tap(&tap, &call(5000)).unwrap();
     assert_eq!(touches.load(Ordering::SeqCst), 1);
+
+    let renamed = NodeTarget { label: Some("Send".into()), ..tap.target.clone().unwrap() };
+    let patient = call(120_000);
+    let failure = session.tap(&TapParams { target: Some(renamed), ..tap }, &patient).unwrap_err();
+    assert_eq!((failure.code, failure.delivered), (DriverErrorCode::ElementNotFound, false));
+    assert!(patient.remaining() > Duration::from_secs(60), "the engine needs time to look for the element anew");
+    assert_eq!(touches.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -352,4 +359,52 @@ fn the_touch_setting_comes_back_although_the_answer_to_its_change_was_lost() {
     drop(session);
     let restored = commands(&adb).into_iter().filter(|command| command == "settings delete system show_touches").count();
     assert_eq!(restored, 2, "the end of the session tries again");
+}
+
+/// Android stays with the app for a while after the home key, and the launcher is what is left once the app was closed.
+#[test]
+fn home_waits_for_the_launcher_which_is_in_front_only_while_an_app_is_open() {
+    let looks = AtomicUsize::new(0);
+    let front = move |operation, _: &[u8]| {
+        if operation != Operation::Foreground as u8 {
+            return Vec::new();
+        }
+        let (package, home) = if looks.fetch_add(1, Ordering::SeqCst) < 3 { ("dev.app", 0) } else { ("dev.launcher", 1) };
+        Wire::default().text(package).text(package).int(7).byte(home).0
+    };
+    let service = |asked: &str, stream: &mut TcpStream| {
+        let start = words(asked).is_some_and(|command| command.starts_with("package resolve-activity"));
+        start && stream.write_all(b"dev.app/.Main").is_ok()
+    };
+    let (_adb, mut session) = phone(service, front);
+    assert_eq!(session.open_app(&relaunch(), &call(5000)).unwrap().pid, Some(7));
+    session.home(&call(5000)).unwrap();
+    assert_eq!(session.foreground_app(&call(5000)).unwrap().map(|app| app.bundle_id), Some("dev.launcher".into()));
+    session.close_app("dev.app", &call(5000)).unwrap();
+    assert_eq!(session.foreground_app(&call(5000)).unwrap(), None);
+}
+
+#[test]
+fn a_keyboard_on_its_way_in_is_waited_for_and_closed() {
+    for requested in [true, false] {
+        let (looks, keys) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let pressed = keys.clone();
+        let service = move |asked: &str, stream: &mut TcpStream| {
+            let answer = if requested { [packet(1, b"mInputShown=true\n"), packet(3, &[0])].concat() } else { packet(3, &[1]) };
+            asked.contains("dumpsys input_method") && stream.write_all(&answer).is_ok()
+        };
+        let (_adb, mut session) = phone(service, move |operation, _| match operation {
+            _ if operation == Operation::Keyboard as u8 => {
+                let up = looks.fetch_add(1, Ordering::SeqCst) >= 2 && pressed.load(Ordering::SeqCst) == 0;
+                Wire::default().byte(up.into()).0
+            }
+            _ if operation == Operation::Key as u8 => {
+                pressed.fetch_add(1, Ordering::SeqCst);
+                Vec::new()
+            }
+            _ => Vec::new(),
+        });
+        session.dismiss_keyboard(&call(5000)).unwrap();
+        assert_eq!(keys.load(Ordering::SeqCst), usize::from(requested), "going back with no keyboard would leave the screen");
+    }
 }

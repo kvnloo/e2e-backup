@@ -154,6 +154,8 @@ struct AndroidSession {
     changed_at: Instant,
     /// The apps whose name was asked for, and the name if they have one.
     app_names: HashMap<String, Option<String>>,
+    /// The app this session opened and did not end since.
+    opened: Option<String>,
     /// The Android user in front, whom packages belong to.
     user: Option<String>,
     recording: Option<Recording>,
@@ -186,6 +188,7 @@ impl AndroidSession {
             display_switched: false,
             changed_at: Instant::now(),
             app_names: HashMap::new(),
+            opened: None,
             user: None,
             recording: None,
             touches: Touches::default(),
@@ -361,7 +364,7 @@ impl MobileSession for AndroidSession {
     }
 
     fn home(&mut self, call: &Call) -> Outcome<()> {
-        self.changing(|session| session.agent.key(keycode::HOME, 0, call))
+        self.changing(|session| session.go_home(call))
     }
 
     fn press_button(&mut self, button: HardwareButton, call: &Call) -> Outcome<()> {

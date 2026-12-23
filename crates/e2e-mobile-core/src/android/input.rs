@@ -14,6 +14,10 @@ const STILL: Duration = Duration::from_millis(100);
 /// A screen that draws on for longer than any transition has an animation of its own.
 const STOPS_DRAWING: SettleParams = SettleParams { quiet_ms: 64, timeout_ms: 400 };
 
+/// How long an element may be missing before it counts as gone. A window that comes in can drop its elements for a moment, and
+/// an answer with time to spare lets the engine look for the element anew.
+const GONE: Duration = Duration::from_secs(1);
+
 /// Within the time Android takes two taps for a double tap, and past the 40 ms under which it ignores the second.
 const DOUBLE_TAP_MS: u32 = 80;
 
@@ -26,8 +30,10 @@ const FOCUS: Duration = Duration::from_secs(2);
 /// The keys sent in one request, so a cancelled call stops inside a long text.
 const KEYS_AT_ONCE: usize = 32;
 
+const KEYBOARD_OPENS: Duration = Duration::from_secs(5);
 const KEYBOARD_CLOSES: Duration = Duration::from_secs(2);
-const ALERT_APPEARS: Duration = Duration::from_secs(2);
+/// Android starts the app that asks for a permission first, which a busy device takes seconds for.
+const ALERT_APPEARS: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(32);
 
 /// `KeyEvent.KEYCODE_*`.
@@ -123,8 +129,17 @@ impl AndroidSession {
         if quiet && let Placement::Still(rect) = BoundsTracker::new(viewport).observe(seen, Instant::now(), true) {
             return Ok(self.geometry.pixels(rect.center()));
         }
+        let mut missing: Option<Instant> = seen.is_none().then(Instant::now);
         loop {
-            let held = wait_until_in_place(viewport, call, || Ok(self.place_of(target, call)?.0))?;
+            let held = wait_until_in_place(viewport, call, || {
+                let seen = self.place_of(target, call)?.0;
+                if seen.is_some() {
+                    missing = None;
+                } else if missing.get_or_insert_with(Instant::now).elapsed() >= GONE {
+                    return Err(DriverFailure::new(DriverErrorCode::ElementNotFound, format!("{}: the element is gone from the screen", call.label())));
+                }
+                Ok(seen)
+            })?;
             self.wait_still(&STOPS_DRAWING, call)?;
             if self.place_of(target, call)?.0.is_some_and(|now| now.reach == Reach::Open && in_place(&held, &now.rect)) {
                 return Ok(self.geometry.pixels(held.center()));
@@ -263,10 +278,19 @@ impl AndroidSession {
         Reader::new(&answer).flag()
     }
 
-    /// Goes back once, which closes the keyboard and nothing else while it is up.
+    /// Whether an app asked for the keyboard, which takes some hundred milliseconds from there to show a window.
+    fn keyboard_requested(&mut self, call: &Call) -> Outcome<bool> {
+        Ok(self.device.shell("dumpsys input_method | grep -m 1 -o 'mInputShown=true'", call)?.text().contains("mInputShown=true"))
+    }
+
+    /// Goes back once, which closes the keyboard and nothing else while it is up. One that a field just asked for is on its way
+    /// in, and would come up after a look that found none.
     pub(super) fn close_keyboard(&mut self, call: &Call) -> Outcome<()> {
         if !self.keyboard_shown(call)? {
-            return Ok(());
+            let opens = self.keyboard_requested(call)? && self.until(KEYBOARD_OPENS, call, |session| session.keyboard_shown(call))?;
+            if !opens {
+                return Ok(());
+            }
         }
         self.agent.key(keycode::BACK, 0, call)?;
         let closing = Instant::now();
