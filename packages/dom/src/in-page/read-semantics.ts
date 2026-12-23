@@ -1180,11 +1180,14 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     }
     const native = walk.accessible ? nativeControlNameOf(el, walk) : null;
     if (native !== null) return native;
-    const tableCaption = walk.accessible && !presentational && localOf(el) === 'table' ? namingChildOf(el) : undefined;
+    const namedTable = walk.accessible && !presentational && localOf(el) === 'table';
+    const tableCaption = namedTable ? namingChildOf(el) : undefined;
     if (tableCaption !== undefined) {
       const hiddenAllowed = walk.hiddenAllowed || isReferenceHidden(tableCaption);
       return contentNameOf(tableCaption, styleOf(tableCaption), { ...walk, fromContent: false, hiddenAllowed });
     }
+    const tableSummary = namedTable ? getAttr(el, 'summary') : null;
+    if (tableSummary !== null && tableSummary !== '') return tableSummary;
     if (NAME_OPAQUE_TAGS.has(tagOf(el))) return '';
     if (walk.fromContent && !addsContentToName(el)) return excludedDescendantNameOf(el, walk);
     const content = childrenNameOf(el, walk);

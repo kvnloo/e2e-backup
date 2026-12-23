@@ -227,6 +227,13 @@ describe('Chromium CDP selector and role-query parity', () => {
     await expectSameAsPlaywright('role=button[name="Down 5%"s]', ['shown-chart-ref']);
   });
 
+  it('names a cell by the summary of a nested table without a caption, as Playwright does', async () => {
+    await setBoth('<table><tr><td data-testid="report">Summary <table summary="Sales by region"><tr><td>East</td></tr></table></td></tr></table>');
+    expect(await pwPage.getByRole('cell', { name: 'Summary Sales by region', exact: true }).getAttribute('data-testid')).toBe('report');
+    expect((await handle.locate(byRole('cell', 'Summary Sales by region'), op)).map((node) => [node.testId, node.name])).toEqual([['report', 'Summary Sales by region']]);
+    await expectSameAsPlaywright('role=cell[name="Summary Sales by region"s]', ['report']);
+  });
+
   it('aligns raw role= names that hold a presentational icon, whose alt and title add nothing', async () => {
     await setBoth(`
       <button data-testid="pres-alt"><img role="presentation" alt="icon">Dismiss</button>

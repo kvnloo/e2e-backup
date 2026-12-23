@@ -3453,6 +3453,9 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
             if (child !== undefined) {
               const caption = normalizeText(rawAccTextOf(child, visited, inReference, hiddenAllowed || isAriaHidden(child), false, false));
               if (caption !== '') childLabel = caption;
+            } else if (childTag === 'table') {
+              const summary = getAttr(childEl, 'summary');
+              if (summary !== null && summary !== '') childLabel = summary;
             }
           }
           if (childLabel === null && !(childTag === 'table' && addsContentToName(childRole))) {
