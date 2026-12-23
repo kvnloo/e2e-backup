@@ -258,6 +258,34 @@ describe('names from content and precedence', () => {
     }
   });
 
+  it('leaves the alt text and labels of the parts a native select does not draw out of an option\'s name', async () => {
+    await page.setContent(`
+      <table><tr data-testid="row"><td>Language</td><td><select aria-label="Language">
+        <option data-testid="img"><img src="${PIXEL}" alt="Germany flag"> Deutsch</option>
+        <option data-testid="svg"><svg role="img" aria-label="France flag" width="9" height="9"></svg> Français</option>
+        <option data-testid="svg-title"><svg width="9" height="9"><title>Spain flag</title></svg> Español</option>
+        <option data-testid="titled"><i title="Italy flag"></i> Italiano</option>
+        <option data-testid="span">Nederlands <span>NL</span></option>
+      </select></td></tr></table>
+      <select size="5"><option data-testid="listbox"><img src="${PIXEL}" alt="Japan flag"> 日本語</option></select>
+    `);
+    const { tree } = await capture();
+    const byTestId = new Map(flatten(tree).map((node) => [node.testId, node]));
+    const cases: readonly [testId: string, role: 'option' | 'row', name: string][] = [
+      ['img', 'option', 'Deutsch'],
+      ['svg', 'option', 'Français'],
+      ['svg-title', 'option', 'Español'],
+      ['titled', 'option', 'Italiano'],
+      ['listbox', 'option', '日本語'],
+      ['row', 'row', 'Language Deutsch'],
+    ];
+    for (const [testId, role, name] of cases) {
+      expect(byTestId.get(testId), testId).toMatchObject({ role, name });
+      expect(await locatedTestId(role, name), name).toBe(testId);
+    }
+    expect(byTestId.get('span')).toMatchObject({ role: 'option', name: 'Nederlands NL' });
+  });
+
   it('keeps an embedded control\'s value out of label text and a secure field\'s value out of every name', async () => {
     await page.setContent(`
       <label for="qty">Qty <input value="5"> items</label><input id="qty" data-testid="label-for">

@@ -1150,11 +1150,27 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   const isButtonInput = (el: Element): el is HTMLInputElement & { type: 'button' | 'submit' | 'reset' } =>
     el instanceof HTMLInputElement && (el.type === 'button' || el.type === 'submit' || el.type === 'reset');
 
+  const isUndrawnOptionPart = (el: Element): boolean => {
+    const parent = parentElOf(el);
+    return parent !== null && elClosest(parent, 'select option, datalist option') !== null && clientRectsOf(el).length === 0;
+  };
+
+  const plainTextOf = (el: Element): string => {
+    if (el instanceof SVGElement || NAME_OPAQUE_TAGS.has(tagOf(el))) return '';
+    let out = '';
+    for (let child = firstChildOf(el); child !== null; child = nextSiblingOf(child)) {
+      if (child.nodeType === 3) out += child.nodeValue ?? '';
+      else if (child instanceof Element && !isNameHidden(child, styleOf(child))) out += plainTextOf(child);
+    }
+    return out;
+  };
+
   const contentNameOf = (el: Element, style: CSSStyleDeclaration | undefined, walk: NameWalk): string => {
     if (walk.visited.has(el)) return '';
     walk.visited.add(el);
     const contentsRoot = style?.display === 'contents' && (getAttr(el, 'aria-hidden') ?? '').toLowerCase() !== 'true';
     if (!walk.hiddenAllowed && (isFoldedAway(el) || (!contentsRoot && isNameHidden(el, style)))) return '';
+    if (!walk.hiddenAllowed && isUndrawnOptionPart(el)) return plainTextOf(el);
     const referenced = referencedNamesOf(el, walk);
     if (referenced !== null) return referenced.join(' ');
     const embedded = walk.accessible ? embeddedControlNameOf(el, walk) : null;
