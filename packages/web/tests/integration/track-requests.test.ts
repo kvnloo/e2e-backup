@@ -501,18 +501,26 @@ describe.each(BROWSERS)('context.trackRequests and route times on %s', (browserN
     expect(entry.durationMs).toBeGreaterThanOrEqual(0);
   });
 
-  it.skipIf(browserName === 'firefox')('fails a pending request that a navigation cancels', async () => {
+  it.skipIf(browserName === 'firefox')('fails pending page and child-frame requests that a navigation cancels', async () => {
     await browser.shown.navigate('/');
     const tracker = await browser.trackRequests('**/api/held');
-    await browser.shown.evaluate(() => {
+    await browser.shown.evaluate(async () => {
       void fetch('/api/held').catch(() => undefined);
+      const frame = document.createElement('iframe');
+      frame.src = '/other';
+      const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }));
+      document.body.append(frame);
+      await loaded;
+      void frame.contentWindow?.fetch('/api/held').catch(() => undefined);
       return null;
     });
-    await expect.poll(() => tracker.requests().map((entry) => entry.state)).toEqual(['pending']);
+    await expect.poll(() => tracker.requests().map((entry) => entry.state)).toEqual(['pending', 'pending']);
 
     await browser.shown.navigate('/other');
-    const entry = await tracker.waitFor();
-    expect(entry).toMatchObject({ state: 'failed', error: 'net::ERR_ABORTED' });
+    await expect.poll(() => tracker.requests().map(({ state, error }) => ({ state, error }))).toEqual([
+      { state: 'failed', error: 'net::ERR_ABORTED' },
+      { state: 'failed', error: 'net::ERR_ABORTED' },
+    ]);
   });
 
   it('records requests from a cross-origin frame and a dedicated worker', async () => {

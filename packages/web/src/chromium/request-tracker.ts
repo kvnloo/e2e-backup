@@ -93,7 +93,10 @@ export class CdpRequestFeed {
       hub.failed(hop, failure, elapsedMs(hop, timestamp));
     });
     session.on('Page.frameNavigated', ({ frame }) => {
-      abandon((hop) => hop.frameId === frame.id && hop.loaderId !== frame.loaderId, NAVIGATION_ABORTED, NAVIGATION_ABORTED);
+      const gone = (hop: Hop): boolean => (hop.frameId === frame.id
+        ? hop.loaderId !== frame.loaderId
+        : frame.parentId === undefined && hop.session === session);
+      abandon(gone, NAVIGATION_ABORTED, NAVIGATION_ABORTED);
     });
     session.onDetach(() => {
       abandon((hop) => hop.session === session, 'the tab closed before the response body finished', 'the tab closed before the response arrived');
