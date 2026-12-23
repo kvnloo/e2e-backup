@@ -24,6 +24,7 @@ describe('keyboard tap safety', () => {
     await expect(h.handle.perform!(button!.ref, { kind: 'focus' }, testCall())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     await expect(h.handle.perform!(button!.ref, { kind: 'tap' }, testCall(undefined, 500))).rejects.toMatchObject(blocked);
     expect(h.fake.methods()).not.toContain('interactions.press');
+    h.fake.respond('capture.snapshot', () => ({ ...onboarding, truncated: true, keyboard: { kind: 'visibility-only', visible: true } }));
     for (const name of ['q', 'Next keyboard', 'Dictate']) {
       const key = await observed(h, name);
       expect(key.states?.hidden).toBeUndefined();
@@ -206,7 +207,7 @@ describe('keyboard tap safety', () => {
     expect(h.fake.methods()).not.toContain('interactions.press');
   });
 
-  it('allows hosted iOS taps without a visibility probe but still respects drawn keys and incomplete trees', async () => {
+  it('lets the driver hit-test a hosted iOS ref when the truncated tree cannot establish keyboard visibility', async () => {
     const h = harness();
     await openHandle(h);
     const hosted = { ...SETTINGS_SNAPSHOT, keyboard: { kind: 'unmeasurable', reason: 'keyboard-frame-query-timeout' } };
@@ -214,11 +215,12 @@ describe('keyboard tap safety', () => {
     const tap = () => h.handle.performAt!(at, { kind: 'tap' }, testCall());
     h.fake.respond('capture.snapshot', () => ({ ...hosted, truncated: true }));
     await expect(tap()).rejects.toMatchObject(blocked);
-    const about = await observed(h, 'About');
-    await expect(h.handle.perform!(about.ref, { kind: 'tap' }, operation())).rejects.toMatchObject(blocked);
+    const [about] = await h.handle.locate!(testIdQuery('ABOUT'), testCall());
+    await h.handle.perform!(about!.ref, { kind: 'tap' }, testCall());
+    expect(h.fake.lastArgs('interactions.press')).toMatchObject({ ref: '@e4' });
     h.fake.respond('capture.snapshot', () => ({ ...onboarding, keyboard: hosted.keyboard }));
     await expect(tap()).rejects.toMatchObject(blocked);
-    expect(h.fake.methods()).not.toContain('interactions.press');
+    expect(h.fake.methods().filter(method => method === 'interactions.press')).toHaveLength(1);
     h.fake.respond('capture.snapshot', () => hosted);
     await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, operation());
     expect(h.fake.lastArgs('interactions.press')).toMatchObject({ ref: '@e4' });
@@ -265,6 +267,7 @@ describe('keyboard tap safety', () => {
     ];
     const capture = { ...SETTINGS_SNAPSHOT, truncated, nodes };
     h.fake.respond('capture.snapshot', () => capture);
+    expect((await h.handle.observe!({}, operation())).keyboardVisible).toBe(true);
     const save = await observed(h, 'Save');
     await expect(h.handle.perform!(save.ref, { kind: 'tap' }, operation())).rejects.toMatchObject(blocked);
     await expect(h.handle.performAt!({ x: 40, y: 620 }, { kind: 'tap' }, testCall())).rejects.toMatchObject(blocked);
@@ -277,6 +280,14 @@ describe('keyboard tap safety', () => {
     expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 40, y: 120 });
   });
 
+  it('allows a point on an accessibility-empty screen when iOS confirms the keyboard is absent', async () => {
+    const h = harness();
+    await openHandle(h);
+    h.fake.respond('capture.snapshot', () => ({ nodes: [SETTINGS_NODES[0]], snapshotQuality: { state: 'sparse' }, keyboard: { kind: 'absent' } }));
+    await h.handle.performAt!({ x: 10, y: 125 }, { kind: 'tap' }, operation());
+    expect(h.fake.lastArgs('interactions.press')).toMatchObject({ x: 10, y: 125 });
+  });
+
   it.each(['sparse', 'invalid viewport', 'truncated', 'missing frame'])('requires a fresh point tap after a transient capture failure (%s)', async failure => {
     const h = harness();
     await openHandle(h);
@@ -286,7 +297,7 @@ describe('keyboard tap safety', () => {
       if (failure === 'invalid viewport') throw new AppError('IOS_SNAPSHOT_ENGINE_FAILED', 'invalid viewport');
       if (failure === 'truncated') return { ...SETTINGS_SNAPSHOT, truncated: true };
       if (failure === 'missing frame') return { ...SETTINGS_SNAPSHOT, keyboard: { kind: 'visibility-only', visible: true } };
-      return { nodes: [SETTINGS_NODES[0]], snapshotQuality: { state: 'sparse' }, keyboard: { kind: 'absent' } };
+      return { nodes: [SETTINGS_NODES[0]], snapshotQuality: { state: 'sparse' } };
     };
     let retry = false;
     h.fake.respond('capture.snapshot', () => {
@@ -378,11 +389,21 @@ describe('keyboard tap safety', () => {
     expect(h.fake.methods()).not.toContain('interactions.press');
   });
 
-  it('sends nothing when the keyboard does not settle or the platform hides the node', async () => {
+  it.each([true, false])('asks the agent to refresh a tap after an action changes the keyboard (initially visible: %s)', async visible => {
     const h = harness();
     await openHandle(h);
-    const hidden = await observed(h, 'Hidden');
-    await expect(h.handle.perform!(hidden.ref, { kind: 'tap' }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+    h.fake.respond('capture.snapshot', () => ({ ...onboarding, keyboard: visible ? keyboard : { kind: 'absent' } }));
+    const [button] = await h.handle.locate!(testIdQuery('continue-button'), operation());
+    if (visible) await keyboardOn(h.handle).dismiss();
+    else await h.handle.performAt!({ x: 80, y: 200 }, { kind: 'tap' }, operation());
+    const before = h.fake.calls.length;
+    await expect(h.handle.perform!(button!.ref, { kind: 'tap' }, operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+    expect(h.fake.methods().slice(before)).not.toContain('interactions.press');
+  });
+
+  it('sends nothing when the keyboard does not settle', async () => {
+    const h = harness();
+    await openHandle(h);
     h.fake.respond('capture.snapshot', () => moving);
     const about = await observed(h, 'About');
     await expect(h.handle.perform!(about.ref, { kind: 'tap' }, operation())).rejects.toMatchObject(blocked);

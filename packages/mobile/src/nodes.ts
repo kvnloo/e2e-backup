@@ -1,6 +1,7 @@
 import type { CaptureSnapshotResult, SnapshotNode } from 'agent-device';
 import type { ScrollDirection, SemanticNode, ViewportSize } from '@e2e-dev/core/engine';
 import type { MobilePlatform } from './options.ts';
+import { clipTo } from './scroll-to.ts';
 import { contains, type Point, type Rect, type ScrollBox } from './support.ts';
 
 export type RawNode = Readonly<Partial<SnapshotNode>>;
@@ -111,7 +112,7 @@ function isKeyboardSurface(node: RawNode): boolean {
   return isKeyboardBody(node) || isDockButton(node);
 }
 
-export function isDockButton(node: RawNode): boolean {
+function isDockButton(node: RawNode): boolean {
   return node.role === 'UIKeyboardDockItemButton';
 }
 
@@ -177,9 +178,10 @@ export function keyboardBand(
   const dock = visible(isDockButton);
   const accessories = [...dock, ...visible(node => node.identifier === 'SystemInputAssistantView')];
   const boards = visible(isKeyboardBody);
-  const body = fact?.kind === 'visible' || fact?.kind === 'derived' ? fact.frame : enclosingRect(boards);
+  const frameReported = fact?.kind === 'visible' || fact?.kind === 'derived';
+  const body = frameReported ? fact.frame : enclosingRect(boards);
   if (body === undefined) return accessories.length === 0 ? undefined : { body, accessories };
-  const keysOnly = fact === undefined && nodes.some((node) => kindOf(node) === 'key') && !nodes.some((node) => kindOf(node) === 'keyboard');
+  const keysOnly = !frameReported && nodes.some((node) => kindOf(node) === 'key') && !nodes.some((node) => kindOf(node) === 'keyboard');
   const frame = withDock(body, screen, dock, keysOnly);
   for (const rect of boards) {
     if (rect.y < frame.y || rect.x < frame.x || rect.x + rect.width > frame.x + frame.width || rect.y + rect.height > frame.y + frame.height) {
@@ -490,21 +492,19 @@ function isSystemBar(node: RawNode, screen: ViewportSize | undefined, displayOnl
   return y <= 0 || y + height >= screen.height - 1e-6;
 }
 
-function keyboardCoverage(rect: Rect | undefined, keyboard: KeyboardRegions | undefined): 'centre' | 'node' | undefined {
+function keyboardCoverage(rect: Rect | undefined, keyboard: KeyboardRegions | undefined, viewport: ViewportSize | undefined): 'centre' | 'node' | undefined {
   if (rect === undefined || keyboard === undefined) return undefined;
   const centre = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
   const { body, accessories } = keyboard;
-  const end = { x: rect.x + rect.width, y: rect.y + rect.height };
-  let coveredCentre = false;
-  if (body && contains(body, centre)) {
-    if (contains(body, rect) && contains(body, end)) return 'node';
-    coveredCentre = true;
-  }
+  const bounds = viewport === undefined ? rect : clipTo(rect, viewport);
+  const end = { x: bounds.x + bounds.width, y: bounds.y + bounds.height };
+  if (body && contains(body, bounds) && contains(body, end)) return 'node';
+  let coveredCentre = body !== undefined && contains(body, centre);
   for (const cover of accessories) {
     if (contains(cover, centre)) coveredCentre = true;
-    if (!contains(cover, rect) || end.x > cover.x + cover.width) continue;
+    if (!contains(cover, bounds) || end.x > cover.x + cover.width) continue;
     if (end.y <= cover.y + cover.height) return 'node';
-    if (body && body.y <= cover.y + cover.height && body.x <= rect.x && contains(body, end)) return 'node';
+    if (body && body.y <= cover.y + cover.height && body.x <= bounds.x && contains(body, end)) return 'node';
   }
   return coveredCentre ? 'centre' : undefined;
 }
@@ -562,7 +562,7 @@ export function projectSnapshot(
     const name = nonEmpty(source.contentDescription) ?? label;
     const placeholder = folded?.placeholder ?? nonEmpty(source.placeholder);
     const attributes = nodeAttributes(source, android, { identifier, placeholder });
-    const coverage = onKeyboard ? undefined : keyboardCoverage(source.rect, options.keyboard);
+    const coverage = onKeyboard ? undefined : keyboardCoverage(source.rect, options.keyboard, android ? undefined : viewport);
     const projected: { node: SemanticNode | undefined } = { node: undefined };
     const entry: ProjectedNode = {
       id,

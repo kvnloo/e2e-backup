@@ -617,6 +617,8 @@ describe('nodes under the soft keyboard', () => {
     { ref: '@e11', index: 11, parentIndex: 10, depth: 3, type: 'StaticText', label: 'Continue', rect: { x: 160, y: 818, width: 80, height: 20 } },
     { ref: '@e12', index: 12, parentIndex: 7, depth: 2, type: 'Cell', label: 'Notes', rect: { x: 0, y: 520, width: 402, height: 120 } },
     { ref: '@e13', index: 13, parentIndex: 12, depth: 3, type: 'StaticText', label: 'Notes', rect: { x: 24, y: 528, width: 80, height: 20 } },
+    { index: 15, parentIndex: 7, type: 'Cell', label: 'Bottom row', rect: { x: 0, y: 850, width: 402, height: 44 } },
+    { index: 16, parentIndex: 7, type: 'Cell', label: 'Inset row', rect: { x: -10, y: 620, width: 402, height: 44 } },
   ];
   const hiddenNames = (keyboard: { x: number; y: number; width: number; height: number } | undefined) => {
     let counter = 0;
@@ -626,7 +628,7 @@ describe('nodes under the soft keyboard', () => {
   };
 
   it('hides only app nodes covered by the keyboard with no visible child, and hides nothing outside or without a band', () => {
-    expect(hiddenNames(KEYBOARD)).toEqual(['Brand', 'Continue', 'Continue']);
+    expect(hiddenNames(KEYBOARD)).toEqual(['Brand', 'Continue', 'Continue', 'Bottom row', 'Inset row']);
     expect(hiddenNames(undefined)).toEqual([]);
     expect(hiddenNames({ x: 0, y: 566, width: 150, height: 308 })).toEqual([]);
   });
@@ -664,7 +666,9 @@ describe('nodes under the soft keyboard', () => {
       { ref: '@e1', index: 1, parentIndex: 0, depth: 1, type: 'Key', label: 'q', rect: { x: 4, y: 590, width: 39, height: 54 } },
       { ref: '@e2', index: 2, parentIndex: 0, depth: 1, type: 'Key', label: 'p', rect: { x: 360, y: 590, width: 39, height: 54 } },
     ];
-    expect(keyboardBand(keys, undefined, undefined)?.body).toEqual({ x: 0, y: 590, width: 402, height: 284 });
+    for (const fact of [undefined, { kind: 'unmeasurable', reason: 'keyboard-frame-query-timeout' }, { kind: 'visibility-only', visible: true }] as const) {
+      expect(keyboardBand(keys, fact, undefined)?.body).toEqual({ x: 0, y: 590, width: 402, height: 284 });
+    }
   });
 
   it('extends measured and derived key rows across the dock but leaves floating and undocked keyboards alone', () => {
