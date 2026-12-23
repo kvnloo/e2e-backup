@@ -613,6 +613,13 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
 
   const optionTextOf = (el: HTMLSelectElement): string => Array.from(el.options, (option) => option.text).filter((text) => text !== '').join('\n');
 
+  const listsOptions = (el: Element): boolean => {
+    for (let child = firstElChild(el); child !== null; child = nextElSibling(child)) {
+      if (localOf(child) === 'option' || localOf(child) === 'optgroup') return true;
+    }
+    return false;
+  };
+
   const dropsOptionText = memoized((el: Element): boolean =>
     el instanceof HTMLSelectElement && !isUnrendered(el) && textOf(el) === '' && optionTextOf(el) !== '');
 
@@ -806,7 +813,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       }
       const inner = walkedTextOf(node);
       shadow ||= inner.shadow;
-      const block = (isBlockLevel(style) || localOf(node) === 'select') && style.visibility === 'visible' && !skipsContents(node, style);
+      const block = (localOf(node) === 'select' ? listsOptions(node) : isBlockLevel(style)) && style.visibility === 'visible' && !skipsContents(node, style);
       if (block || (!inner.shadow && edgeBreakOf(node, false))) text += '\n';
       add(inner.text);
       if (style.display === 'table-cell' && nextBoxOf(node) === 'table-cell') text += '\t';
