@@ -51,10 +51,18 @@ impl Socket {
     /// Reads what is there, waiting for the first byte. Zero is the end of the stream.
     pub fn read_some(&mut self, buffer: &mut [u8], call: &Call) -> Outcome<usize> {
         loop {
+            call.check()?;
             match self.stream.read(buffer) {
+                Ok(0) => {
+                    call.check()?;
+                    return Ok(0);
+                }
                 Ok(count) => return Ok(count),
                 Err(error) if is_slice_over(&error) => call.check()?,
-                Err(error) if error.kind() == ErrorKind::ConnectionReset => return Ok(0),
+                Err(error) if error.kind() == ErrorKind::ConnectionReset => {
+                    call.check()?;
+                    return Ok(0);
+                }
                 Err(error) => return Err(DriverFailure::engine(format!("{}: reading from ADB failed: {error}", call.label()))),
             }
         }

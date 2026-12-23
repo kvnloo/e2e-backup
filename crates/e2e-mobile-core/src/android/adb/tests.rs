@@ -244,7 +244,7 @@ fn an_install_that_ends_before_it_read_the_file_says_why() {
 
 /// Takes a request and never answers it, until the driver goes away.
 fn hang(_: &str, stream: &mut TcpStream) {
-    let _ = stream.read(&mut [0]);
+    let _ = std::io::copy(stream, &mut std::io::sink());
 }
 
 #[test]
