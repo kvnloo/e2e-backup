@@ -41,9 +41,14 @@ export function placeMasks(selector: string): MaskState {
   visit(document);
 
   const held: { readonly animation: Animation; readonly time: CSSNumberish | null; readonly rate: number }[] = [];
+  const inline: { readonly element: HTMLElement; readonly value: string; readonly text: string; readonly written: string | null }[] = [];
   const layer = document.createElement('div');
   const undo = (measure?: () => void): void => {
     for (const root of adopted) root.adoptedStyleSheets = root.adoptedStyleSheets.filter((sheet) => sheet !== caret);
+    for (const { element, value, text, written } of inline) {
+      if (element.getAttribute('style') === written) element.setAttribute('style', text);
+      else if (element.style.getPropertyValue('caret-color') === 'transparent') element.style.setProperty('caret-color', value, 'important');
+    }
     layer.remove();
     try {
       measure?.();
@@ -59,6 +64,15 @@ export function placeMasks(selector: string): MaskState {
   };
   try {
     for (const root of adopted) root.adoptedStyleSheets = [...root.adoptedStyleSheets, caret];
+    for (const root of adopted) {
+      for (const element of root.querySelectorAll<HTMLElement>('[style]')) {
+        const value = element.style.getPropertyValue('caret-color');
+        if (element.style.getPropertyPriority('caret-color') !== 'important' || value === 'transparent') continue;
+        const text = element.getAttribute('style') ?? '';
+        element.style.setProperty('caret-color', 'transparent', 'important');
+        inline.push({ element, value, text, written: element.getAttribute('style') });
+      }
+    }
     const animations = new Set<Animation>();
     for (const root of adopted) {
       for (const animation of root.getAnimations()) animations.add(animation);
