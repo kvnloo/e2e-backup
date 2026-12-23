@@ -13,7 +13,7 @@ import {
 } from '../cache/trace.ts';
 import type { SemanticNode, ViewportPoint } from '../engine/surface.ts';
 import type { RedactedNode } from './observation.ts';
-import { hasCause } from '../internal/errors.ts';
+import { hasCause, isUncertainCommit } from '../internal/errors.ts';
 import { clampToViewport, containsPoint, type Box } from '../internal/geometry.ts';
 import { Deadline, isOperationTimeout, POLL_INTERVAL_MS, sleep, withScopedBudget } from '../internal/time.ts';
 import type { JsonValue, ScrollDirection } from '../types.ts';
@@ -823,10 +823,6 @@ function guardCause(cause: unknown): ReplayGuardError | undefined {
   const guards: ReplayGuardError[] = [];
   hasCause(cause, (error) => error instanceof ReplayGuardError && guards.push(error) > 0);
   return guards[0];
-}
-
-function isUncertainCommit(cause: unknown): boolean {
-  return hasCause(cause, ({ code }) => code === 'ACTION_MAY_HAVE_COMMITTED');
 }
 
 function isReplayFatal(cause: unknown, signal: AbortSignal): boolean {

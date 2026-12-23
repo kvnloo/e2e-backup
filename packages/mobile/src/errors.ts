@@ -55,6 +55,8 @@ const COVER_REASONS: ReadonlySet<string> = new Set(['target_covered', 'tap_keybo
 
 const NOT_ACTIONABLE_REASONS: ReadonlyMap<string, string | undefined> = new Map([
   ...[...COVER_REASONS].map((reason): [string, string | undefined] => [reason, undefined]),
+  ['target_not_hittable', undefined],
+  ['target_receiver_unconfirmed', undefined],
   [
     'window-origin-unknown',
     `Nothing was sent. The ${ORIGIN_UNKNOWN_BOUNDS} For a tap, tap a screen point with screen.tapAt(), not one taken from those bounds.`,
@@ -246,6 +248,17 @@ export function daemonRequestSent(error: unknown): boolean | undefined {
   const { daemonRequestSent: sent, reason, dispatched } = details(error.cause);
   if (typeof sent === 'boolean') return sent;
   return dispatched === 'unknown' || (typeof reason === 'string' && UNREAD_REPLY_REASONS.has(reason)) ? true : undefined;
+}
+
+export function dismissalRefused(error: unknown, signal: AbortSignal): boolean {
+  if (error instanceof EngineError && (error.code === 'CANCELLED' || error.code === 'ACTION_MAY_HAVE_COMMITTED')) return false;
+  if (signal.aborted && error instanceof EngineError && error.code === 'OPERATION_TIMEOUT') return false;
+  const sent = daemonRequestSent(error);
+  if (sent !== undefined) return !sent;
+  if (error instanceof EngineError && error.code === 'ENGINE_FAILURE') {
+    return details(error.cause).dispatched === 'no' || isDaemonUnavailable(error);
+  }
+  return true;
 }
 
 export function isNoActiveRecording(error: unknown): boolean {
