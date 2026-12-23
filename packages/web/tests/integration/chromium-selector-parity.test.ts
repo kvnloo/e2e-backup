@@ -330,6 +330,16 @@ describe('Chromium CDP selector and role-query parity', () => {
     expect(await pwPage.getByRole('row', { name: 'Owner Bob Jones', exact: true }).getAttribute('data-testid')).toBe('owner');
     expect((await handle.locate(byRole('row', 'Owner Bob Jones'), op)).map((node) => node.testId)).toEqual(['owner']);
     await expectSameAsPlaywright('role=row[name="Owner Bob Jones"s]', ['owner']);
+    await setBoth(`<table role="treegrid">
+      <tr data-testid="assignee"><td>Owner</td><td contenteditable="true" aria-label="Assignee">Bob<br>Jones</td></tr>
+      <tr data-testid="unassigned"><td>Owner</td><td contenteditable="true" title="Unassigned"></td></tr>
+    </table>`);
+    expect((await handle.locate(byRole('row'), op)).map((node) => [node.testId, node.name])).toEqual([
+      ['assignee', 'Owner Assignee'],
+      ['unassigned', 'Owner Unassigned'],
+    ]);
+    await expectSameAsPlaywright('role=row[name="Owner Assignee"s]', ['assignee']);
+    await expectSameAsPlaywright('role=row[name="Owner Unassigned"s]', ['unassigned']);
   });
 
   it('aligns raw role= shadow-host accname in default and include-hidden modes', async () => {
