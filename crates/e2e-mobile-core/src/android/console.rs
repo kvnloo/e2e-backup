@@ -115,15 +115,27 @@ impl Console {
             return Err(DriverFailure::engine(format!("{}: the emulator reports no accelerometer reading", call.label())));
         };
         let mut shaken = Ok(());
+        let mut pending_reply = false;
         for step in 0..SHAKES {
             let force = if step % 2 == 0 { SHAKE_FORCE } else { -SHAKE_FORCE };
-            shaken = self.run(&format!("sensor set acceleration {force}:{across}"), call).and_then(|_| call.wait(SHAKE_STEP));
+            match self.run(&format!("sensor set acceleration {force}:{across}"), call) {
+                Ok(_) => {
+                    shaken = call.wait(SHAKE_STEP);
+                }
+                Err(error) => {
+                    pending_reply = matches!(error.code, DriverErrorCode::Cancelled | DriverErrorCode::Timeout);
+                    shaken = Err(error);
+                }
+            }
             if shaken.is_err() {
                 break;
             }
         }
         // Even a call that gave up must not leave the device in mid-air.
         let settling = Call::new(call.label(), ANSWER, crate::CancelToken::default());
+        if pending_reply {
+            let _ = self.answer("sensor", &settling);
+        }
         let restored = self.run(&format!("sensor set acceleration {}", rest.as_deref().unwrap_or_default()), &settling).map(drop);
         shaken.and(restored).map_err(DriverFailure::delivered)
     }
