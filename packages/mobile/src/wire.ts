@@ -46,6 +46,15 @@ backend?: DeviceBackend,
  */
 coordinates?: AndroidCoordinates, 
 /**
+ * The ADB server that reaches an Android device. Omitted, it is the one `adb` itself would use, which is started when
+ * it does not run yet.
+ */
+adbHost?: string, 
+/**
+ * 5037 when omitted.
+ */
+adbPort?: number, 
+/**
  * The Apple team that signs the XCTest runner for an iPhone or iPad.
  */
 signingTeam?: string, 

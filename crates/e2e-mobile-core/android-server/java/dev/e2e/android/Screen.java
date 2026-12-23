@@ -1,0 +1,264 @@
+package dev.e2e.android;
+
+import android.app.UiAutomation;
+import android.graphics.Bitmap;
+import android.graphics.PixelFormat;
+import android.hardware.display.DisplayManager;
+import android.media.Image;
+import android.media.ImageReader;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.SystemClock;
+import android.view.Surface;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
+
+/** The pixels of the default display: captures of it, and whether it holds still. */
+final class Screen {
+  private static final int MIRROR_WIDTH = 270, MIRROR_HEIGHT = 600;
+  /** One pixel in this many is compared, along each side of the mirror. */
+  private static final int STEP = 2;
+  /** The limits of `src/settle.rs`: a caret or a spinner stays under them, and anything that moves passes them. */
+  private static final int CELL_CHANGE = 12;
+  private static final double STILL_SHARE = 0.005, STILL_MEAN = 2;
+  /** A screen that changed no more than a spinner for this long is still, although frames keep coming. */
+  private static final long SPINNER_MS = 1000;
+  private static final long POLL_MS = 32;
+
+  private final UiAutomation ui;
+  private final Object lock = new Object();
+  private ImageReader reader;
+  private Object mirror;
+  private boolean mirrorMissing;
+  private int frames;
+  private long changedAt;
+  private long movedAt;
+  private long stirredAt = SystemClock.uptimeMillis();
+  private byte[] still;
+  private Capture capture;
+  private boolean captureMissing;
+
+  Screen(UiAutomation ui) {
+    this.ui = ui;
+  }
+
+  /** Input went out, so what the screen shows is about to change. */
+  void stirred() {
+    stirredAt = SystemClock.uptimeMillis();
+  }
+
+  /** How long nothing has been drawn, or -1 when nothing watches. */
+  int quietFor() {
+    if (reader == null) return -1;
+    synchronized (lock) {
+      return (int) Math.min(Integer.MAX_VALUE, SystemClock.uptimeMillis() - Math.max(changedAt, stirredAt));
+    }
+  }
+
+  /**
+   * Waits up to `limit` for a screen that held still for `quiet`. `idle` is how long ago the driver last changed something
+   * by a way this server does not see.
+   */
+  void settle(Writer reply, int quiet, int limit, int idle) throws Exception {
+    long started = SystemClock.uptimeMillis();
+    long deadline = started + limit;
+    long floor = Math.max(stirredAt, started - idle);
+    boolean mirrored = watch();
+    boolean settled;
+    int first;
+    synchronized (lock) {
+      first = frames;
+      while (true) {
+        long now = SystemClock.uptimeMillis();
+        long untilQuiet = Math.max(changedAt, floor) + quiet - now;
+        long untilSpinner = Math.max(movedAt, floor) + Math.max(quiet, SPINNER_MS) - now;
+        long left = Math.min(untilQuiet, untilSpinner);
+        settled = left <= 0;
+        if (settled || now >= deadline) break;
+        long wait = Math.max(1, Math.min(left, deadline - now));
+        if (mirrored) lock.wait(wait);
+        else {
+          SystemClock.sleep(Math.min(wait, POLL_MS));
+          Bitmap full = ui.takeScreenshot();
+          if (full != null) compare(cells(full));
+        }
+      }
+      reply.flag(settled).number(frames - first);
+    }
+  }
+
+  /** Starts to watch the screen. False when this Android cannot mirror it, so captures have to be compared instead. */
+  boolean watch() {
+    if (reader != null) return true;
+    if (mirrorMissing) return false;
+    synchronized (lock) {
+      changedAt = movedAt = SystemClock.uptimeMillis();
+    }
+    HandlerThread thread = new HandlerThread("e2e-frames");
+    ImageReader opened = null;
+    try {
+      // Android 14 and later. The compositor then sends a frame when something was drawn, and nothing else.
+      Method create = DisplayManager.class.getMethod("createVirtualDisplay", String.class, int.class, int.class, int.class, Surface.class);
+      thread.start();
+      opened = ImageReader.newInstance(MIRROR_WIDTH, MIRROR_HEIGHT, PixelFormat.RGBA_8888, 3);
+      opened.setOnImageAvailableListener(this::frame, new Handler(thread.getLooper()));
+      mirror = create.invoke(null, "e2e-mirror", MIRROR_WIDTH, MIRROR_HEIGHT, 0, opened.getSurface());
+      if (mirror == null) throw new IOException("no virtual display");
+      reader = opened;
+      return true;
+    } catch (ReflectiveOperationException | IOException | RuntimeException missing) {
+      if (opened != null) opened.close();
+      thread.quit();
+      mirrorMissing = true;
+      return false;
+    }
+  }
+
+  private void frame(ImageReader source) {
+    byte[] cells;
+    try (Image image = source.acquireLatestImage()) {
+      if (image == null) return;
+      Image.Plane plane = image.getPlanes()[0];
+      cells = cells(plane.getBuffer(), plane.getRowStride(), MIRROR_WIDTH, MIRROR_HEIGHT);
+    }
+    synchronized (lock) {
+      compare(cells);
+      changedAt = SystemClock.uptimeMillis();
+      lock.notifyAll();
+    }
+  }
+
+  /** Compares with the first frame of the still stretch, not the last one, so a slow fade counts as motion too. */
+  private void compare(byte[] cells) {
+    frames++;
+    int changed = 0;
+    long total = 0;
+    if (still != null && still.length == cells.length) {
+      for (int i = 0; i < cells.length; i++) {
+        int change = Math.abs((cells[i] & 255) - (still[i] & 255));
+        if (change > CELL_CHANGE) changed++;
+        total += change;
+      }
+      if (changed <= cells.length * STILL_SHARE && total <= cells.length * STILL_MEAN) return;
+    }
+    still = cells;
+    changedAt = movedAt = SystemClock.uptimeMillis();
+  }
+
+  private static byte[] cells(Bitmap full) {
+    Bitmap soft = full.copy(Bitmap.Config.ARGB_8888, false);
+    Bitmap small = Bitmap.createScaledBitmap(soft, MIRROR_WIDTH, MIRROR_HEIGHT, true);
+    ByteBuffer buffer = ByteBuffer.allocate(small.getByteCount());
+    small.copyPixelsToBuffer(buffer);
+    return cells(buffer, small.getRowBytes(), MIRROR_WIDTH, MIRROR_HEIGHT);
+  }
+
+  private static byte[] cells(ByteBuffer pixels, int stride, int width, int height) {
+    byte[] cells = new byte[(width / STEP) * (height / STEP)];
+    byte[] row = new byte[width * 4];
+    int next = 0;
+    for (int y = 0; y + STEP <= height; y += STEP) {
+      pixels.position(y * stride);
+      pixels.get(row);
+      for (int at = 0; at + STEP * 4 <= row.length; at += STEP * 4) {
+        cells[next++] = (byte) (((row[at] & 255) * 77 + (row[at + 1] & 255) * 150 + (row[at + 2] & 255) * 29) >> 8);
+      }
+    }
+    return cells;
+  }
+
+  /** Width, height, and the encoded picture. */
+  byte[] shot(boolean png, int quality) throws Exception {
+    Bitmap bitmap = capture(1f).bitmap;
+    ByteArrayOutputStream out = new ByteArrayOutputStream(1 << 18);
+    out.write(ByteBuffer.allocate(8).putInt(bitmap.getWidth()).putInt(bitmap.getHeight()).array());
+    if (!bitmap.compress(png ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, quality, out)) {
+      throw new Refusal(Refusal.FAILED, "Android could not encode the screenshot");
+    }
+    return out.toByteArray();
+  }
+
+  /** Whether a window on the screen forbids captures of itself. False when this Android does not say. */
+  boolean hidesContent() {
+    if (captureMissing || Build.VERSION.SDK_INT < 34) return false;
+    try {
+      return capture(1f / 16).secure;
+    } catch (Exception unknown) {
+      return false;
+    }
+  }
+
+  private Shot capture(float scale) throws Exception {
+    if (!captureMissing && Build.VERSION.SDK_INT >= 34) {
+      try {
+        if (capture == null) capture = new Capture();
+        return capture.take(scale);
+      } catch (ReflectiveOperationException | RuntimeException missing) {
+        captureMissing = true;
+      }
+    }
+    Bitmap full = ui.takeScreenshot();
+    if (full == null) throw new Refusal(Refusal.FAILED, "Android returned no screenshot");
+    return new Shot(full, false);
+  }
+
+  private static final class Shot {
+    final Bitmap bitmap;
+    final boolean secure;
+
+    Shot(Bitmap bitmap, boolean secure) {
+      this.bitmap = bitmap;
+      this.secure = secure;
+    }
+  }
+
+  /** `IWindowManager.captureDisplay`, which the public call wraps in work that doubles its time. */
+  private static final class Capture {
+    private final Object manager;
+    private final Class<?> builder;
+    private final Method captureDisplay, createListener, getBuffer;
+
+    Capture() throws ReflectiveOperationException {
+      manager = windowManager();
+      String name = "android.window.ScreenCapture";
+      Class<?> type;
+      try {
+        // The later builds of Android 16 renamed it.
+        type = Class.forName(name + "Internal");
+        name += "Internal";
+      } catch (ClassNotFoundException older) {
+        type = Class.forName(name);
+      }
+      builder = Class.forName(name + "$CaptureArgs$Builder");
+      createListener = type.getMethod("createSyncCaptureListener");
+      getBuffer = Class.forName(name + "$SynchronousScreenCaptureListener").getMethod("getBuffer");
+      getBuffer.setAccessible(true);
+      Method found = null;
+      for (Method method : Class.forName("android.view.IWindowManager").getMethods()) {
+        if (method.getName().equals("captureDisplay")) found = method;
+      }
+      if (found == null) throw new NoSuchMethodException("captureDisplay");
+      captureDisplay = found;
+    }
+
+    Shot take(float scale) throws ReflectiveOperationException {
+      Object arguments = builder.getConstructor().newInstance();
+      builder.getMethod("setFrameScale", float.class).invoke(arguments, scale);
+      Object listener = createListener.invoke(null);
+      captureDisplay.invoke(manager, 0, builder.getMethod("build").invoke(arguments), listener);
+      Object buffer = getBuffer.invoke(listener);
+      if (buffer == null) throw new InvocationTargetException(null, "captureDisplay returned nothing");
+      Bitmap bitmap = (Bitmap) buffer.getClass().getMethod("asBitmap").invoke(buffer);
+      if (bitmap == null) throw new InvocationTargetException(null, "captureDisplay returned no picture");
+      return new Shot(bitmap, (Boolean) buffer.getClass().getMethod("containsSecureLayers").invoke(buffer));
+    }
+  }
+
+  static Object windowManager() throws ReflectiveOperationException {
+    return Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null);
+  }
+}

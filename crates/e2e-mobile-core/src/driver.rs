@@ -341,7 +341,12 @@ impl SessionManager {
     /// A lock on the device's file, which the system releases when the process ends, however it ends.
     fn claim(&self, config: &DeviceSessionConfig) -> Outcome<File> {
         let device = &config.device_id;
-        let name: String = device.chars().map(|char| if char.is_ascii_alphanumeric() || matches!(char, '-' | '.') { char } else { '_' }).collect();
+        // Two ADB servers can each have an `emulator-5554`. The usual server is the same one whether it is named or not.
+        let host = config.adb_host.clone().filter(|host| host != "127.0.0.1" && host != "localhost");
+        let port = config.adb_port.filter(|port| *port != 5037).map(|port| port.to_string());
+        let server = [host, port].into_iter().flatten();
+        let name = server.chain([device.clone()]).collect::<Vec<_>>().join("_");
+        let name: String = name.chars().map(|char| if char.is_ascii_alphanumeric() || matches!(char, '-' | '.') { char } else { '_' }).collect();
         let path = self.claims.join(format!("{name}.lock"));
         let failed = |error: std::io::Error| DriverFailure::engine(format!("could not claim the device {device}: {}: {error}", path.display()));
         std::fs::create_dir_all(&self.claims).map_err(failed)?;
@@ -362,6 +367,9 @@ fn validate(config: &DeviceSessionConfig) -> Outcome<()> {
     }
     if config.platform == Platform::Ios && config.coordinates.is_some() {
         return Err(DriverFailure::invalid_config("coordinates is an Android option: an iOS session always measures in points"));
+    }
+    if config.platform == Platform::Ios && (config.adb_host.is_some() || config.adb_port.is_some()) {
+        return Err(DriverFailure::invalid_config("adbHost and adbPort name an ADB server, which an iOS session does not use"));
     }
     let runs_xctest = config.platform == Platform::Ios && config.backend != Some(DeviceBackend::IosSim);
     if !runs_xctest && (config.signing_team.is_some() || config.bundle_prefix.is_some()) {

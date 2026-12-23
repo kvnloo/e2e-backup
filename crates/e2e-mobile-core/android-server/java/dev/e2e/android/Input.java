@@ -1,0 +1,221 @@
+package dev.e2e.android;
+
+import android.app.UiAutomation;
+import android.graphics.Rect;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.InputEvent;
+import android.view.KeyCharacterMap;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import java.lang.reflect.Method;
+import java.util.Objects;
+
+/** Touches, keys, and text. */
+final class Input {
+  private static final int ASYNC = 0, WAIT_FOR_FINISH = 2;
+  /** One move per frame of a 120 Hz screen. */
+  private static final int MOVE_MS = 8;
+  /** A field restarts its input connection when its text is replaced, and loses keys that arrive before that is done. */
+  private static final long AFTER_EDIT_MS = 50;
+  private static final long PASTE_MS = 500;
+  private static final long REFUSES_MS = 1000;
+
+  private final UiAutomation ui;
+  private final Screen screen;
+  Device clipboard;
+  /** Input went out during the current request. */
+  boolean sent;
+  private long editedAt = -AFTER_EDIT_MS;
+  private Object manager;
+  private Method inject;
+  private boolean direct = true;
+
+  Input(UiAutomation ui, Screen screen) {
+    this.ui = ui;
+    this.screen = screen;
+  }
+
+  void touch(float x, float y, int count, int interval, int hold) throws Exception {
+    for (int i = 0; i < count; i++) {
+      if (i > 0) SystemClock.sleep(interval);
+      long down = SystemClock.uptimeMillis();
+      finger(down, MotionEvent.ACTION_DOWN, x, y);
+      if (hold > 0) SystemClock.sleep(hold);
+      finger(down, MotionEvent.ACTION_UP, x, y);
+    }
+  }
+
+  /** Holds, moves in step with the clock, rests, and lifts. */
+  void drag(float x1, float y1, float x2, float y2, int hold, int duration, int rest) throws Exception {
+    long down = SystemClock.uptimeMillis();
+    finger(down, MotionEvent.ACTION_DOWN, x1, y1);
+    if (hold > 0) SystemClock.sleep(hold);
+    long start = SystemClock.uptimeMillis();
+    for (long next = MOVE_MS; next < duration; next += MOVE_MS) {
+      long early = start + next - SystemClock.uptimeMillis();
+      if (early > 0) SystemClock.sleep(early);
+      float share = Math.min(1f, (float) (SystemClock.uptimeMillis() - start) / duration);
+      finger(down, MotionEvent.ACTION_MOVE, x1 + (x2 - x1) * share, y1 + (y2 - y1) * share);
+      if (share == 1f) break;
+    }
+    long early = start + duration - SystemClock.uptimeMillis();
+    if (early > 0) SystemClock.sleep(early);
+    finger(down, MotionEvent.ACTION_MOVE, x2, y2);
+    // An app guesses where a finger goes on to, until the finger is seen to rest.
+    for (long lift = SystemClock.uptimeMillis() + rest; SystemClock.uptimeMillis() < lift; ) {
+      SystemClock.sleep(Math.min(MOVE_MS, rest));
+      finger(down, MotionEvent.ACTION_MOVE, x2, y2);
+    }
+    finger(down, MotionEvent.ACTION_UP, x2, y2);
+  }
+
+  void hover(float x, float y) throws Exception {
+    long now = SystemClock.uptimeMillis();
+    // Android tells each window itself that the pointer entered or left it, and refuses a second enter.
+    point(now, MotionEvent.ACTION_HOVER_MOVE, x, y, InputDevice.SOURCE_MOUSE, MotionEvent.TOOL_TYPE_MOUSE, WAIT_FOR_FINISH);
+  }
+
+  private void finger(long down, int action, float x, float y) throws Exception {
+    int mode = action == MotionEvent.ACTION_MOVE ? ASYNC : WAIT_FOR_FINISH;
+    point(down, action, x, y, InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.TOOL_TYPE_FINGER, mode);
+  }
+
+  private void point(long down, int action, float x, float y, int source, int tool, int mode) throws Exception {
+    MotionEvent.PointerProperties pointer = new MotionEvent.PointerProperties();
+    pointer.id = 0;
+    pointer.toolType = tool;
+    MotionEvent.PointerCoords at = new MotionEvent.PointerCoords();
+    at.x = x;
+    at.y = y;
+    at.pressure = action == MotionEvent.ACTION_UP ? 0 : 1;
+    at.size = 1;
+    MotionEvent event = MotionEvent.obtain(
+        down, SystemClock.uptimeMillis(), action, 1, new MotionEvent.PointerProperties[] {pointer}, new MotionEvent.PointerCoords[] {at},
+        0, 0, 1, 1, 0, 0, source, 0);
+    try {
+      send(event, mode, "touch");
+    } finally {
+      event.recycle();
+    }
+  }
+
+  void key(int code, int meta) throws Exception {
+    afterEdit();
+    long down = SystemClock.uptimeMillis();
+    for (int action : new int[] {KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
+      KeyEvent event = new KeyEvent(
+          down, SystemClock.uptimeMillis(), action, code, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD);
+      send(event, WAIT_FOR_FINISH, "key");
+    }
+  }
+
+  void type(String text) throws Exception {
+    KeyEvent[] events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray());
+    if (events == null) throw new Refusal(Refusal.UNSPELLABLE, "the text has characters that no key types");
+    afterEdit();
+    for (int i = 0; i < events.length; i++) {
+      send(KeyEvent.changeTimeRepeat(events[i], SystemClock.uptimeMillis(), 0), i == events.length - 1 ? WAIT_FOR_FINISH : ASYNC, "key");
+    }
+  }
+
+  private void send(InputEvent event, int mode, String what) throws Exception {
+    boolean taken;
+    try {
+      taken = inject(event, mode);
+    } finally {
+      screen.stirred();
+    }
+    if (!taken) throw new Refusal(Refusal.FAILED, "Android refused the " + what);
+    sent = true;
+  }
+
+  /** UiAutomation's own injection waits for two frames around each event, so it is only the way out when the direct one is gone. */
+  private boolean inject(InputEvent event, int mode) {
+    if (direct) {
+      try {
+        if (inject == null) {
+          Class<?> type = Class.forName("android.hardware.input." + (Build.VERSION.SDK_INT >= 34 ? "InputManagerGlobal" : "InputManager"));
+          manager = type.getMethod("getInstance").invoke(null);
+          inject = type.getMethod("injectInputEvent", InputEvent.class, int.class);
+        }
+        return (Boolean) inject.invoke(manager, event, mode);
+      } catch (ReflectiveOperationException | RuntimeException missing) {
+        direct = false;
+      }
+    }
+    return ui.injectInputEvent(event, mode == WAIT_FOR_FINISH);
+  }
+
+  private void afterEdit() {
+    long left = editedAt + AFTER_EDIT_MS - SystemClock.uptimeMillis();
+    if (left > 0) SystemClock.sleep(left);
+  }
+
+  /** Taps the point unless the field there has the focus already, and returns once a field has it. */
+  void focus(float x, float y, int timeout) throws Exception {
+    AccessibilityNodeInfo before = field();
+    if (before != null && covers(before, x, y)) return;
+    touch(x, y, 1, 0, 0);
+    long deadline = SystemClock.uptimeMillis() + timeout;
+    while (true) {
+      AccessibilityNodeInfo now = field();
+      if (now != null && (!now.equals(before) || covers(now, x, y))) return;
+      if (SystemClock.uptimeMillis() >= deadline) throw new Refusal(Refusal.NO_FIELD, "a tap there gave no text field the focus");
+      SystemClock.sleep(MOVE_MS);
+    }
+  }
+
+  /** A field that can be set still refuses while its screen is only coming in, so it is asked again for a moment. */
+  void setText(String text) throws Exception {
+    Bundle arguments = new Bundle();
+    arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+    long deadline = SystemClock.uptimeMillis() + REFUSES_MS;
+    while (true) {
+      AccessibilityNodeInfo field = field();
+      if (field == null) throw new Refusal(Refusal.NO_FIELD, "no text field has the focus");
+      boolean taken = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments);
+      editedAt = SystemClock.uptimeMillis();
+      screen.stirred();
+      if (taken) break;
+      boolean settable = field.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT);
+      if (!settable || editedAt >= deadline) throw new Refusal(Refusal.TEXT_REFUSED, "the field did not take the text");
+      SystemClock.sleep(MOVE_MS);
+    }
+    sent = true;
+  }
+
+  /** Pastes, waits for the field to take it, and puts the clipboard back. */
+  void paste(String text) throws Exception {
+    AccessibilityNodeInfo field = field();
+    CharSequence before = field == null ? null : field.getText();
+    android.content.ClipData held = clipboard.clip();
+    clipboard.setClipboard(text);
+    try {
+      key(KeyEvent.KEYCODE_PASTE, 0);
+      long deadline = SystemClock.uptimeMillis() + PASTE_MS;
+      while (SystemClock.uptimeMillis() < deadline) {
+        SystemClock.sleep(MOVE_MS);
+        if (field != null && field.refresh() && !Objects.equals(String.valueOf(field.getText()), String.valueOf(before))) break;
+      }
+      editedAt = SystemClock.uptimeMillis();
+    } finally {
+      clipboard.setClip(held);
+    }
+  }
+
+  private AccessibilityNodeInfo field() throws Exception {
+    Tree.dropCache(ui);
+    AccessibilityNodeInfo focused = ui.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+    return focused != null && focused.isEditable() ? focused : null;
+  }
+
+  private static boolean covers(AccessibilityNodeInfo node, float x, float y) {
+    Rect bounds = new Rect();
+    node.getBoundsInScreen(bounds);
+    return bounds.contains((int) x, (int) y);
+  }
+}

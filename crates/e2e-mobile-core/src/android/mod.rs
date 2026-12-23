@@ -1,30 +1,438 @@
 //! Android emulators and phones, driven through the ADB server and a small server on the device.
+//!
+//! `adb` speaks to the ADB server, `agent` starts the server on the device and speaks to it over `protocol`, and `console`
+//! reaches an emulator's sensors. `input`, `control`, and `video` are the operations of a session on top of them, and `tree`
+//! is what the device's tree means. The device's side is in `android-server`.
+
+mod adb;
+mod agent;
+mod artifacts;
+mod console;
+mod control;
+mod doctor;
+mod emulator;
+mod input;
+mod protocol;
+mod tree;
+mod video;
 
 use crate::call::Call;
-use crate::driver::{MobileBackend, OpenedSession};
-use crate::types::{DeviceInfo, DeviceSessionConfig, DoctorCheck, DriverFailure, Outcome};
+use crate::driver::{MobileBackend, MobileSession, OpenedSession};
+use crate::types::*;
+use adb::{Device, Listed, Server};
+use agent::Agent;
+use control::StandIn;
+use input::keycode;
+use protocol::{Arguments, Hello, Operation, Reader};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+use tree::Geometry;
+use video::Recording;
+
+/// The part of a longer wait that the server on the device waits in one go, so a cancelled call leaves it free again soon.
+const SETTLE_SLICE: Duration = Duration::from_millis(250);
+
+/// Enough for a device that answers, so one that hangs does not hide the others.
+const DESCRIBE: Duration = Duration::from_secs(3);
+
+const JPEG_QUALITY: u8 = 80;
 
 #[derive(Default)]
 pub struct Android {}
 
-fn missing<T>() -> Outcome<T> {
-    Err(DriverFailure::unsupported("the Android driver is not built yet"))
+/// The same call with less time.
+fn within(call: &Call, limit: Duration) -> Call {
+    Call::new(call.label(), call.remaining().min(limit), call.token().clone())
+}
+
+fn kind_of(serial: &str, characteristics: &str, virtual_device: bool) -> DeviceKind {
+    if characteristics.split(',').any(|characteristic| characteristic.trim() == "tv") {
+        DeviceKind::Tv
+    } else if virtual_device || console::port_of(serial).is_some() {
+        DeviceKind::Emulator
+    } else {
+        DeviceKind::Device
+    }
+}
+
+/// What a connected device says about itself. One that does not answer keeps the name ADB has for it.
+fn describe(server: &Server, listed: &Listed, call: &Call) -> DeviceInfo {
+    const PROPERTIES: &str =
+        "for name in ro.build.version.release ro.build.characteristics ro.boot.qemu.avd_name ro.boot.qemu; do echo \"=$(getprop $name)\"; done";
+    let limited = within(call, DESCRIBE);
+    let read = || Some(server.device(&listed.serial, &limited).ok()?.shell(PROPERTIES, &limited).ok()?.text());
+    let answer = if listed.is_ready() { read() } else { None }.unwrap_or_default();
+    let mut values = answer.lines().map(|line| line.trim().trim_start_matches('=')).chain(std::iter::repeat(""));
+    let mut next = || values.next().filter(|value| !value.is_empty());
+    let (release, characteristics, avd, qemu) = (next(), next(), next(), next());
+    DeviceInfo {
+        id: listed.serial.clone(),
+        name: avd.map(|avd| avd.replace('_', " ")).or_else(|| listed.model.clone()).unwrap_or_else(|| listed.serial.clone()),
+        platform: Platform::Android,
+        kind: kind_of(&listed.serial, characteristics.unwrap_or_default(), qemu == Some("1")),
+        backend: DeviceBackend::Android,
+        os_version: release.map(str::to_owned),
+        booted: listed.is_ready(),
+    }
+}
+
+fn describe_all(server: &Server, listed: &[Listed], call: &Call) -> Vec<DeviceInfo> {
+    std::thread::scope(|scope| {
+        let asked: Vec<_> = listed.iter().map(|device| (device, scope.spawn(|| describe(server, device, call)))).collect();
+        asked.into_iter().filter_map(|(_, answer)| answer.join().ok()).collect()
+    })
 }
 
 impl MobileBackend for Android {
-    fn list_devices(&self, _call: &Call) -> Outcome<Vec<DeviceInfo>> {
-        missing()
+    fn list_devices(&self, call: &Call) -> Outcome<Vec<DeviceInfo>> {
+        let server = Server::new(None, None);
+        let avds = if server.is_local() { emulator::avds() } else { Vec::new() };
+        let mut devices = match server.devices(call) {
+            Ok(listed) => describe_all(&server, &listed, call),
+            // The virtual devices of this machine are there to boot although no ADB server is.
+            Err(failure) if avds.is_empty() || failure.code != DriverErrorCode::EngineFailure => return Err(failure),
+            Err(_) => Vec::new(),
+        };
+        call.check()?;
+        for avd in avds {
+            let info = avd.info();
+            let runs = devices.iter().any(|device| device.kind != DeviceKind::Device && device.name == avd.name.replace('_', " "));
+            if !runs {
+                devices.push(info);
+            }
+        }
+        Ok(devices)
     }
 
-    fn boot(&self, _device_id: &str, _call: &Call) -> Outcome<DeviceInfo> {
-        missing()
+    fn boot(&self, device_id: &str, call: &Call) -> Outcome<DeviceInfo> {
+        let server = Server::new(None, None);
+        let listed = server.devices(call)?;
+        if listed.iter().any(|device| device.serial == device_id) {
+            return emulator::wait_until_booted(&server, device_id, None, call);
+        }
+        let avd = emulator::avds().into_iter().find(|avd| avd.name == device_id && server.is_local());
+        let avd = avd.ok_or_else(|| {
+            DriverFailure::invalid_argument(format!("{}: {device_id} is neither a connected device nor a virtual device of this machine", call.label()))
+                .with_hint("name a serial from `adb devices` or a virtual device from `emulator -list-avds`")
+        })?;
+        let running =
+            describe_all(&server, &listed, call).into_iter().find(|device| device.kind != DeviceKind::Device && device.name == avd.name.replace('_', " "));
+        match running {
+            Some(device) => emulator::wait_until_booted(&server, &device.id, None, call),
+            None => emulator::boot(&server, &avd.name, call),
+        }
     }
 
-    fn open(&self, _config: &DeviceSessionConfig, _call: &Call) -> Outcome<OpenedSession> {
-        missing()
+    fn open(&self, config: &DeviceSessionConfig, call: &Call) -> Outcome<OpenedSession> {
+        let server = Server::new(config.adb_host.as_deref(), config.adb_port);
+        let device = server.device(&config.device_id, call)?;
+        let (agent, hello) = Agent::start(device.clone(), call)?;
+        let coordinates = config.coordinates.unwrap_or(AndroidCoordinates::Dp);
+        let geometry = Geometry::new(hello.display, coordinates);
+        let info = DeviceInfo {
+            id: config.device_id.clone(),
+            name: hello.avd.as_ref().map_or_else(|| hello.model.clone(), |avd| avd.replace('_', " ")),
+            platform: Platform::Android,
+            kind: kind_of(&config.device_id, &hello.characteristics, hello.avd.is_some()),
+            backend: DeviceBackend::Android,
+            os_version: Some(hello.release.clone()),
+            booted: true,
+        };
+        let session = AndroidSession {
+            device,
+            agent,
+            hello,
+            info: info.clone(),
+            coordinates,
+            geometry,
+            changed_at: Instant::now(),
+            app_names: HashMap::new(),
+            user: None,
+            recording: None,
+            stand_in: None,
+        };
+        Ok(OpenedSession { device: info, unit: geometry.unit(), scale: geometry.scale(), session: Box::new(session) })
     }
 
-    fn doctor(&self, _device_id: Option<&str>, _call: &Call) -> Outcome<Vec<DoctorCheck>> {
-        missing()
+    fn doctor(&self, device_id: Option<&str>, call: &Call) -> Outcome<Vec<DoctorCheck>> {
+        doctor::examine(&Server::new(None, None), device_id, call)
     }
 }
+
+struct AndroidSession {
+    device: Device,
+    agent: Agent,
+    hello: Hello,
+    info: DeviceInfo,
+    coordinates: AndroidCoordinates,
+    /// The screen as the last tree had it.
+    geometry: Geometry,
+    /// When this session last changed something, by whatever way.
+    changed_at: Instant,
+    /// The apps whose name was asked for, and the name if they have one.
+    app_names: HashMap<String, Option<String>>,
+    /// The Android user in front, whom packages belong to.
+    user: Option<String>,
+    recording: Option<Recording>,
+    /// What reports a place instead of a phone's own sensors.
+    stand_in: Option<StandIn>,
+}
+
+impl AndroidSession {
+    fn is_tv(&self) -> bool {
+        self.info.kind == DeviceKind::Tv
+    }
+
+    /// Notes that the screen may be about to change, so the next settle and the next aim do not trust how still it was.
+    fn changing<T>(&mut self, change: impl FnOnce(&mut Self) -> Outcome<T>) -> Outcome<T> {
+        let outcome = change(self);
+        self.changed_at = Instant::now();
+        outcome
+    }
+
+    fn wait_still(&mut self, params: &SettleParams, call: &Call) -> Outcome<SettleResult> {
+        let started = Instant::now();
+        let limit = Duration::from_millis(params.timeout_ms.into());
+        let mut frames = 0;
+        loop {
+            let left = limit.saturating_sub(started.elapsed()).min(call.remaining());
+            let idle = self.changed_at.elapsed().as_millis().min(i32::MAX as u128) as u32;
+            let arguments = Arguments::default().count(params.quiet_ms).count(left.min(SETTLE_SLICE).as_millis() as u32).count(idle);
+            let answer = self.agent.request(Operation::Settle, &arguments, call)?;
+            let step = Reader::new(&answer).settled()?;
+            frames += step.frames;
+            if step.settled || started.elapsed() >= limit {
+                return Ok(SettleResult { settled: step.settled, waited_ms: started.elapsed().as_secs_f64() * 1000.0, frames });
+            }
+            call.check()?;
+        }
+    }
+
+    fn capture(&mut self, params: &ScreenshotParams, call: &Call) -> Outcome<ScreenshotResult> {
+        let quality = params.quality.unwrap_or(JPEG_QUALITY).clamp(1, 100);
+        let arguments = Arguments::default().flag(params.format == ImageFormat::Png).count(quality.into());
+        let answer = self.agent.request(Operation::Shot, &arguments, call)?;
+        let (width, height, picture) = Reader::new(&answer).picture()?;
+        Ok(ScreenshotResult { data: picture.to_vec(), width, height, scale: self.geometry.scale(), format: params.format })
+    }
+
+    /// Gives back what outlives the server on the device.
+    fn release(&mut self, call: &Call) {
+        let cleaning = video::cleaning(call);
+        if let Some(mut recording) = self.recording.take() {
+            recording.discard(&cleaning);
+        }
+        let _ = self.stop_standing_in(&cleaning);
+    }
+}
+
+impl Drop for AndroidSession {
+    /// The server on the device ends by itself when its connection closes.
+    fn drop(&mut self) {
+        self.release(&Call::new("closeSession", Duration::from_secs(5), crate::CancelToken::default()));
+    }
+}
+
+impl MobileSession for AndroidSession {
+    fn close(&mut self, call: &Call) -> Outcome<()> {
+        self.release(call);
+        Ok(())
+    }
+
+    fn open_app(&mut self, params: &AppOpenParams, call: &Call) -> Outcome<ForegroundAppInfo> {
+        self.changing(|session| session.launch_app(params, call))
+    }
+
+    fn close_app(&mut self, bundle_id: &str, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.stop_app(bundle_id, call))
+    }
+
+    fn install_app(&mut self, params: &AppInstallParams, call: &Call) -> Outcome<InstalledAppInfo> {
+        self.app_names.clear();
+        self.changing(|session| session.install(params, call))
+    }
+
+    fn uninstall_app(&mut self, bundle_id: &str, call: &Call) -> Outcome<bool> {
+        self.app_names.clear();
+        self.changing(|session| session.remove_app(bundle_id, call))
+    }
+
+    fn list_apps(&mut self, call: &Call) -> Outcome<Vec<InstalledAppInfo>> {
+        self.installed_apps(call)
+    }
+
+    fn clear_app_data(&mut self, bundle_id: &str, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.clear_data(bundle_id, call))
+    }
+
+    fn foreground_app(&mut self, call: &Call) -> Outcome<Option<ForegroundAppInfo>> {
+        self.front(call)
+    }
+
+    fn snapshot(&mut self, params: &SnapshotParams, call: &Call) -> Outcome<RawSnapshot> {
+        let started = Instant::now();
+        let tree = self.agent.tree(params.max_depth, params.max_children, call)?;
+        self.geometry = Geometry::new(tree.display, self.coordinates);
+        let capture_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let mut snapshot = tree::snapshot(&tree, &self.geometry, params, &self.app_names, capture_ms);
+        if let Some(app) = snapshot.app_bundle_id.clone() {
+            self.learn_name(&app, call)?;
+            snapshot.app_name = self.app_names.get(&app).cloned().flatten();
+        }
+        Ok(snapshot)
+    }
+
+    fn screenshot(&mut self, params: &ScreenshotParams, call: &Call) -> Outcome<ScreenshotResult> {
+        if params.normalize_status_bar {
+            return self.with_demo_status_bar(call, |session| session.capture(params, call));
+        }
+        self.capture(params, call)
+    }
+
+    fn settle(&mut self, params: &SettleParams, call: &Call) -> Outcome<SettleResult> {
+        self.wait_still(params, call)
+    }
+
+    fn tap(&mut self, params: &TapParams, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.tap_at(params, call))
+    }
+
+    fn multi_tap(&mut self, params: &MultiTapParams, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.tap_times(params, call))
+    }
+
+    fn long_press(&mut self, params: &LongPressParams, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.press_at(params, call))
+    }
+
+    fn hover(&mut self, point: Point, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.hover_at(point, call))
+    }
+
+    fn swipe(&mut self, params: &SwipeParams, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.swipe_between(params, call))
+    }
+
+    fn drag(&mut self, params: &DragParams, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.drag_between(params, call))
+    }
+
+    fn fill(&mut self, params: &FillParams, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.fill_field(params, call))
+    }
+
+    fn type_text(&mut self, params: &TypeParams, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.type_into_focus(params, call))
+    }
+
+    fn press_key(&mut self, params: &PressKeyParams, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.press(params.key, call))
+    }
+
+    fn dismiss_keyboard(&mut self, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.close_keyboard(call))
+    }
+
+    fn back(&mut self, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.agent.key(keycode::BACK, 0, call))
+    }
+
+    fn home(&mut self, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.agent.key(keycode::HOME, 0, call))
+    }
+
+    fn press_button(&mut self, button: HardwareButton, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.press_hardware(button, call))
+    }
+
+    fn press_remote(&mut self, key: RemoteKey, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.press_on_remote(key, call))
+    }
+
+    fn alert(&mut self, action: AlertAction, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.answer_alert(action, call))
+    }
+
+    fn shake(&mut self, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.shake_device(call))
+    }
+
+    fn lock(&mut self, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.lock_screen(call))
+    }
+
+    fn unlock(&mut self, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.unlock_screen(call))
+    }
+
+    fn is_locked(&mut self, call: &Call) -> Outcome<bool> {
+        Ok(self.lock_state(call)?.locked)
+    }
+
+    fn set_permission(&mut self, params: &PermissionParams, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.change_permission(params, call))
+    }
+
+    fn set_location(&mut self, params: &LocationParams, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.place(params, call))
+    }
+
+    fn clear_location(&mut self, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.forget_place(call))
+    }
+
+    fn set_appearance(&mut self, appearance: Appearance, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.switch_appearance(appearance, call))
+    }
+
+    fn set_locale(&mut self, locale: Option<&str>, call: &Call) -> Outcome<LocaleChange> {
+        self.app_names.clear();
+        self.changing(|session| session.change_locale(locale, call))
+    }
+
+    fn set_orientation(&mut self, orientation: Orientation, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.turn(orientation, call))
+    }
+
+    fn set_wifi(&mut self, enabled: bool, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.switch_wifi(enabled, call))
+    }
+
+    fn set_airplane_mode(&mut self, enabled: bool, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.switch_airplane_mode(enabled, call))
+    }
+
+    fn fold(&mut self, pose: FoldPose, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.set_fold(pose, call))
+    }
+
+    fn biometric(&mut self, params: &BiometricParams, call: &Call) -> Outcome<()> {
+        self.changing(|session| session.answer_biometric(params, call))
+    }
+
+    fn read_clipboard(&mut self, call: &Call) -> Outcome<String> {
+        self.clipboard(call)
+    }
+
+    fn write_clipboard(&mut self, text: &str, call: &Call) -> Outcome<()> {
+        self.copy(text, call)
+    }
+
+    fn start_video(&mut self, params: &VideoStartParams, call: &Call) -> Outcome<()> {
+        if self.recording.is_some() {
+            return Err(DriverFailure::invalid_argument(format!("{}: a recording is already running", call.label())));
+        }
+        self.recording = Some(Recording::start(&self.device, params, call)?);
+        Ok(())
+    }
+
+    fn stop_video(&mut self, call: &Call) -> Outcome<VideoStopResult> {
+        let recording = self.recording.as_mut().ok_or_else(|| DriverFailure::invalid_argument(format!("{}: no recording is running", call.label())))?;
+        let stopped = recording.stop(call)?;
+        self.recording = None;
+        Ok(stopped)
+    }
+}
+
+#[cfg(test)]
+mod tests;

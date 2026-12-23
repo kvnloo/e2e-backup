@@ -227,7 +227,8 @@ impl BoundsTracker {
     }
 }
 
-fn in_place(a: &Rect, b: &Rect) -> bool {
+/// Whether two reads of an element's bounds agree.
+pub fn in_place(a: &Rect, b: &Rect) -> bool {
     [(a.x, b.x), (a.y, b.y), (a.width, b.width), (a.height, b.height)].iter().all(|(a, b)| (a - b).abs() <= BOUNDS_DRIFT)
 }
 

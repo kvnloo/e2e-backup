@@ -102,7 +102,16 @@ fn rig() -> Rig {
 }
 
 fn config(device_id: &str) -> DeviceSessionConfig {
-    DeviceSessionConfig { platform: Platform::Ios, device_id: device_id.into(), backend: None, coordinates: None, signing_team: None, bundle_prefix: None }
+    DeviceSessionConfig {
+        platform: Platform::Ios,
+        device_id: device_id.into(),
+        backend: None,
+        coordinates: None,
+        adb_host: None,
+        adb_port: None,
+        signing_team: None,
+        bundle_prefix: None,
+    }
 }
 
 impl Rig {
@@ -205,6 +214,17 @@ fn a_request_id_names_one_live_call_of_its_session() {
     assert!(other.call().token().is_cancelled() && !first.call().token().is_cancelled());
     drop(first);
     assert!(rig.manager.begin("tap", Some("a"), Some("1"), LONG).is_ok());
+}
+
+#[test]
+fn two_adb_servers_can_each_have_a_device_of_one_name() {
+    let rig = rig();
+    let open = |host: Option<&str>, port| {
+        let config = DeviceSessionConfig { platform: Platform::Android, adb_host: host.map(str::to_owned), adb_port: port, ..config("emulator-5554") };
+        rig.manager.open_session(&config, &rig.ticket(None)).is_ok()
+    };
+    assert_eq!([open(None, None), open(Some("sandbox-1"), None), open(Some("sandbox-2"), None), open(None, Some(5038))], [true; 4]);
+    assert!(!open(Some("127.0.0.1"), Some(5037)), "the usual server, by its name");
 }
 
 #[test]
@@ -318,6 +338,7 @@ fn a_config_that_cannot_work_is_refused_before_a_device_is_touched() {
     for bad in [
         config("  "),
         DeviceSessionConfig { coordinates: Some(AndroidCoordinates::Px), ..config("sim") },
+        DeviceSessionConfig { adb_port: Some(5038), ..config("sim") },
         DeviceSessionConfig { backend: Some(DeviceBackend::Android), ..config("sim") },
         DeviceSessionConfig { backend: Some(DeviceBackend::IosSim), signing_team: team.clone(), ..config("sim") },
         DeviceSessionConfig { platform: Platform::Android, bundle_prefix: team, ..config("emulator-5596") },

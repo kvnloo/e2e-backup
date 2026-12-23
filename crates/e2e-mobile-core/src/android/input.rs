@@ -1,0 +1,342 @@
+//! Touches, keys, and text.
+
+use super::AndroidSession;
+use super::protocol::{Arguments, Operation, Reader, Refusal};
+use super::tree::{Geometry, alert_button, nodes};
+use crate::call::Call;
+use crate::settle::{BoundsTracker, Placement, in_place, wait_until_in_place};
+use crate::types::*;
+use std::time::{Duration, Instant};
+
+/// A screen where nothing was drawn for this long is not in the middle of a move.
+const STILL: Duration = Duration::from_millis(100);
+
+/// A screen that draws on for longer than any transition has an animation of its own.
+const STOPS_DRAWING: SettleParams = SettleParams { quiet_ms: 64, timeout_ms: 400 };
+
+/// Within the time Android takes two taps for a double tap, and past the 40 ms under which it ignores the second.
+const DOUBLE_TAP_MS: u32 = 80;
+
+/// How long a drop target has to notice what is over it.
+const REST_BEFORE_DROP_MS: u32 = 100;
+
+/// How long a field may take to get the focus after a tap on it.
+const FOCUS: Duration = Duration::from_secs(2);
+
+/// The keys sent in one request, so a cancelled call stops inside a long text.
+const KEYS_AT_ONCE: usize = 32;
+
+const KEYBOARD_CLOSES: Duration = Duration::from_secs(2);
+const ALERT_APPEARS: Duration = Duration::from_secs(2);
+const POLL: Duration = Duration::from_millis(32);
+
+/// `KeyEvent.KEYCODE_*`.
+pub mod keycode {
+    pub const HOME: i32 = 3;
+    pub const BACK: i32 = 4;
+    pub const DPAD_UP: i32 = 19;
+    pub const DPAD_DOWN: i32 = 20;
+    pub const DPAD_LEFT: i32 = 21;
+    pub const DPAD_RIGHT: i32 = 22;
+    pub const DPAD_CENTER: i32 = 23;
+    pub const VOLUME_UP: i32 = 24;
+    pub const VOLUME_DOWN: i32 = 25;
+    pub const POWER: i32 = 26;
+    pub const A: i32 = 29;
+    pub const TAB: i32 = 61;
+    pub const ENTER: i32 = 66;
+    pub const DEL: i32 = 67;
+    pub const MENU: i32 = 82;
+    pub const MEDIA_PLAY_PAUSE: i32 = 85;
+    pub const MEDIA_STOP: i32 = 86;
+    pub const MEDIA_NEXT: i32 = 87;
+    pub const MEDIA_PREVIOUS: i32 = 88;
+    pub const MEDIA_REWIND: i32 = 89;
+    pub const MEDIA_FAST_FORWARD: i32 = 90;
+    pub const ESCAPE: i32 = 111;
+    pub const FORWARD_DEL: i32 = 112;
+    pub const MEDIA_PLAY: i32 = 126;
+    pub const MEDIA_PAUSE: i32 = 127;
+    pub const SLEEP: i32 = 223;
+    pub const WAKEUP: i32 = 224;
+}
+
+/// `KeyEvent.META_CTRL_ON | META_CTRL_LEFT_ON`.
+const CTRL: i32 = 0x1000 | 0x2000;
+
+fn key_code(key: Key) -> i32 {
+    match key {
+        Key::Enter => keycode::ENTER,
+        Key::Backspace => keycode::DEL,
+        Key::Delete => keycode::FORWARD_DEL,
+        Key::Tab => keycode::TAB,
+        Key::Escape => keycode::ESCAPE,
+        Key::ArrowUp => keycode::DPAD_UP,
+        Key::ArrowDown => keycode::DPAD_DOWN,
+        Key::ArrowLeft => keycode::DPAD_LEFT,
+        Key::ArrowRight => keycode::DPAD_RIGHT,
+    }
+}
+
+fn button_code(button: HardwareButton) -> i32 {
+    match button {
+        HardwareButton::VolumeUp => keycode::VOLUME_UP,
+        HardwareButton::VolumeDown => keycode::VOLUME_DOWN,
+        HardwareButton::Power => keycode::POWER,
+    }
+}
+
+fn remote_code(key: RemoteKey) -> i32 {
+    match key {
+        RemoteKey::Up => keycode::DPAD_UP,
+        RemoteKey::Down => keycode::DPAD_DOWN,
+        RemoteKey::Left => keycode::DPAD_LEFT,
+        RemoteKey::Right => keycode::DPAD_RIGHT,
+        RemoteKey::Select => keycode::DPAD_CENTER,
+        RemoteKey::Back => keycode::BACK,
+        RemoteKey::Menu => keycode::MENU,
+        RemoteKey::Home => keycode::HOME,
+        RemoteKey::Play => keycode::MEDIA_PLAY,
+        RemoteKey::Pause => keycode::MEDIA_PAUSE,
+        RemoteKey::PlayPause => keycode::MEDIA_PLAY_PAUSE,
+        RemoteKey::Stop => keycode::MEDIA_STOP,
+        RemoteKey::Rewind => keycode::MEDIA_REWIND,
+        RemoteKey::FastForward => keycode::MEDIA_FAST_FORWARD,
+        RemoteKey::Next => keycode::MEDIA_NEXT,
+        RemoteKey::Previous => keycode::MEDIA_PREVIOUS,
+    }
+}
+
+/// Milliseconds of a wait on the device, which never outlasts the call.
+fn millis(limit: Duration, call: &Call) -> u32 {
+    limit.min(call.remaining()).as_millis() as u32
+}
+
+impl AndroidSession {
+    /// Where a tap reaches the target, in pixels. A control can be listed while it still slides in, so its box has to hold
+    /// still first: one read tells on a screen where nothing moves. On any other, boxes that agree are not enough, since a
+    /// window that comes in keeps its old ones for a while, and a list that coasts its last pixel takes a tap as a stop.
+    fn aim(&mut self, point: Point, target: Option<&NodeTarget>, call: &Call) -> Outcome<Point> {
+        let Some(target) = target else { return Ok(self.geometry.pixels(point)) };
+        let (seen, quiet) = self.place_of(target, call)?;
+        let viewport = self.geometry.viewport();
+        if quiet && let Placement::Still(rect) = BoundsTracker::new(viewport).observe(seen, Instant::now(), true) {
+            return Ok(self.geometry.pixels(rect.center()));
+        }
+        loop {
+            let held = wait_until_in_place(viewport, call, || Ok(self.place_of(target, call)?.0))?;
+            self.wait_still(&STOPS_DRAWING, call)?;
+            if self.place_of(target, call)?.0.is_some_and(|now| in_place(&held, &now)) {
+                return Ok(self.geometry.pixels(held.center()));
+            }
+        }
+    }
+
+    /// The target's box, and whether nothing on the screen moves.
+    fn place_of(&mut self, target: &NodeTarget, call: &Call) -> Outcome<(Option<Rect>, bool)> {
+        let tree = self.read_tree(call)?;
+        let quiet = tree.quiet_ms.is_some_and(|quiet| Duration::from_millis(quiet.into()) >= STILL) && self.changed_at.elapsed() >= STILL;
+        Ok((target.find(&nodes(&tree, &self.geometry)).map(|node| node.rect), quiet))
+    }
+
+    fn touch(&mut self, at: Point, count: u32, interval_ms: u32, hold_ms: u32, call: &Call) -> Outcome<()> {
+        let arguments = Arguments::default().float(at.x).float(at.y).count(count).count(interval_ms).count(hold_ms);
+        self.agent.request(Operation::Touch, &arguments, call).map(drop)
+    }
+
+    pub(super) fn tap_at(&mut self, params: &TapParams, call: &Call) -> Outcome<()> {
+        let at = self.aim(params.point, params.target.as_ref(), call)?;
+        self.touch(at, 1, 0, 0, call)
+    }
+
+    pub(super) fn tap_times(&mut self, params: &MultiTapParams, call: &Call) -> Outcome<()> {
+        let at = self.aim(params.point, params.target.as_ref(), call)?;
+        self.touch(at, params.count, params.interval_ms.unwrap_or(DOUBLE_TAP_MS), 0, call)
+    }
+
+    pub(super) fn press_at(&mut self, params: &LongPressParams, call: &Call) -> Outcome<()> {
+        let at = self.aim(params.point, params.target.as_ref(), call)?;
+        self.touch(at, 1, 0, params.duration_ms, call)
+    }
+
+    pub(super) fn hover_at(&mut self, point: Point, call: &Call) -> Outcome<()> {
+        let at = self.geometry.pixels(point);
+        self.agent.request(Operation::Hover, &Arguments::default().float(at.x).float(at.y), call).map(drop)
+    }
+
+    fn move_finger(&mut self, from: Point, to: Point, [hold, duration, rest]: [u32; 3], call: &Call) -> Outcome<()> {
+        let to = self.geometry.pixels(to);
+        let arguments = Arguments::default().float(from.x).float(from.y).float(to.x).float(to.y).count(hold).count(duration).count(rest);
+        self.agent.request(Operation::Drag, &arguments, call).map(drop)
+    }
+
+    pub(super) fn swipe_between(&mut self, params: &SwipeParams, call: &Call) -> Outcome<()> {
+        self.move_finger(self.geometry.pixels(params.from), params.to, [0, params.duration_ms, 0], call)
+    }
+
+    pub(super) fn drag_between(&mut self, params: &DragParams, call: &Call) -> Outcome<()> {
+        let from = self.aim(params.from, params.target.as_ref(), call)?;
+        self.move_finger(from, params.to, [params.hold_ms, params.duration_ms, REST_BEFORE_DROP_MS], call)
+    }
+
+    pub(super) fn fill_field(&mut self, params: &FillParams, call: &Call) -> Outcome<()> {
+        let at = self.aim(params.point, params.target.as_ref(), call)?;
+        let timeout = millis(FOCUS, call);
+        self.agent.request(Operation::Focus, &Arguments::default().float(at.x).float(at.y).count(timeout), call)?;
+        // The tap that gave the field its focus may already have gone out.
+        self.replace_text(params, call).map_err(DriverFailure::delivered)
+    }
+
+    fn replace_text(&mut self, params: &FillParams, call: &Call) -> Outcome<()> {
+        let whole = if params.key_delay_ms.is_none() { params.text.as_str() } else { "" };
+        match self.agent.attempt(Operation::SetText, &Arguments::default().text(whole), call)? {
+            Ok(_) if params.key_delay_ms.is_none() => return Ok(()),
+            Ok(_) => {}
+            // Some fields take only what a keyboard sends.
+            Err((Refusal::TextRefused, _)) => {
+                self.agent.key(keycode::A, CTRL, call)?;
+                self.agent.key(keycode::DEL, 0, call)?;
+            }
+            Err((_, failure)) => return Err(failure),
+        }
+        self.keys(&params.text, params.sensitive, params.key_delay_ms, call)
+    }
+
+    pub(super) fn type_into_focus(&mut self, params: &TypeParams, call: &Call) -> Outcome<()> {
+        self.keys(&params.text, params.sensitive, params.key_delay_ms, call)
+    }
+
+    /// Types with keys, and pastes what no key types. A paste goes over the clipboard, which a secret must not.
+    fn keys(&mut self, text: &str, sensitive: bool, delay_ms: Option<u32>, call: &Call) -> Outcome<()> {
+        let size = match delay_ms {
+            Some(_) => 1,
+            None if text.is_ascii() => KEYS_AT_ONCE,
+            None => usize::MAX,
+        };
+        let mut typed = false;
+        for (at, run) in runs(text, size).enumerate() {
+            let sent = match delay_ms {
+                Some(delay) if at > 0 => call.wait(Duration::from_millis(delay.into())),
+                _ => Ok(()),
+            };
+            let sent = sent.and_then(|()| self.type_or_paste(run, sensitive, call));
+            sent.map_err(|failure| if typed { failure.delivered() } else { failure })?;
+            typed = true;
+        }
+        Ok(())
+    }
+
+    fn type_or_paste(&mut self, text: &str, sensitive: bool, call: &Call) -> Outcome<()> {
+        match self.agent.attempt(Operation::Type, &Arguments::default().text(text), call)? {
+            Ok(_) => Ok(()),
+            Err((Refusal::Unspellable, _)) if sensitive => Err(DriverFailure::invalid_argument(format!(
+                "{}: no key types some characters of this secret, and a secret is never put on the clipboard",
+                call.label()
+            ))
+            .with_hint("fill the field instead of typing into it")),
+            Err((Refusal::Unspellable, _)) => self.agent.request(Operation::Paste, &Arguments::default().text(text), call).map(drop),
+            Err((_, failure)) => Err(failure),
+        }
+    }
+
+    pub(super) fn press(&mut self, key: Key, call: &Call) -> Outcome<()> {
+        self.agent.key(key_code(key), 0, call)
+    }
+
+    pub(super) fn press_hardware(&mut self, button: HardwareButton, call: &Call) -> Outcome<()> {
+        if self.is_tv() {
+            return Err(DriverFailure::unsupported(format!("{}: a TV has no hardware buttons; press its remote's", call.label())));
+        }
+        self.agent.key(button_code(button), 0, call)
+    }
+
+    pub(super) fn press_on_remote(&mut self, key: RemoteKey, call: &Call) -> Outcome<()> {
+        if !self.is_tv() {
+            return Err(DriverFailure::unsupported(format!("{}: the device is not an Android TV", call.label())));
+        }
+        self.agent.key(remote_code(key), 0, call)
+    }
+
+    fn keyboard_shown(&mut self, call: &Call) -> Outcome<bool> {
+        let answer = self.agent.request(Operation::Keyboard, &Arguments::default(), call)?;
+        Reader::new(&answer).flag()
+    }
+
+    /// Goes back once, which closes the keyboard and nothing else while it is up.
+    pub(super) fn close_keyboard(&mut self, call: &Call) -> Outcome<()> {
+        if !self.keyboard_shown(call)? {
+            return Ok(());
+        }
+        self.agent.key(keycode::BACK, 0, call)?;
+        let closing = Instant::now();
+        while self.keyboard_shown(call).map_err(DriverFailure::delivered)? {
+            if closing.elapsed() >= KEYBOARD_CLOSES {
+                return Err(DriverFailure::engine(format!("{}: the keyboard is still up", call.label())).delivered());
+            }
+            call.wait(POLL).map_err(DriverFailure::delivered)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn answer_alert(&mut self, action: AlertAction, call: &Call) -> Outcome<()> {
+        let looking = Instant::now();
+        let button = loop {
+            let tree = self.read_tree(call)?;
+            let nodes = nodes(&tree, &self.geometry);
+            if let Some(button) = alert_button(&nodes, action) {
+                break NodeTarget { role: button.role.clone(), identifier: button.identifier.clone(), label: button.label.clone(), rect: button.rect };
+            }
+            if looking.elapsed() >= ALERT_APPEARS {
+                return Err(DriverFailure::new(DriverErrorCode::ElementNotFound, format!("{}: no alert is up", call.label()))
+                    .with_hint("a dialog an app draws itself is not an alert: tap its button"));
+            }
+            call.wait(POLL)?;
+        };
+        let at = self.aim(button.rect.center(), Some(&button), call)?;
+        self.touch(at, 1, 0, 0, call)
+    }
+
+    pub(super) fn read_tree(&mut self, call: &Call) -> Outcome<super::protocol::Tree> {
+        let tree = self.agent.tree(None, None, call)?;
+        self.geometry = Geometry::new(tree.display, self.coordinates);
+        Ok(tree)
+    }
+}
+
+/// Splits a text into runs of `size` characters.
+fn runs(text: &str, size: usize) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let end = rest.char_indices().nth(size).map_or(rest.len(), |(at, _)| at);
+        let (run, left) = rest.split_at(end);
+        rest = left;
+        Some(run)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_is_split_between_characters_and_loses_none() {
+        assert_eq!(runs("zażółć", 2).collect::<Vec<_>>(), ["za", "żó", "łć"]);
+        assert_eq!(runs("héllo 👋", usize::MAX).collect::<Vec<_>>(), ["héllo 👋"]);
+        assert_eq!(runs("", 1).count(), 0);
+    }
+
+    /// From `android.view.KeyEvent`, whose codes never change.
+    #[test]
+    fn keys_have_the_codes_android_gives_them() {
+        assert_eq!([Key::Enter, Key::Backspace, Key::Delete, Key::Tab, Key::Escape].map(key_code), [66, 67, 112, 61, 111]);
+        assert_eq!([Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight].map(key_code), [19, 20, 21, 22]);
+        assert_eq!([HardwareButton::VolumeUp, HardwareButton::VolumeDown, HardwareButton::Power].map(button_code), [24, 25, 26]);
+        let remote = [RemoteKey::Select, RemoteKey::Back, RemoteKey::Menu, RemoteKey::Home, RemoteKey::Play, RemoteKey::Pause, RemoteKey::PlayPause];
+        assert_eq!(remote.map(remote_code), [23, 4, 82, 3, 126, 127, 85]);
+        let media = [RemoteKey::Stop, RemoteKey::Rewind, RemoteKey::FastForward, RemoteKey::Next, RemoteKey::Previous];
+        assert_eq!(media.map(remote_code), [86, 89, 90, 87, 88]);
+    }
+}

@@ -91,6 +91,13 @@ pub struct DeviceSessionConfig {
     /// Android only; `dp` when omitted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coordinates: Option<AndroidCoordinates>,
+    /// The ADB server that reaches an Android device. Omitted, it is the one `adb` itself would use, which is started when
+    /// it does not run yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adb_host: Option<String>,
+    /// 5037 when omitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adb_port: Option<u16>,
     /// The Apple team that signs the XCTest runner for an iPhone or iPad.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signing_team: Option<String>,

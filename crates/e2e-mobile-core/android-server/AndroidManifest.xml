@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.e2e.android">
+  <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+  <application android:label="e2e automation" android:allowBackup="false" android:hasCode="true" />
+  <instrumentation android:name=".EngineInstrumentation" android:targetPackage="dev.e2e.android" />
+</manifest>

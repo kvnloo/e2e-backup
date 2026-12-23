@@ -59,6 +59,7 @@
     "packages/e2e/src/config/register.ts",
     "packages/mobile/src/native.ts",
     "plugins/e2e/scripts/claude-mcp.mjs",
+    "crates/e2e-mobile-core/android-server/build.ts",
     "scripts/docs-sync/cli.ts",
     "scripts/microbench/child.mjs"
   ],
