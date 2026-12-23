@@ -767,6 +767,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     target: Element,
     box: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number },
     within?: Element | null,
+    padded = false,
   ): { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } => {
     const inView = within === undefined || within === null;
     let left = inView ? Math.max(0, box.left) : box.left;
@@ -789,7 +790,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         return outset;
       };
       const { offsetWidth, offsetHeight } = parent instanceof HTMLElement ? parent : { offsetWidth: 0, offsetHeight: 0 };
-      const span = (low: number, size: number, offset: number, client: number, clientLow: number, overflow: string, edges: readonly string[]): readonly [number, number] => {
+      const span = (low: number, size: number, offset: number, client: number, clientLow: number, overflow: string, edges: readonly string[], snap: readonly string[]): readonly [number, number] => {
         const [borderLow = 0, borderHigh = 0, paddingLow = 0, paddingHigh = 0] = edges.map(px);
         const scale = transform === 'scaled' && offset > 0 ? size / (offset * zoom) : 1;
         const rotated = transform === 'turned';
@@ -799,16 +800,18 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         const farInset = farGutter > zoom ? borderHigh + farGutter : borderHigh;
         const start = rotated ? low : low + (borderLow + lowGutter) * scale;
         const end = rotated ? low + size : low + size - farInset * scale;
-        if (overflow !== 'clip') return [start, end];
-        return [start - visualOutset(borderLow, paddingLow) * scale, end + visualOutset(borderHigh, paddingHigh) * scale];
+        if (overflow === 'clip') return [start - visualOutset(borderLow, paddingLow) * scale, end + visualOutset(borderHigh, paddingHigh) * scale];
+        if (!padded) return [start, end];
+        const [snapLow = 0, snapHigh = 0] = snap.map((value) => (value.endsWith('%') ? ((end - start) * Number.parseFloat(value)) / 100 : px(value) * scale));
+        return [start + snapLow, end - snapHigh];
       };
       if (style.overflowX !== 'visible') {
-        const [start, end] = span(inner.left, inner.width, offsetWidth, parent.clientWidth, parent.clientLeft, style.overflowX, [style.borderLeftWidth, style.borderRightWidth, style.paddingLeft, style.paddingRight]);
+        const [start, end] = span(inner.left, inner.width, offsetWidth, parent.clientWidth, parent.clientLeft, style.overflowX, [style.borderLeftWidth, style.borderRightWidth, style.paddingLeft, style.paddingRight], [style.scrollPaddingLeft, style.scrollPaddingRight]);
         left = Math.max(left, start);
         right = Math.min(right, end);
       }
       if (style.overflowY !== 'visible') {
-        const [start, end] = span(inner.top, inner.height, offsetHeight, parent.clientHeight, parent.clientTop, style.overflowY, [style.borderTopWidth, style.borderBottomWidth, style.paddingTop, style.paddingBottom]);
+        const [start, end] = span(inner.top, inner.height, offsetHeight, parent.clientHeight, parent.clientTop, style.overflowY, [style.borderTopWidth, style.borderBottomWidth, style.paddingTop, style.paddingBottom], [style.scrollPaddingTop, style.scrollPaddingBottom]);
         top = Math.max(top, start);
         bottom = Math.min(bottom, end);
       }
@@ -1519,7 +1522,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       } else {
         const horizontal = getComputedStyle(target).writingMode.startsWith('horizontal');
         const aligns = (box: DOMRect, within?: Element | null): readonly [block: ScrollLogicalPosition, inline: ScrollLogicalPosition] => {
-          const shown = clippedRect(target, box, within);
+          const shown = clippedRect(target, box, within, true);
           const across = shown.right > shown.left;
           const down = shown.bottom > shown.top;
           const [block, inline] = horizontal ? [down, across] : [across, down];
@@ -1533,7 +1536,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         const settled = elRect(target);
         const [outerBlock, outerInline] = aligns(settled);
         const holds = chain.map((at) => {
-          const shown = clippedRect(target, settled, port(at));
+          const shown = clippedRect(target, settled, port(at), true);
           return {
             x: shown.left <= settled.left && shown.right >= settled.right,
             y: shown.top <= settled.top && shown.bottom >= settled.bottom,
