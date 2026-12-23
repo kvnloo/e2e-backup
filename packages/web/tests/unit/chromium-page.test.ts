@@ -3505,6 +3505,23 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('fills an editing host whose focus handler moves focus to an editable block inside it, but not to a non-editable control inside it', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = '<input id="other"><div id="editor" contenteditable onfocus="line.focus()"><p id="line" tabindex="0">Draft</p></div><div id="widget" contenteditable onfocus="pick.focus()"><button id="pick" contenteditable="false">Pick</button>Draft</div>'`,
+      );
+      await performOnNode(own, registry, (await onlyNode(own, '#editor')).ref, { kind: 'fill', value: 'New', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `[document.querySelector('#editor').textContent, document.querySelector('#other').value]`)).toEqual(['New', '']);
+      await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#other').focus()`);
+      await expect(performOnNode(own, registry, (await onlyNode(own, '#widget')).ref, { kind: 'fill', value: 'New', sensitive: false }, call())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#widget').textContent`)).toBe('PickDraft');
+    } finally {
+      await own.close();
+    }
+  });
+
   it('honors beforeinput vetoes, numeric masks, partly typed numbers, and DOM/focus mutations on clear', async () => {
     const own = await tab('/plain');
     try {

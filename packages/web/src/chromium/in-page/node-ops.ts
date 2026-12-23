@@ -608,9 +608,15 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     const root = rootNodeOf(target);
     return (isDocument(root) || isShadowRoot(root)) && root.activeElement === target;
   };
+  const focusInHost = (host: Element): boolean => {
+    if (holdsFocus(host)) return true;
+    const root = rootNodeOf(host);
+    const active = isDocument(root) || isShadowRoot(root) ? root.activeElement : null;
+    return active !== null && isEditableEl(active) && editingHost(active) === host;
+  };
   const unfocusableHost = (host: Element): boolean => getComputedStyle(host).display === 'contents';
   const keepsInput = (host: Element): boolean => {
-    if (holdsFocus(host)) return true;
+    if (focusInHost(host)) return true;
     if (!unfocusableHost(host)) return false;
     const doc = ownerDocOf(host);
     if (!doc.hasFocus()) return false;
@@ -1122,9 +1128,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (took && !target.isConnected && doc.activeElement !== null && doc.activeElement !== doc.body) return 'replaced';
       live(false);
       const selectsUnfocused = allowUnfocusable && !field && !took && unfocusableHost(host);
-      if (!holdsFocus(host) && !selectsUnfocused) return 'lostFocus';
+      if (!focusInHost(host) && !selectsUnfocused) return 'lostFocus';
       if (field) return 'held';
-      if (!holdsFocus(host)) (doc.defaultView ?? window).focus();
+      if (!focusInHost(host)) (doc.defaultView ?? window).focus();
       const range = doc.createRange();
       range.selectNodeContents(target);
       const selection = doc.getSelection();
@@ -1711,7 +1717,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (!initial.isConnected && doc.activeElement !== null && doc.activeElement !== doc.body) return { kind: 'replaced' };
       const target = live(false);
       const host = editingHost(target);
-      if (!(value === '' ? holdsFocus(host) : keepsInput(host))) return { kind: 'lostFocus' };
+      if (!(value === '' ? focusInHost(host) : keepsInput(host))) return { kind: 'lostFocus' };
       return { kind: 'insert' };
     },
     checkState(want) {
