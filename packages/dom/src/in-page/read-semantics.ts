@@ -1114,7 +1114,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (el.id !== '' && (getAttr(el, 'aria-labelledby') ?? '').trim().split(/\s+/).indexOf(el.id) !== -1) return null;
     if (elMatches(el, options.secureFieldSelector)) return '';
     if (role === 'textbox' || role === 'searchbox') {
-      return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? valueOf(el) : textContentOf(el);
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return valueOf(el);
+      return explicitRole(el) === null ? childrenNameOf(el, walk) : textContentOf(el);
     }
     if (role === 'combobox' || role === 'listbox') {
       let selected: Element[];

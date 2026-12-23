@@ -325,6 +325,13 @@ describe('Chromium CDP selector and role-query parity', () => {
     }
   });
 
+  it('names a row by the separate lines of a contenteditable cell inside it, as Playwright does', async () => {
+    await setBoth('<table role="treegrid"><tr data-testid="owner"><td>Owner</td><td contenteditable="true">Bob<br>Jones</td></tr></table>');
+    expect(await pwPage.getByRole('row', { name: 'Owner Bob Jones', exact: true }).getAttribute('data-testid')).toBe('owner');
+    expect((await handle.locate(byRole('row', 'Owner Bob Jones'), op)).map((node) => node.testId)).toEqual(['owner']);
+    await expectSameAsPlaywright('role=row[name="Owner Bob Jones"s]', ['owner']);
+  });
+
   it('aligns raw role= shadow-host accname in default and include-hidden modes', async () => {
     await setBoth(
       `
