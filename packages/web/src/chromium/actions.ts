@@ -951,7 +951,7 @@ async function clickNode(step: Step, target: ActionableTarget, options: ClickOpt
         budget.check();
         await page.mouse.move(at.point.x, at.point.y, gesture(budget));
       }
-      let missed = await missedUnderPointer(step, at, true, true);
+      let missed = await missedUnderPointer(step, at, false, true);
       if (missed === undefined) {
         const settledBefore = page.mouse.pressInputsSettled;
         const guarded = await guardPress(step);

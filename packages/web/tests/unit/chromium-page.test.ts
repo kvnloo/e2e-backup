@@ -182,6 +182,8 @@ const PAGES: Readonly<Record<string, string>> = {
     };
   </script></body>`,
   '/renames-on-hover': `<!doctype html><body><button onclick="globalThis.taps += 1" onpointerenter="this.textContent = 'Delete'">Save</button><script>globalThis.taps = 0;</script></body>`,
+  '/busy-on-hover': `<!doctype html><body><button onclick="globalThis.taps += 1" onpointerenter="this.setAttribute('aria-disabled', 'true')">Reserve</button><script>globalThis.taps = 0;</script></body>`,
+  '/busy-on-hover-frame': `<!doctype html><body><iframe id="f" srcdoc="<button onclick='parent.taps += 1' onpointerenter=&quot;this.setAttribute('aria-disabled', 'true')&quot;>Reserve</button>"></iframe><script>globalThis.taps = 0;</script></body>`,
   '/deferred-overlay': `<!doctype html><body><div id="card" style="position:relative;width:200px;height:120px"><button onclick="globalThis.taps += 1" style="width:100%;height:100%">Blue jacket</button></div><script>
     globalThis.taps = 0;
     let entered = false;
@@ -1287,6 +1289,20 @@ describe('CdpPage regressions on real Chromium', () => {
     const own = await tab('/renames-on-hover');
     try {
       const [button] = await nodesOn(own, role('button', 'Save'));
+      await performOnNode(own, registry, button!.ref, { kind: 'tap' }, call());
+      expect(await own.evaluateMainWorld<number>(own.mainFrame, 'globalThis.taps')).toBe(1);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it.each([
+    { route: '/busy-on-hover', reserve: role('button', 'Reserve') },
+    { route: '/busy-on-hover-frame', reserve: frameNode('#f', role('button', 'Reserve')) },
+  ])('still taps a button that marks itself aria-disabled as the pointer enters ($route)', async ({ route, reserve }) => {
+    const own = await tab(route);
+    try {
+      const [button] = await nodesOn(own, reserve);
       await performOnNode(own, registry, button!.ref, { kind: 'tap' }, call());
       expect(await own.evaluateMainWorld<number>(own.mainFrame, 'globalThis.taps')).toBe(1);
     } finally {

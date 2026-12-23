@@ -275,11 +275,13 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const isAriaDisabled = (widget: Element): boolean =>
     above(widget, '[aria-disabled="true" i]') !== null &&
     readSemanticsFunction(widget, { testIdAttribute: '', secureFieldSelector: SECURE_FIELD_SELECTOR, mode: { kind: 'node' } }).states.disabled;
+  const isNativelyDisabled = (widget: Element): boolean => {
+    const control = elClosest(widget, 'button, input, select, textarea, option, optgroup');
+    return control !== null && elMatches(control, ':disabled');
+  };
   const isDisabled = (target: Element): boolean => {
     const widget = labelled(target);
-    const control = elClosest(widget, 'button, input, select, textarea, option, optgroup');
-    if (control !== null && elMatches(control, ':disabled')) return true;
-    return isAriaDisabled(widget);
+    return isNativelyDisabled(widget) || isAriaDisabled(widget);
   };
   const closedRoots = (globalThis as Record<symbol, (WeakMap<Element, ShadowRoot> & { readonly count?: number }) | undefined>)[Symbol.for('e2e.closedShadowRoots')];
   const modalOrder = (globalThis as Record<symbol, WeakMap<Element, number> | undefined>)[Symbol.for('e2e.modalDialogOrder')];
@@ -1328,7 +1330,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         if (!event.isTrusted) return;
         if (guard.verdict === undefined) {
           const { clientX, clientY } = event as MouseEvent;
-          const ready = element.isConnected ? ops.checkEnabled(true) : { ok: false as const, reason: 'it left the document' };
+          let ready: Readiness = { ok: false, reason: 'it left the document' };
+          if (element.isConnected) ready = isNativelyDisabled(labelled(element)) ? { ok: false, reason: 'it is disabled' } : ops.checkEnabled(false);
           guard.verdict = ready.ok ? hitTestFor(element, clientX, clientY) : ready;
         }
         if (guard.verdict.ok) return;
