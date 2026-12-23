@@ -68,6 +68,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   const rawGetCTM = typeof SVGGraphicsElement === 'function' ? SVGGraphicsElement.prototype.getCTM : undefined;
   const rawGetBBox = typeof SVGGraphicsElement === 'function' ? SVGGraphicsElement.prototype.getBBox : undefined;
   const rawComputedStyleMap = typeof Element.prototype.computedStyleMap === 'function' ? Element.prototype.computedStyleMap : undefined;
+  const rawGetBoxQuads = (Element.prototype as { readonly getBoxQuads?: (this: Element) => DOMQuad[] }).getBoxQuads;
   const rawCheckVisibility = typeof Element.prototype.checkVisibility === 'function' ? Element.prototype.checkVisibility : undefined;
   const valueGetter = (prototype: object): ((this: Element) => string) | undefined => Object.getOwnPropertyDescriptor(prototype, 'value')?.get;
   const rawValues = new Map([
@@ -956,10 +957,14 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const grow = (width / 2) * factor;
     const screenCTM = rawGetScreenCTM.call(el);
     if (screenCTM === null) return undefined;
-    const screen = affineOf(screenCTM);
-    if (style.vectorEffect !== 'non-scaling-stroke') return mappedBox(screen, box, grow);
     let root = el.ownerSVGElement;
     while (root?.ownerSVGElement) root = root.ownerSVGElement;
+    if (root !== null && transformMatrixOf(root) === null) {
+      const corners = typeof rawGetBoxQuads === 'function' ? rawGetBoxQuads.call(el).flatMap((quad): Point[] => [quad.p1, quad.p2, quad.p3, quad.p4].map((p): Point => [p.x, p.y])) : [];
+      return corners.length === 0 ? undefined : boxAround(corners);
+    }
+    const screen = affineOf(screenCTM);
+    if (style.vectorEffect !== 'non-scaling-stroke') return mappedBox(screen, box, grow);
     const rootScreen = root === null ? null : rawGetScreenCTM.call(root);
     const rootViewBox = root === null ? null : rawGetCTM.call(root);
     const fromScreen = rootScreen === null ? null : inverseOf(affineOf(rootScreen));
