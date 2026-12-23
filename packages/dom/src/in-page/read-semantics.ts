@@ -1070,7 +1070,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       contributions.push(
         contentNameOf(target, styleOf(target), {
           inReference: true,
-          hiddenAllowed: isReferenceHidden(target),
+          hiddenAllowed: target !== el && isReferenceHidden(target),
           visited: walk.visited,
           accessible: walk.accessible,
           fromContent: false,
