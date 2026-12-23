@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InvalidArgumentError, InvalidResponseDataError, LoadAPIKeyError } from 'ai';
-import { AgentError, registerProviderKey } from 'e2e/agent';
+import { AgentError } from 'e2e/agent';
 import { EngineError } from 'e2e/engine';
 import type { ExecutorNode } from 'e2e';
 import { decisionExecutor } from '../src/index.ts';
@@ -126,10 +126,9 @@ describe('keyboard', () => {
     expect(fixture.actions.dismissKeyboard).toHaveBeenCalledTimes(1);
     expect(requests[1]?.questions.operation?.criteria).toHaveProperty('dismiss_keyboard');
   });
-  it.each(['replay', 'live', 'redacted replay'])('withholds another dismissal after an uncertain %s gesture until the keyboard closes', async (source) => {
+  it.each(['replay', 'live'])('withholds another dismissal after an uncertain %s gesture until the keyboard closes', async (source) => {
     const live = source === 'live';
-    if (source === 'redacted replay') registerProviderKey('fixture.dismissal', 'dismiss the keyboard');
-    const summary = source === 'redacted replay' ? '<secret:fixture.dismissal>' : 'dismiss the keyboard';
+    const summary = 'dismiss the keyboard';
     const recovery = ['scroll_down', 'scroll_up'];
     const { model, requests } = scriptedDecision(choose(inTurn(live ? ['dismiss_keyboard', ...recovery] : recovery, 'blocked')));
     const fixture = context({

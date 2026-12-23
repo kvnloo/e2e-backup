@@ -2,6 +2,4 @@
 '@e2e-dev/mobile': patch
 ---
 
-Fix `locator.tap()` and `screen.tapAt()` reporting success when a tap hits the iOS keyboard or its Globe and Dictate buttons. Locator actions, including focus taps during `fill()` and `clear()`, wait for the keyboard to uncover the target and fail with `ACTION_FAILED` if it stays covered. For coordinate taps and `locator.tap({ position })`, check the target again before retrying.
-
-On iOS, `screen.keyboard.dismiss()` now reports an error if the keyboard keeps moving or an incomplete screen capture leaves keyboard visibility unknown. If this happens after a gesture during cached replay, the agent gets a warning to check the screen before trying again.
+On iOS, partly exposed controls now count as visible for `toBeVisible()`, `toBeHidden()`, and `getByRole()`. Locator actions wait for the keyboard to uncover the tap point, including when focusing a field, and coordinate taps fail with `ACTION_FAILED` if they would hit the keyboard or its dock.

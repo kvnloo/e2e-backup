@@ -43,7 +43,6 @@ import { resolveExpression } from './locate.ts';
 import { stopProviderRecording, type ProviderRecording } from './provider-recording.ts';
 import { launchArgumentList, launchArgumentsForOpen, type ResolvedLaunchArguments } from './launch-arguments.ts';
 import {
-  isDockButton,
   isWithin,
   keyboardElementsTop,
   keyboardBand,
@@ -59,7 +58,7 @@ import {
   type ProjectedNode,
   type ProjectedSnapshot,
 } from './nodes.ts';
-import { deletesFromNode, describeField, keyboardDragStart, keyboardShownIn, reportedKeyboard, sendSoftKey, softKey, typesIntoNode, type KeyboardUnknown, type SoftKey } from './keyboard.ts';
+import { deletesFromNode, describeField, keyboardDragStart, keyboardShownIn, sendSoftKey, softKey, typesIntoNode, type KeyboardUnknown, type SoftKey } from './keyboard.ts';
 import type { AgentDeviceClient, ClientFactory, DevicePermission, LaunchPermissions, MobileOptions, MobilePlatform, PermissionState } from './options.ts';
 import { assertPermission, assertPermissions } from './permissions.ts';
 import { maskPng, type PointScale } from './png.ts';
@@ -162,7 +161,7 @@ interface ScreenRead {
   readonly action: number;
   readonly complete: boolean;
   readonly layout: string;
-  readonly keyboardVisible: boolean;
+  readonly keyboardVisible: boolean | undefined;
   readonly keyboardSettling: boolean;
   readonly keyboardUnmeasured: boolean;
   readonly keyboardTop: number | undefined;
@@ -206,11 +205,12 @@ function isTruncated(raw: RawSnapshot): boolean {
   return raw.truncated === true || raw.snapshotQuality?.state === 'sparse';
 }
 
-function pointCaptureBlock(raw: RawSnapshot, shown: boolean | KeyboardUnknown): string | undefined {
+function tapCaptureBlock(raw: RawSnapshot, shown: boolean | KeyboardUnknown, target: 'node' | 'point'): string | undefined {
+  if (shown === false) return undefined;
   if (raw.snapshotQuality?.state === 'sparse') {
     return 'The iOS screen capture was incomplete. Wait for the screen to settle and check the tap point again.';
   }
-  if (raw.truncated && shown !== false && raw.keyboard?.kind !== 'visible') {
+  if (raw.truncated && raw.keyboard?.kind !== 'visible' && (target === 'point' || shown === true)) {
     return 'iOS could not determine whether the soft keyboard covers this point. Call screen.keyboard.dismiss() or wait for a complete capture and check the point again.';
   }
   if (shown === true && raw.keyboard?.kind !== 'visible' && raw.keyboard?.kind !== 'derived' && !keyboardOnScreen(raw.nodes ?? [], raw.viewport, 'body')) {
@@ -223,14 +223,13 @@ const KEYBOARD_COVER = "The soft keyboard covers the tap point. Use screen.keybo
 
 class KeyboardCoverError extends EngineError {}
 
-type TapBlock = 'covered' | 'hidden' | 'unmeasured';
+type TapBlock = 'covered' | 'unmeasured';
 
 function tapBlock(entry: ProjectedNode, snapshot: ProjectedScreen): TapBlock | undefined {
   if (entry.keyboardCovered) return 'covered';
-  if (entry.node.states?.hidden === true) return 'hidden';
   const rect = entry.node.rect;
   const measured = rect !== undefined && rect.width > 0 && rect.height > 0;
-  if (isDockButton(entry.raw) && entry.ref !== '' && measured) return undefined;
+  if (entry.onKeyboard && entry.ref !== '' && measured) return undefined;
   return snapshot.read.keyboardUnmeasured ? 'unmeasured' : undefined;
 }
 
@@ -1658,8 +1657,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         action: raw.action,
         complete: !isTruncated(raw),
         layout: layoutOf(projection.index),
-        keyboardVisible: shown === true,
-        keyboardUnmeasured: this.options.platform === 'ios' && shown !== false && pointCaptureBlock(raw, shown) !== undefined,
+        keyboardVisible: typeof shown === 'boolean' ? shown : undefined,
+        keyboardUnmeasured: this.options.platform === 'ios' && tapCaptureBlock(raw, shown, 'node') !== undefined,
         keyboardSettling: this.options.platform === 'ios' && typeof shown !== 'boolean' && shown.settling === true,
         keyboardTop: keyboardOn === undefined ? undefined : keyboardTop(raw, keyboardOn),
       },
@@ -1724,7 +1723,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const viewport = await this.viewportFor(projected.screen, operation.signal, budget);
     const location = this.locationFor(raw, projected, viewport);
     const capture = options?.pixels === true ? await this.capturePixels(operation, projected, viewport, { normalizeStatusBar: options.comparable === true }, budget) : undefined;
-    const keyboardVisible = reportedKeyboard(raw.keyboard);
+    const { keyboardVisible } = projected.read;
     const shown = this.shownViewport(viewport);
     return {
       root: screenRoot(projected.roots, shown),
@@ -2457,13 +2456,16 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   private async tapTarget(target: NodeBinding, operation: EngineCall, input: InputBudget, control = false): Promise<{ ref: string }> {
     if (this.options.platform !== 'ios') return this.actionTarget(target, control);
+    if (operation.origin === 'agent' && target.read.action !== this.actions &&
+        (target.read.keyboardVisible !== undefined || this.latestScreen?.read.keyboardVisible === true)) {
+      throw new EngineError('NODE_STALE', `an action followed the keyboard check for node ${target.id}; re-resolve`, { retryable: true });
+    }
     const blocked = control ? target.controlTapBlock : target.tapBlock;
     if (target.read.keyboardSettling || blocked === 'unmeasured') {
       await this.tapSnapshot(operation, input);
       throw new EngineError('NODE_STALE', `keyboard refreshed after locating node ${target.id}; re-resolve`, { retryable: true });
     }
     if (blocked === 'covered') throw new KeyboardCoverError('NOT_ACTIONABLE', KEYBOARD_COVER, { retryable: false });
-    if (blocked === 'hidden') throw notActionable('The target is hidden. Scroll it into view before tapping.');
     return this.actionTarget(target, control);
   }
 
@@ -2477,7 +2479,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (keyboard && raw.warnings?.includes(ORIGIN_WARNING)) {
       throw notActionable(`Cannot place the keyboard on screen. The ${ORIGIN_UNKNOWN_BOUNDS} Wait for a new capture and check the point again.`);
     }
-    const blocked = pointCaptureBlock(raw, shown);
+    const blocked = tapCaptureBlock(raw, shown, point === undefined ? 'node' : 'point');
     if (blocked !== undefined) throw notActionable(blocked);
     if (!point || !keyboard) return;
     if (keyboard.body && contains(keyboard.body, point)) throw notActionable(KEYBOARD_COVER);

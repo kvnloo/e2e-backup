@@ -104,7 +104,7 @@ export type KeyboardUnknown = {
 
 const CANNOT_TELL = 'cannot tell whether the keyboard is shown:';
 
-export function reportedKeyboard(fact: KeyboardCapture['keyboard']): boolean | undefined {
+function reportedKeyboard(fact: KeyboardCapture['keyboard']): boolean | undefined {
   if (fact?.kind === 'visibility-only' || fact?.kind === 'tree-rejected') return fact.visible;
   if (fact?.kind === 'visible' || fact?.kind === 'derived') return true;
   if (fact?.kind === 'absent') return false;

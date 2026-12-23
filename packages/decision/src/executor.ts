@@ -155,7 +155,7 @@ class Step {
     return inconclusive(`The screen does not settle the assertion (${evidence}).`);
   }
   private async act(): Promise<StepVerdict> {
-    this.dismissalUncertain = await uncertainDismissal(this.ctx);
+    this.dismissalUncertain = this.ctx.replayedPrefix?.uncertainAction === CONTROL_LABELS.dismiss_keyboard;
     for (;;) {
       const view = await this.view(this.canType);
       this.origin ??= view.path;
@@ -324,14 +324,6 @@ class Step {
     }
     return blocked(`The screen does not confirm the ${claim} claim (check: ${check}).`);
   }
-}
-async function uncertainDismissal(ctx: StepExecutorContext): Promise<boolean> {
-  const summary = ctx.replayedPrefix?.uncertainAction;
-  if (summary === undefined) return false;
-  const label = CONTROL_LABELS.dismiss_keyboard;
-  if (summary === label) return true;
-  const agent = await import('e2e/agent');
-  return agent.redactStepText?.(ctx, label) === summary;
 }
 function mayHaveCommitted(error: unknown): boolean {
   const seen = new Set<Error>();

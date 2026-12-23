@@ -704,7 +704,7 @@ function createPointTools(
         does +
         (verbs.has(verb) ? '.' : ', which this engine cannot do: the point must land on a listed control.') +
         ` Last resort: when the screen lists the target, ${byId}.` +
-        (verb === 'tapAt' && verbs.has(verb)
+        (verb === 'tapAt' && verbs.has(verb) && verbs.has('dismissKeyboard')
           ? ' If the keyboard blocks the tap by id and you cannot dismiss it or scroll the target clear, tap an exposed part only if you can clearly see it in a fresh screenshot.'
           : ''),
       inputSchema: z.object({ x, y }),
