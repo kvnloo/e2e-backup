@@ -602,6 +602,21 @@ describe('Chromium CDP selector and role-query parity', () => {
     await expectSameAsPlaywright('tr >> :nth-match(td, 1)', ['rent', 'fee']);
   });
 
+  it('matches a sibling before the scope after >>, but not its parent, as Playwright does', async () => {
+    await setBoth(`
+      <section>
+        <h2>Pending</h2>
+        <article><button data-testid="a100">Review A-100</button></article>
+        <article><button data-testid="a101">Review A-101</button></article>
+      </section>
+    `);
+    await expectSameAsPlaywright('article >> h2 + :scope > button', ['a100']);
+    await expectSameAsPlaywright('article >> h2 ~ :scope > button', ['a100', 'a101']);
+    await expectSameAsPlaywright('article >> section > h2 ~ :scope > button', []);
+    await expectSameAsPlaywright('article >> body h2 ~ :scope > button', []);
+    await expectSameAsPlaywright('article >> :is(h2 + :scope) > button', []);
+  });
+
   it('validates CSS syntax up front while matching Playwright on empty-prefix non-CSS chains, shorthand quotes, and uppercase pseudo-classes', async () => {
     await setBoth(`
       <article data-testid="art">First</article>

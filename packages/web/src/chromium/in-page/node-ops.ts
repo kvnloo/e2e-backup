@@ -2617,10 +2617,11 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     queryRoot: QueryRoot,
     light = false,
   ): boolean => {
-    if (!allowLimit && element === limit) return false;
+    if (element === limit && !(at === compounds.length - 1 ? allowLimit : expanded)) return false;
+    if (limit !== null && element === parentOf(limit)) return false;
     if (!matchesCompound(element, compounds[at]!, scope, limit, expanded, queryRoot, light)) return false;
     if (at === 0) return true;
-    if (element === limit) return false;
+    if (element === limit && (element !== scope || (combinators[at - 1] !== '+' && combinators[at - 1] !== '~'))) return false;
     switch (combinators[at - 1]) {
       case '>': {
         const parent = light ? parentElOf(element) : parentOf(element);
@@ -2639,7 +2640,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       default: {
         for (let ancestor = light ? parentElOf(element) : parentOf(element); ancestor !== null; ancestor = light ? parentElOf(ancestor) : parentOf(ancestor)) {
           if (matchesFrom(ancestor, compounds, combinators, at - 1, scope, limit, allowLimit, expanded, queryRoot, light)) return true;
-          if (ancestor === limit) break;
+          if (ancestor === limit || (limit !== null && ancestor === parentOf(limit))) break;
         }
         return false;
       }
