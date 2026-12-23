@@ -2,12 +2,14 @@
 
 use super::device::Device;
 use super::objc::*;
+use super::worker::change;
 use crate::call::Call;
 use crate::types::*;
 use objc2::msg_send;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, Bool};
 use objc2_foundation::NSString;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 const APP_KIT: &str = "/System/Library/Frameworks/AppKit.framework/AppKit";
@@ -25,7 +27,7 @@ impl Pasteboard {
         load(PLUS)?;
         let listener = class(c"SimPasteboardPlus.SimPasteboardInterfaceListener")?;
         let service: Option<Retained<NSString>> = guard("the clipboard service", || Ok(unsafe { msg_send![listener, machServiceName] }))?;
-        let port = device.lookup(&service.map(|name| name.to_string()).unwrap_or_default())?;
+        let port = device.lookup(&service.map(|name| name.to_string()).unwrap_or_default())?.into_name();
         guard("connecting to the clipboard", || unsafe {
             let local: Id = msg_send![class(c"NSPasteboard")?, pasteboardWithUniqueName];
             let link: Allocated<AnyObject> = msg_send![class(c"SimPasteboardPlus.SimPasteboardInterface")?, alloc];
@@ -51,16 +53,9 @@ impl Pasteboard {
     }
 
     /// Writes the text, and returns once the simulator has it.
-    pub fn write(&self, text: &str, call: &Call) -> Outcome<()> {
-        for _ in 0..3 {
-            call.check()?;
-            self.put(text)?;
-            // Without an answer from the simulator, what is read is what was put there just now.
-            if self.pull(call)? && self.text()?.unwrap_or_default() == text {
-                return Ok(());
-            }
-        }
-        Err(DriverFailure::engine("the simulator's clipboard did not take the text"))
+    pub fn write(&self, text: &str, touched: &AtomicBool, call: &Call) -> Outcome<()> {
+        // Without an answer from the simulator, what is read is what was put there just now.
+        push_until_taken(touched, call, || self.put(text), || Ok(self.pull(call)? && self.text()?.unwrap_or_default() == text))
     }
 
     /// `None` when the clipboard holds no text.
@@ -95,11 +90,46 @@ impl Pasteboard {
     }
 }
 
+/// The simulator can have the text before a call learns that it has.
+fn push_until_taken(touched: &AtomicBool, call: &Call, push: impl Fn() -> Outcome<()>, taken: impl Fn() -> Outcome<bool>) -> Outcome<()> {
+    for _ in 0..3 {
+        change(touched, call, &push)?;
+        if taken()? {
+            return Ok(());
+        }
+    }
+    Err(DriverFailure::engine("the simulator's clipboard did not take the text"))
+}
+
 impl Drop for Pasteboard {
     fn drop(&mut self) {
         let _ = guard("letting go of the clipboard", || {
             let _: () = unsafe { msg_send![&*self.local, releaseGlobally] };
             Ok(())
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CancelToken;
+    use std::cell::Cell;
+    use std::sync::atomic::Ordering::SeqCst;
+
+    #[test]
+    fn a_text_that_was_pushed_counts_although_reading_it_back_was_cancelled() {
+        let (touched, token, pushed) = (AtomicBool::new(false), CancelToken::default(), Cell::new(0));
+        let call = Call::new("writeClipboard", Duration::from_secs(60), token.clone());
+        let push = || {
+            pushed.set(pushed.get() + 1);
+            Ok(())
+        };
+        let cancelled = push_until_taken(&touched, &call, push, || {
+            token.cancel();
+            Ok(false)
+        });
+        assert_eq!(cancelled.expect_err("the call was cancelled").code, DriverErrorCode::Cancelled);
+        assert_eq!((touched.load(SeqCst), pushed.get()), (true, 1), "and it is not pushed again");
     }
 }

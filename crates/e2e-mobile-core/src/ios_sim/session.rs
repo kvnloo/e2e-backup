@@ -1,19 +1,19 @@
 //! One open simulator: every operation of the driver, made of the parts beside this file.
 
 use super::ax::{Accessibility, App};
-use super::device::{Build, Device, Family, LocaleSetting, Simulators, bundle_info, bundle_of_process, is_running, process_name};
+use super::device::{Build, Device, Family, LinkPrompt, LocaleSetting, Simulators, bundle_info, bundle_of_process, is_running, privacy_services, process_name};
 use super::hid::{self, Hid, us_key};
 use super::pasteboard::Pasteboard;
 use super::screen::Screen;
 use super::tree::{self, Element};
 use super::video::{Recording, Touches};
-use super::worker::Worker;
+use super::worker::{Worker, change};
 use crate::call::{Call, CancelToken};
-use crate::driver::{MobileSession, OpenedSession};
-use crate::settle;
+use crate::driver::{Claim, MobileSession, OpenedSession};
+use crate::settle::{self, BoundsTracker, Placement, Seen};
 use crate::types::*;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 const LOCK_STATE: &str = "com.apple.springboard.lockstate";
@@ -40,10 +40,10 @@ pub fn boot(udid: &str, call: &Call) -> Outcome<DeviceInfo> {
     Ok(device.info())
 }
 
-pub fn open(udid: &str, call: &Call) -> Outcome<OpenedSession> {
+pub fn open(udid: &str, claim: Claim, call: &Call) -> Outcome<OpenedSession> {
     let touched = Arc::new(AtomicBool::new(false));
     let (id, flag) = (udid.to_owned(), touched.clone());
-    let worker = Worker::start(format!("ios-sim-{udid}"), touched, call, move |call| {
+    let worker = Worker::start(format!("ios-sim-{udid}"), touched, claim, call, move |call| {
         let device = Simulators::connect()?.find(&id)?;
         if !device.is_booted() {
             return Err(DriverFailure::invalid_config(format!("{} is not booted", device.name())).with_hint(format!("boot it with `xcrun simctl boot {id}`")));
@@ -73,14 +73,31 @@ struct State {
     first_locale: Option<(Option<String>, LocaleSetting)>,
     /// The app that was last seen in front.
     app: Option<(i32, ForegroundAppInfo)>,
+    link_prompts: Option<Vec<LinkPrompt>>,
+}
+
+/// One read of the app in front. Its frames are where the user sees them, in the viewport and orientation beside them.
+struct Look {
+    app: App,
+    list: Vec<Element>,
+    truncated: bool,
+    orientation: Orientation,
+    viewport: ViewportSize,
+}
+
+impl Look {
+    fn shows_keyboard(&self) -> bool {
+        tree::shows_keyboard(&self.list, self.viewport)
+    }
 }
 
 /// Where a touch goes: as the user sees the screen, and on the screen held upright.
 struct Aim {
     seen: Point,
+    orientation: Orientation,
     upright: Point,
     /// What was on the screen then, when a target was looked up.
-    elements: Option<Vec<Element>>,
+    look: Option<Look>,
 }
 
 impl State {
@@ -97,8 +114,22 @@ impl State {
         }
         let accessibility = Accessibility::connect(&device)?;
         let boot = device.boot_id();
-        let mut state =
-            Self { device, boot, size, scale, tv, touched, hid, accessibility, screen, pasteboard: None, video: None, first_locale: None, app: None };
+        let mut state = Self {
+            device,
+            boot,
+            size,
+            scale,
+            tv,
+            touched,
+            hid,
+            accessibility,
+            screen,
+            pasteboard: None,
+            video: None,
+            first_locale: None,
+            app: None,
+            link_prompts: None,
+        };
         state.test_input(call)?;
         Ok(state)
     }
@@ -154,7 +185,17 @@ impl State {
         }
     }
 
-    /// The app in front and all its elements. An app that is busy gets until the end of the call.
+    /// The app in front and all its elements, with the way the interface faced while they were read.
+    fn look(&mut self, max_children: Option<u32>, call: &Call) -> Outcome<Look> {
+        let screen = self.screen.clone();
+        let (orientation, (app, mut elements)) = facing_one_way(call, || screen.orientation(), |_| self.elements(max_children, call).map(Some))?;
+        if is_home(app.pid) {
+            tree::face_user(&mut elements.list, orientation, self.size);
+        }
+        Ok(Look { app, list: elements.list, truncated: elements.truncated, orientation, viewport: self.viewport(orientation) })
+    }
+
+    /// An app that is busy gets until the end of the call.
     fn elements(&mut self, max_children: Option<u32>, call: &Call) -> Outcome<(App, super::ax::Elements)> {
         loop {
             let app = self.accessibility.front(call)?;
@@ -172,10 +213,6 @@ impl State {
                 Err(failure) => return Err(failure),
             }
         }
-    }
-
-    fn list(&mut self, call: &Call) -> Outcome<Vec<Element>> {
-        Ok(self.elements(None, call)?.1.list)
     }
 
     /// What an app is called, by its process.
@@ -197,19 +234,10 @@ impl State {
 
     fn snapshot(&mut self, params: &SnapshotParams, call: &Call) -> Outcome<RawSnapshot> {
         let started = Instant::now();
-        let (app, elements, orientation) = loop {
-            let before = self.screen.orientation();
-            let (app, elements) = self.elements(params.max_children, call)?;
-            // Read while the device turned, frames and viewport would not belong together.
-            if self.screen.orientation() == before {
-                break (app, elements, before);
-            }
-            call.wait(POLL)?;
-        };
-        let viewport = self.viewport(orientation);
-        let tree = tree::read(&elements.list, viewport, params);
+        let Look { app, list, truncated, orientation, viewport } = self.look(params.max_children, call)?;
+        let tree = tree::read(&list, viewport, params);
         let info = self.describe(app.pid);
-        let truncated = elements.truncated || tree.truncated;
+        let truncated = truncated || tree.truncated;
         let keyboard = if truncated && tree.keyboard == KeyboardInfo::Absent { KeyboardInfo::Unknown } else { tree.keyboard };
         Ok(RawSnapshot {
             nodes: tree.nodes,
@@ -229,8 +257,10 @@ impl State {
     fn screenshot(&mut self, params: &ScreenshotParams, call: &Call) -> Outcome<ScreenshotResult> {
         let frame = if params.normalize_status_bar && !self.tv {
             let before = self.screen.frames();
-            self.device.set_status_bar()?;
-            let shown = self.until(Duration::from_millis(500), call, |state, _| Ok(state.screen.frames() > before && state.screen.quiet_for() > POLL));
+            let shown = self
+                .device
+                .set_status_bar()
+                .and_then(|()| self.until(Duration::from_millis(500), call, |state, _| Ok(state.screen.frames() > before && state.screen.quiet_for() > POLL)));
             let frame = shown.and_then(|_| self.screen.frame());
             self.device.clear_status_bar()?;
             frame?
@@ -266,61 +296,73 @@ impl State {
     /// moving element will end up, so the screen has to be still too.
     fn aim(&mut self, point: Point, target: Option<&NodeTarget>, call: &Call) -> Outcome<Aim> {
         self.touch_screen_only("touch screen")?;
-        let orientation = self.screen.orientation();
-        let viewport = self.viewport(orientation);
-        let (seen, elements) = match target {
-            Some(target) => {
-                let (rect, elements) = self.locate(target, viewport, call)?;
-                (rect.center(), Some(elements))
-            }
-            None if viewport.contains(point) => (point, None),
-            None => {
-                return Err(DriverFailure::invalid_argument(format!(
-                    "({}, {}) is outside the screen of {}x{} points",
-                    point.x, point.y, viewport.width, viewport.height
-                )));
-            }
-        };
-        Ok(Aim { seen, upright: hid::upright(seen, orientation, self.size), elements })
+        let screen = self.screen.clone();
+        let (orientation, (seen, look)) = facing_one_way(
+            call,
+            || screen.orientation(),
+            |orientation| {
+                let viewport = self.viewport(orientation);
+                match target {
+                    Some(target) => Ok(self.locate(target, orientation, call)?.map(|(rect, look)| (rect.center(), Some(look)))),
+                    None if viewport.contains(point) => Ok(Some((point, None))),
+                    None => Err(DriverFailure::invalid_argument(format!(
+                        "({}, {}) is outside the screen of {}x{} points",
+                        point.x, point.y, viewport.width, viewport.height
+                    ))),
+                }
+            },
+        )?;
+        Ok(Aim { seen, orientation, upright: hid::upright(seen, orientation, self.size), look })
     }
 
-    fn locate(&mut self, target: &NodeTarget, viewport: ViewportSize, call: &Call) -> Outcome<(Rect, Vec<Element>)> {
+    /// Where the target is, and the look that found it there. `None` once the interface no longer faces `orientation`.
+    fn locate(&mut self, target: &NodeTarget, orientation: Orientation, call: &Call) -> Outcome<Option<(Rect, Look)>> {
         const ALL: SnapshotParams = SnapshotParams { interactive_only: false, max_depth: None, max_children: None };
-        let mut elements = Vec::new();
+        let viewport = self.viewport(orientation);
+        let (mut last, mut turned) = (None, false);
         let mut read = |state: &mut Self| {
-            elements = state.list(call)?;
-            Ok(target.find(&tree::read(&elements, viewport, &ALL).nodes).map(|node| node.rect))
+            let look = state.look(None, call)?;
+            turned = look.orientation != orientation;
+            if turned {
+                return Err(DriverFailure::engine("the device turned"));
+            }
+            let seen = target.find(&tree::read(&look.list, viewport, &ALL).nodes).map(Seen::from);
+            last = Some(look);
+            Ok(seen)
         };
         let still = self.screen.quiet_for() >= AT_REST || {
             let params = SettleParams { quiet_ms: 50, timeout_ms: MOTION_LIMIT };
             self.screen.settle(&params, call)?.settled
         };
-        let first = if still { read(self)? } else { None };
-        let rect = match first.filter(|rect| !rect.is_empty() && viewport.contains(rect.center())) {
-            Some(rect) => rect,
-            None => settle::wait_until_in_place(viewport, call, || read(self))?,
-        };
-        Ok((rect, elements))
+        let first = if still { read(self) } else { Ok(None) };
+        let rect = first.and_then(|first| match BoundsTracker::new(viewport).observe(first, Instant::now(), true) {
+            Placement::Still(rect) => Ok(rect),
+            _ => settle::wait_until_in_place(viewport, call, || read(self)),
+        });
+        if turned {
+            return Ok(None);
+        }
+        Ok(Some(rect?).zip(last))
     }
 
     fn swipe(&mut self, params: &SwipeParams, call: &Call) -> Outcome<()> {
-        let (from, to) = (self.aim(params.from, None, call)?, self.aim_within(params.to)?);
+        let from = self.aim(params.from, None, call)?;
+        let to = self.aim_within(params.to, from.orientation)?;
         self.hid.drag(from.upright, to, Duration::ZERO, ms(params.duration_ms), Duration::ZERO, call)
     }
 
     fn drag(&mut self, params: &DragParams, call: &Call) -> Outcome<()> {
         const REST: Duration = Duration::from_millis(100);
         let from = self.aim(params.from, params.target.as_ref(), call)?;
-        let to = self.aim_within(params.to)?;
+        let to = self.aim_within(params.to, from.orientation)?;
         self.hid.drag(from.upright, to, ms(params.hold_ms), ms(params.duration_ms), REST, call)
     }
 
     /// Where a finger that is down ends up. It may go no further than the edge of the screen.
-    fn aim_within(&self, point: Point) -> Outcome<Point> {
+    fn aim_within(&self, point: Point, orientation: Orientation) -> Outcome<Point> {
         if !(point.x.is_finite() && point.y.is_finite()) {
             return Err(DriverFailure::invalid_argument("a gesture cannot end nowhere"));
         }
-        let orientation = self.screen.orientation();
         let viewport = self.viewport(orientation);
         let within = Point { x: point.x.clamp(0.0, viewport.width - 1.0), y: point.y.clamp(0.0, viewport.height - 1.0) };
         Ok(hid::upright(within, orientation, self.size))
@@ -332,11 +374,11 @@ impl State {
         let text = params.text.replace("\r\n", "\n");
         check_typeable(&text, params.sensitive)?;
         let aim = self.aim(params.point, params.target.as_ref(), call)?;
-        let elements = match aim.elements {
-            Some(elements) => elements,
-            None => self.list(call)?,
+        let look = match aim.look {
+            Some(look) => look,
+            None => self.look(None, call)?,
         };
-        let (field, newly) = self.focus(&elements, aim.seen, aim.upright, call)?;
+        let (field, newly) = self.focus(&look, aim.seen, aim.upright, call)?;
         let pastes = needs_paste(&text, params);
         // Unless it is known to be empty.
         if field.as_ref().is_none_or(Element::is_filled) {
@@ -371,26 +413,26 @@ impl State {
 
     /// Taps the field at a point unless it has the focus, and answers it once it does, and whether it needed the tap. `None` for a field that hides from
     /// accessibility, and shows only by its keyboard that it has the focus.
-    fn focus(&mut self, elements: &[Element], seen: Point, upright: Point, call: &Call) -> Outcome<(Option<Element>, bool)> {
+    fn focus(&mut self, look: &Look, seen: Point, upright: Point, call: &Call) -> Outcome<(Option<Element>, bool)> {
         let is_here = |field: &Element| {
             let Rect { x, y, width, height } = field.frame;
             (x - 1.0..=x + width + 1.0).contains(&seen.x) && (y - 1.0..=y + height + 1.0).contains(&seen.y)
         };
-        let earlier = focused(elements);
+        let earlier = focused(&look.list);
         if let Some(field) = earlier.filter(|field| is_here(field)) {
             return Ok((Some(field.clone()), false));
         }
-        let keyboard_was = has_keyboard(elements, self.size);
+        let keyboard_was = look.shows_keyboard();
         self.hid.press(upright, TAP, call)?;
         let (mut field, mut keyboard_is) = (None, false);
         self.until(Duration::from_secs(2), call, |state, call| {
-            let elements = state.list(call)?;
-            keyboard_is = has_keyboard(&elements, state.size);
+            let look = state.look(None, call)?;
+            keyboard_is = look.shows_keyboard();
             // A tap on a field's label may focus a field that is beside the point.
             let is_new = |field: &Element| {
                 earlier.is_none_or(|earlier| (&field.identifier, &field.label, field.frame) != (&earlier.identifier, &earlier.label, earlier.frame))
             };
-            field = focused(&elements).filter(|field| is_here(field) || is_new(field)).cloned();
+            field = focused(&look.list).filter(|field| is_here(field) || is_new(field)).cloned();
             Ok(field.is_some())
         })?;
         if field.is_none() && (keyboard_was || !keyboard_is) {
@@ -403,7 +445,7 @@ impl State {
     /// Deletes what is selected, and waits until the field is empty.
     fn clear(&mut self, call: &Call) -> Outcome<()> {
         self.hid.press_key(Key::Backspace, call)?;
-        let empty = |state: &mut Self, call: &Call| Ok(focused(&state.list(call)?).is_none_or(|field| !field.is_filled()));
+        let empty = |state: &mut Self, call: &Call| Ok(focused(&state.look(None, call)?.list).is_none_or(|field| !field.is_filled()));
         if self.until(Duration::from_secs(1), call, empty)? { Ok(()) } else { Err(DriverFailure::engine("the field did not clear")) }
     }
 
@@ -414,9 +456,9 @@ impl State {
         let mut last: Option<(String, Instant)> = None;
         let mut typed = Typed::Garbled;
         self.until(Duration::from_secs(5), call, |state, call| {
-            let elements = state.list(call)?;
+            let look = state.look(None, call)?;
             // The app moved on: it took the focus away, or gave it to the next field.
-            let Some(field) = focused(&elements) else {
+            let Some(field) = focused(&look.list) else {
                 typed = Typed::Whole;
                 return Ok(true);
             };
@@ -443,18 +485,18 @@ impl State {
 
     /// Pastes the text, and puts back what the clipboard held. Command+V works only while a hardware keyboard is attached.
     fn paste(&mut self, text: &str, call: &Call) -> Outcome<()> {
-        let value = |elements: Vec<Element>| focused(&elements).map(|field| field.value.clone());
-        let before = value(self.list(call)?);
+        let value = |look: Look| focused(&look.list).map(|field| field.value.clone());
+        let before = value(self.look(None, call)?);
         let clipboard = self.pasteboard()?.read(call)?;
-        let pasted = self.pasteboard()?.write(text, call).and_then(|()| {
+        let pasted = self.write_clipboard(text, call).and_then(|()| {
             self.device.set_hardware_keyboard(true)?;
             // The software keyboard leaves once the app knows about the other one, and takes the keys from then on.
-            self.until(Duration::from_millis(600), call, |state, call| Ok(!has_keyboard(&state.list(call)?, state.size)))?;
+            self.until(Duration::from_millis(600), call, |state, call| Ok(!state.look(None, call)?.shows_keyboard()))?;
             self.hid.paste(call)?;
             let read_by = Instant::now() + Duration::from_millis(400);
             // The app reads the clipboard when it handles the keys, so it has to hold the text until then.
             let landed = self.until(Duration::from_secs(2), call, |state, call| {
-                let now = value(state.list(call)?);
+                let now = value(state.look(None, call)?);
                 Ok(if now.is_some() { now != before } else { Instant::now() > read_by })
             })?;
             if landed { Ok(()) } else { Err(DriverFailure::engine("the field did not take the text")) }
@@ -462,7 +504,7 @@ impl State {
         // Also after a cancel, for which the call has no time left.
         let after = Call::new(call.label(), Duration::from_secs(2), CancelToken::default());
         let detached = self.device.set_hardware_keyboard(false);
-        let restored = self.pasteboard()?.write(clipboard.as_deref().unwrap_or_default(), &after);
+        let restored = self.write_clipboard(clipboard.as_deref().unwrap_or_default(), &after);
         pasted?;
         detached.and(restored)
     }
@@ -474,15 +516,19 @@ impl State {
         self.pasteboard.as_ref().ok_or_else(|| DriverFailure::engine("the simulator has no clipboard"))
     }
 
+    fn write_clipboard(&mut self, text: &str, call: &Call) -> Outcome<()> {
+        let touched = self.touched.clone();
+        self.pasteboard()?.write(text, &touched, call)
+    }
+
     fn dismiss_keyboard(&mut self, call: &Call) -> Outcome<()> {
-        let size = self.size;
-        if self.tv || !has_keyboard(&self.list(call)?, size) {
+        if self.tv || !self.look(None, call)?.shows_keyboard() {
             return Ok(());
         }
         // The key toggles, and in a web page the first press can go to a keyboard that counts as hidden.
         for _ in 0..3 {
             self.hid.click(hid::TOGGLE_KEYBOARD, call)?;
-            if self.until(Duration::from_millis(800), call, |state, call| Ok(!has_keyboard(&state.list(call)?, size)))? {
+            if self.until(Duration::from_millis(800), call, |state, call| Ok(!state.look(None, call)?.shows_keyboard()))? {
                 return Ok(());
             }
         }
@@ -495,21 +541,22 @@ impl State {
         if self.tv {
             return self.press_remote(RemoteKey::Menu, call);
         }
-        let orientation = self.screen.orientation();
-        let elements = self.list(call)?;
-        let button = elements.iter().rfind(|element| element.kind == tree::kind::BUTTON && element.identifier == "BackButton" && !element.frame.is_empty());
+        let Look { list, orientation, viewport: ViewportSize { width, height }, .. } = self.look(None, call)?;
+        let button = list.iter().rfind(|element| element.kind == tree::kind::BUTTON && element.identifier == "BackButton" && !element.frame.is_empty());
         if let Some(button) = button {
             return self.hid.press(hid::upright(button.frame.center(), orientation, self.size), TAP, call);
         }
-        let ViewportSize { width, height } = self.viewport(orientation);
         let at = |x: f64| hid::upright(Point { x, y: height / 2.0 }, orientation, self.size);
         self.hid.drag(at(1.0), at(width * 0.8), Duration::ZERO, Duration::from_millis(200), Duration::ZERO, call)
     }
 
     fn home(&mut self, call: &Call) -> Outcome<()> {
         self.hid.click(hid::HOME, call)?;
-        let home = self.until(Duration::from_secs(3), call, |state, call| Ok(state.accessibility.frontmost(call)?.is_some_and(|app| is_home(app.pid))))?;
-        if home { Ok(()) } else { Err(DriverFailure::engine("the home screen did not show")) }
+        // iOS takes no home press under a system alert, which puts SpringBoard in front as the home screen does.
+        let home = self.until(Duration::from_secs(3), call, |state, call| {
+            Ok(state.accessibility.frontmost(call)?.is_some_and(|app| is_home(app.pid)) && state.foreground_app(call)?.is_none())
+        })?;
+        if home { Ok(()) } else { Err(DriverFailure::engine("the home screen did not show").with_hint("answer the system alert first, if one is up")) }
     }
 
     fn press_remote(&mut self, key: RemoteKey, call: &Call) -> Outcome<()> {
@@ -523,24 +570,37 @@ impl State {
     fn alert(&mut self, action: AlertAction, call: &Call) -> Outcome<()> {
         let mut button = None;
         let shown = self.until(Duration::from_secs(2), call, |state, call| {
-            button = tree::alert_button(&state.list(call)?, action);
+            button = tree::alert_button(&state.look(None, call)?.list, action);
             Ok(button.is_some())
         })?;
         let Some(button) = button.filter(|_| shown) else {
             return Err(DriverFailure::new(DriverErrorCode::ElementNotFound, "no alert is on the screen").retryable());
         };
-        self.answer(&button, action, call)
+        self.answer(&button, call)
     }
 
-    fn answer(&mut self, button: &Element, action: AlertAction, call: &Call) -> Outcome<()> {
+    fn answer(&mut self, button: &Element, call: &Call) -> Outcome<()> {
         // It takes no touch while it still grows into place.
         self.screen.settle(&SettleParams { quiet_ms: 50, timeout_ms: 600 }, call)?;
-        self.hid.press(hid::upright(button.frame.center(), self.screen.orientation(), self.size), TAP, call)?;
-        let gone = self.until(Duration::from_secs(3), call, |state, call| {
-            let next = tree::alert_button(&state.list(call)?, action);
-            // Another alert may have waited behind it.
-            Ok(next.is_none_or(|next| next.label != button.label || next.frame != button.frame))
-        })?;
+        let mut look = self.look(None, call)?;
+        // The alert may have moved, or turned with the device, since it was found.
+        if tree::same_button(&look.list, button).is_none() {
+            return Err(DriverFailure::new(DriverErrorCode::ElementNotFound, format!("the alert went away before \"{}\" was tapped", button.label)).retryable());
+        }
+        // iOS drops a touch on a system alert that has just come up, so one that stayed as it was is tapped once more.
+        let (asked, mut gone) = (look.list.clone(), false);
+        for limit in [Duration::from_secs(1), Duration::from_secs(3)] {
+            let Some(at) = tree::same_button(&look.list, button).map(|now| now.frame.center()) else { break };
+            self.hid.press(hid::upright(at, look.orientation, self.size), TAP, call)?;
+            gone = self.until(limit, call, |state, call| {
+                look = state.look(None, call)?;
+                // Another alert may have waited behind it.
+                Ok(!tree::same_alert(&look.list, &asked))
+            })?;
+            if gone {
+                break;
+            }
+        }
         if !gone {
             return Err(DriverFailure::engine(format!("the alert stayed after a tap on \"{}\"", button.label)));
         }
@@ -610,8 +670,7 @@ impl State {
         // The app may be up already, and then needs no time to start.
         let warm =
             !params.relaunch && self.accessibility.frontmost(call)?.and_then(|app| self.describe(app.pid)).is_some_and(|app| app.bundle_id == *bundle_id);
-        let pid = self.device.launch(bundle_id, &params.arguments, &params.environment, params.relaunch)?;
-        self.touched.store(true, SeqCst);
+        let pid = change(&self.touched, call, || self.device.launch(bundle_id, &params.arguments, &params.environment, params.relaunch))?;
         let info = ForegroundAppInfo { bundle_id: bundle_id.clone(), name: app.info.name, pid: u32::try_from(pid).ok() };
         if !warm {
             self.wait_for_launch(pid, bundle_id, call)?;
@@ -655,24 +714,28 @@ impl State {
 
     /// Opens a link, and answers the question whether to leave the app in front for the one that handles it.
     fn open_url(&mut self, url: &str, call: &Call) -> Outcome<()> {
-        // What another prompt that came up just then says; those are the test's to answer.
-        const OTHER_PROMPTS: [&str; 4] = ["Allow", "OK", "Allow While Using App", "Continue"];
-        self.device.open_url(url)?;
-        self.touched.store(true, SeqCst);
+        change(&self.touched, call, || self.device.open_url(url))?;
         if url.starts_with("https:") || url.starts_with("http:") {
             return Ok(());
         }
         let mut button = None;
         self.until(Duration::from_millis(1200), call, |state, call| {
-            let Some(front) = state.accessibility.frontmost(call)?.filter(|front| is_home(front.pid)) else { return Ok(false) };
-            let elements = state.accessibility.elements(&front, None, call)?.map(|elements| elements.list).unwrap_or_default();
-            button = tree::alert_button(&elements, AlertAction::Accept);
+            if state.accessibility.frontmost(call)?.is_none_or(|front| !is_home(front.pid)) {
+                return Ok(false);
+            }
+            let list = state.look(None, call)?.list;
+            // Another prompt that came up just then is the test's to answer.
+            button = tree::link_button(&list, state.link_prompts());
             Ok(button.is_some())
         })?;
-        match button.filter(|button| !OTHER_PROMPTS.contains(&button.label.as_str())) {
-            Some(button) => self.answer(&button, AlertAction::Accept, call),
+        match button {
+            Some(button) => self.answer(&button, call),
             None => Ok(()),
         }
+    }
+
+    fn link_prompts(&mut self) -> &[LinkPrompt] {
+        self.link_prompts.get_or_insert_with(|| self.device.link_prompts())
     }
 
     fn foreground_app(&mut self, call: &Call) -> Outcome<Option<ForegroundAppInfo>> {
@@ -691,38 +754,41 @@ impl State {
         let build = Build::open(&params.path, call)?;
         if params.reinstall {
             let old = params.bundle_id.as_ref().unwrap_or(&build.bundle_id);
-            self.uninstall_app(old)?;
+            self.uninstall_app(old, call)?;
         }
-        call.check()?;
-        self.device.install(&build.bundle)?;
-        self.touched.store(true, SeqCst);
+        change(&self.touched, call, || self.device.install(&build.bundle))?;
         Ok(self.device.app(&build.bundle_id)?.info)
     }
 
-    fn uninstall_app(&mut self, bundle_id: &str) -> Outcome<bool> {
+    fn uninstall_app(&mut self, bundle_id: &str, call: &Call) -> Outcome<bool> {
         match self.device.app(bundle_id) {
             Err(failure) if failure.code == DriverErrorCode::AppNotInstalled => return Ok(false),
             found => found?,
         };
-        self.device.uninstall(bundle_id)?;
-        self.touched.store(true, SeqCst);
+        change(&self.touched, call, || self.device.uninstall(bundle_id))?;
         Ok(true)
     }
 
-    fn close_app(&mut self, bundle_id: &str) -> Outcome<()> {
+    fn close_app(&mut self, bundle_id: &str, call: &Call) -> Outcome<()> {
         self.device.app(bundle_id)?;
-        self.device.terminate(bundle_id)?;
-        self.touched.store(true, SeqCst);
-        Ok(())
+        change(&self.touched, call, || self.device.terminate(bundle_id))
     }
 
     fn clear_app_data(&mut self, bundle_id: &str, call: &Call) -> Outcome<()> {
         let app = self.device.app(bundle_id)?;
-        self.close_app(bundle_id)?;
+        self.close_app(bundle_id, call)?;
+        call.check()?;
         self.device.clear_data(&app, call)
     }
 
     // Settings.
+
+    /// A permission can be several of the simulator's.
+    fn set_permission(&mut self, params: &PermissionParams, call: &Call) -> Outcome<()> {
+        let PermissionParams { bundle_id, permission, state } = params;
+        self.device.app(bundle_id)?;
+        privacy_services(*permission)?.iter().try_for_each(|service| change(&self.touched, call, || self.device.set_privacy(service, bundle_id, *state)))
+    }
 
     fn set_locale(&mut self, locale: Option<&str>, call: &Call) -> Outcome<LocaleChange> {
         let before = self.device.locale(call)?;
@@ -733,16 +799,14 @@ impl State {
             (_, Some(tag)) => LocaleSetting::from_tag(tag)?,
             (_, None) => LocaleSetting::default(),
         };
-        self.touched.store(true, SeqCst);
-        self.device.set_locale(&setting, call)?;
+        change(&self.touched, call, || self.device.set_locale(&setting, call))?;
         self.first_locale.get_or_insert((previous.clone(), before));
         Ok(LocaleChange { previous })
     }
 
     fn set_orientation(&mut self, orientation: Orientation, call: &Call) -> Outcome<()> {
         self.touch_screen_only("orientation")?;
-        self.device.rotate(orientation)?;
-        self.touched.store(true, SeqCst);
+        change(&self.touched, call, || self.device.rotate(orientation))?;
         // An app that allows only some orientations stays as it is, as it does on a real device.
         if self.until(Duration::from_millis(1000), call, |state, _| Ok(state.screen.orientation() == orientation))? {
             self.screen.settle(&SettleParams { quiet_ms: 60, timeout_ms: 1000 }, call)?;
@@ -829,11 +893,18 @@ fn is_home(pid: i32) -> bool {
     process_name(pid).is_some_and(|name| matches!(name.as_str(), "SpringBoard" | "PineBoard" | "HeadBoard"))
 }
 
-fn has_keyboard(elements: &[Element], size: ViewportSize) -> bool {
-    // Turned or not, a keyboard that shows starts above the longer side.
-    let screen = ViewportSize { width: size.width.max(size.height), height: size.height };
-    let shown = |element: &Element| !element.frame.is_empty() && screen.contains(Point { x: element.frame.x.max(0.0), y: element.frame.y + 1.0 });
-    elements.iter().any(|element| element.kind == tree::kind::KEYBOARD && shown(element))
+/// Runs `read` until the interface faces the same way before and after it, since frames that were read while the device
+/// turned belong to neither way. `read` answers `None` when it noticed the turn itself.
+fn facing_one_way<T>(call: &Call, facing: impl Fn() -> Orientation, mut read: impl FnMut(Orientation) -> Outcome<Option<T>>) -> Outcome<(Orientation, T)> {
+    loop {
+        let before = facing();
+        if let Some(answer) = read(before)?
+            && facing() == before
+        {
+            return Ok((before, answer));
+        }
+        call.wait(POLL)?;
+    }
 }
 
 /// The keys go to whoever has the focus, so what cannot be typed is refused before anything is touched.
@@ -896,10 +967,9 @@ macro_rules! act {
 /// Runs a setting that is one call to the device.
 macro_rules! set {
     ($session:expr, $call:expr, |$state:ident| $work:expr) => {
-        act!($session, $call, |$state, _call| {
-            $work?;
-            $state.touched.store(true, SeqCst);
-            Ok(())
+        act!($session, $call, |$state, call| {
+            let touched = $state.touched.clone();
+            change(&touched, call, || $work)
         })
     };
 }
@@ -919,7 +989,7 @@ impl MobileSession for Session {
 
     fn close_app(&mut self, bundle_id: &str, call: &Call) -> Outcome<()> {
         let bundle_id = bundle_id.to_owned();
-        act!(self, call, |state, _call| state.close_app(&bundle_id))
+        act!(self, call, |state, call| state.close_app(&bundle_id, call))
     }
 
     fn install_app(&mut self, params: &AppInstallParams, call: &Call) -> Outcome<InstalledAppInfo> {
@@ -929,7 +999,7 @@ impl MobileSession for Session {
 
     fn uninstall_app(&mut self, bundle_id: &str, call: &Call) -> Outcome<bool> {
         let bundle_id = bundle_id.to_owned();
-        act!(self, call, |state, _call| state.uninstall_app(&bundle_id))
+        act!(self, call, |state, call| state.uninstall_app(&bundle_id, call))
     }
 
     fn list_apps(&mut self, call: &Call) -> Outcome<Vec<InstalledAppInfo>> {
@@ -1067,7 +1137,7 @@ impl MobileSession for Session {
 
     fn set_permission(&mut self, params: &PermissionParams, call: &Call) -> Outcome<()> {
         let params = params.clone();
-        set!(self, call, |state| state.device.set_permission(&params))
+        act!(self, call, |state, call| state.set_permission(&params, call))
     }
 
     fn set_location(&mut self, params: &LocationParams, call: &Call) -> Outcome<()> {
@@ -1127,7 +1197,7 @@ impl MobileSession for Session {
 
     fn write_clipboard(&mut self, text: &str, call: &Call) -> Outcome<()> {
         let text = text.to_owned();
-        act!(self, call, |state, call| state.pasteboard()?.write(&text, call))
+        act!(self, call, |state, call| state.write_clipboard(&text, call))
     }
 
     fn start_video(&mut self, params: &VideoStartParams, call: &Call) -> Outcome<()> {
@@ -1162,6 +1232,26 @@ mod tests {
         assert_eq!(refused.code, DriverErrorCode::UnsupportedCapability);
         assert!(!refused.message.contains("has\u{142}o"));
         assert!(check_typeable("hasło-ż", false).is_ok());
+    }
+
+    #[test]
+    fn a_device_that_turns_while_its_target_is_found_is_read_again() {
+        use Orientation::{LandscapeRight, Portrait};
+        let call = Call::new("tap", Duration::from_secs(60), CancelToken::default());
+        // It turns once during a read that notices, and once during one that does not.
+        let faces = std::cell::RefCell::new([LandscapeRight, LandscapeRight].into_iter());
+        let mut read = Vec::new();
+        let found = facing_one_way(
+            &call,
+            || faces.borrow_mut().next().unwrap_or(Portrait),
+            |orientation| {
+                read.push(orientation);
+                // The point is on the screen either way, so only the orientation tells that it is stale.
+                Ok((read.len() > 1).then_some(Point { x: 200.0, y: 300.0 }))
+            },
+        );
+        assert_eq!(found, Ok((Portrait, Point { x: 200.0, y: 300.0 })));
+        assert_eq!(read, [LandscapeRight, LandscapeRight, Portrait]);
     }
 
     #[test]

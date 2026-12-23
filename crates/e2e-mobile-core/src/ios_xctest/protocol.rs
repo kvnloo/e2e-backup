@@ -2,15 +2,19 @@
 //!
 //! A request is a big-endian `u32` length and that much JSON, which names an `op` and carries the session's `token`. A
 //! reply is `u32 json length, u32 blob length, u8 ok, u32 microseconds`, the JSON, and the blob: a screenshot's own bytes.
+//! A client first sends `hello` with a nonce and no token, and the runner answers its HMAC under the token, so a program
+//! that took the runner's port learns nothing.
 //! Over HTTP, one request frame is the body of a `POST /rpc`, and one reply frame the body of its answer.
 
 use crate::types::{DriverErrorCode, DriverFailure, Outcome};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::hash::BuildHasher;
 
 /// What `ping` answers for a runner this driver understands.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const REPLY_HEAD: usize = 13;
 /// The runner drops a client that sends more.
 const LARGEST_REQUEST: usize = 1 << 20;
@@ -25,6 +29,36 @@ pub fn request_frame(request: &Value) -> Outcome<Vec<u8>> {
     frame.extend_from_slice(&(body.len() as u32).to_be_bytes());
     frame.extend_from_slice(&body);
     Ok(frame)
+}
+
+/// What the runner answers to `hello`.
+#[derive(Deserialize)]
+pub struct Proof {
+    pub proof: String,
+}
+
+/// A text that no `hello` had before, so an answer to an earlier one proves nothing.
+pub fn nonce() -> String {
+    // Each has keys of its own, which the system made at random.
+    let word = || std::hash::RandomState::new().hash_one(std::time::SystemTime::now());
+    format!("{:016x}{:016x}", word(), word())
+}
+
+/// What only someone who knows the token can make of a nonce.
+pub fn prove(token: &str, nonce: &str) -> String {
+    hmac(token.as_bytes(), format!("e2e runner {nonce}").as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// HMAC-SHA256.
+fn hmac(key: &[u8], message: &[u8]) -> [u8; 32] {
+    let mut block = [0; 64];
+    if key.len() > block.len() {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let inner = Sha256::new().chain_update(block.map(|byte| byte ^ 0x36)).chain_update(message).finalize();
+    Sha256::new().chain_update(block.map(|byte| byte ^ 0x5c)).chain_update(inner).finalize().into()
 }
 
 /// The sizes a reply starts with.
@@ -166,6 +200,16 @@ mod tests {
         assert_eq!(frame, b"\x00\x00\x00\x0d{\"op\":\"ping\"}");
         let refused = request_frame(&json!({ "text": "x".repeat(LARGEST_REQUEST) })).expect_err("too long for the runner");
         assert_eq!(refused.code, DriverErrorCode::InvalidArgument);
+    }
+
+    #[test]
+    fn the_proof_is_the_hmac_that_cryptokit_makes() {
+        let hex = |bytes: [u8; 32]| bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        // RFC 4231, cases 2 and 6.
+        assert_eq!(hex(hmac(b"Jefe", b"what do ya want for nothing?")), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+        let long = hmac(&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First");
+        assert_eq!(hex(long), "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
+        assert_ne!(nonce(), nonce());
     }
 
     #[test]

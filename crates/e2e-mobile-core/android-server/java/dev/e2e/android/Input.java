@@ -43,15 +43,38 @@ final class Input {
     for (int i = 0; i < count; i++) {
       if (i > 0) SystemClock.sleep(interval);
       long down = SystemClock.uptimeMillis();
-      finger(down, MotionEvent.ACTION_DOWN, x, y);
-      if (hold > 0) SystemClock.sleep(hold);
-      finger(down, MotionEvent.ACTION_UP, x, y);
+      try {
+        finger(down, MotionEvent.ACTION_DOWN, x, y);
+        if (hold > 0) SystemClock.sleep(hold);
+        finger(down, MotionEvent.ACTION_UP, x, y);
+      } catch (Exception failed) {
+        letGo(down, x, y);
+        throw failed;
+      }
+    }
+  }
+
+  /** Takes a finger off the screen whose gesture failed. An app that was busy gets it after the touch it did not answer. */
+  private void letGo(long down, float x, float y) {
+    try {
+      point(down, MotionEvent.ACTION_CANCEL, x, y, InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.TOOL_TYPE_FINGER, ASYNC);
+    } catch (Exception gone) {
+      // The gesture's own failure says more.
     }
   }
 
   /** Holds, moves in step with the clock, rests, and lifts. */
   void drag(float x1, float y1, float x2, float y2, int hold, int duration, int rest) throws Exception {
     long down = SystemClock.uptimeMillis();
+    try {
+      move(down, x1, y1, x2, y2, hold, duration, rest);
+    } catch (Exception failed) {
+      letGo(down, x2, y2);
+      throw failed;
+    }
+  }
+
+  private void move(long down, float x1, float y1, float x2, float y2, int hold, int duration, int rest) throws Exception {
     finger(down, MotionEvent.ACTION_DOWN, x1, y1);
     if (hold > 0) SystemClock.sleep(hold);
     long start = SystemClock.uptimeMillis();
@@ -109,7 +132,7 @@ final class Input {
     for (int action : new int[] {KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
       KeyEvent event = new KeyEvent(
           down, SystemClock.uptimeMillis(), action, code, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD);
-      send(event, WAIT_FOR_FINISH, "key");
+      sendKey(event, WAIT_FOR_FINISH);
     }
   }
 
@@ -118,7 +141,17 @@ final class Input {
     if (events == null) throw new Refusal(Refusal.UNSPELLABLE, "the text has characters that no key types");
     afterEdit();
     for (int i = 0; i < events.length; i++) {
-      send(KeyEvent.changeTimeRepeat(events[i], SystemClock.uptimeMillis(), 0), i == events.length - 1 ? WAIT_FOR_FINISH : ASYNC, "key");
+      sendKey(KeyEvent.changeTimeRepeat(events[i], SystemClock.uptimeMillis(), 0), i == events.length - 1 ? WAIT_FOR_FINISH : ASYNC);
+    }
+  }
+
+  /** Sends a key, and releases one whose press failed, which would repeat for as long as it stays down. */
+  private void sendKey(KeyEvent event, int mode) throws Exception {
+    try {
+      send(event, mode, "key");
+    } catch (Exception failed) {
+      if (event.getAction() == KeyEvent.ACTION_DOWN) inject(KeyEvent.changeAction(event, KeyEvent.ACTION_UP), ASYNC);
+      throw failed;
     }
   }
 
@@ -129,8 +162,9 @@ final class Input {
     } finally {
       screen.stirred();
     }
-    if (!taken) throw new Refusal(Refusal.FAILED, "Android refused the " + what);
-    sent = true;
+    // An app that is busy for longer than Android waits has the event all the same, and handles it later.
+    if (taken || mode == WAIT_FOR_FINISH) sent = true;
+    if (!taken) throw new Refusal(Refusal.FAILED, mode == WAIT_FOR_FINISH ? "the app did not take the " + what + " in time" : "Android refused the " + what);
   }
 
   /** UiAutomation's own injection waits for two frames around each event, so it is only the way out when the direct one is gone. */

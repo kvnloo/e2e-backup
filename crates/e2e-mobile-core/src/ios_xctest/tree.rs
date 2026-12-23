@@ -155,7 +155,11 @@ impl<'de> Deserialize<'de> for Row {
                     cells.next_element()?.ok_or_else(|| A::Error::custom("a node's row is short"))
                 }
                 let mut row = Row { depth: next(&mut cells)?, kind: next(&mut cells)?, flags: next(&mut cells)?, ..Row::default() };
-                row.rect = Rect { x: next(&mut cells)?, y: next(&mut cells)?, width: next(&mut cells)?, height: next(&mut cells)? };
+                // The runner has no number for a frame that is not finite. An empty one keeps the node, and lets no tap at it.
+                let frame: [Option<f64>; 4] = [next(&mut cells)?, next(&mut cells)?, next(&mut cells)?, next(&mut cells)?];
+                if let [Some(x), Some(y), Some(width), Some(height)] = frame {
+                    row.rect = Rect { x, y, width, height };
+                }
                 for text in &mut row.texts {
                     let Some(read) = cells.next_element::<String>()? else { return Ok(row) };
                     *text = (!read.is_empty()).then_some(read);
@@ -266,7 +270,17 @@ pub fn alert(nodes: &[RawNode]) -> Option<usize> {
 }
 
 impl Capture {
-    pub fn into_snapshot(self, capture_ms: f64) -> RawSnapshot {
+    /// How many characters the password field that has the focus holds, or else the one at a point: it shows a dot for each.
+    /// The count alone leaves here, and never the value.
+    pub fn secret_length(&self, point: Point) -> Option<usize> {
+        let secret = |row: &&Row| TYPES.get(row.kind as usize) == Some(&"SecureTextField");
+        let fields = || self.nodes.iter().filter(secret);
+        let field = fields().rfind(|row| row.flags & 4 != 0).or_else(|| fields().rfind(|row| holds(&row.rect, point)))?;
+        let [.., value, placeholder] = &field.texts;
+        Some(value.as_ref().filter(|value| Some(*value) != placeholder.as_ref()).map_or(0, |value| value.chars().count()))
+    }
+
+    pub fn into_snapshot(mut self, capture_ms: f64) -> RawSnapshot {
         let root = self.nodes.first().map(|row| row.rect).unwrap_or_default();
         let orientation = match self.orientation {
             1 => Orientation::Portrait,
@@ -281,6 +295,10 @@ impl Capture {
             Orientation::Portrait | Orientation::PortraitUpsideDown => ViewportSize { width: short, height: long },
             Orientation::LandscapeLeft | Orientation::LandscapeRight => ViewportSize { width: long, height: short },
         };
+        if self.app == SPRINGBOARD {
+            let frames = self.nodes.iter_mut().map(|row| (row.depth, &mut row.rect));
+            crate::facing::face_user(frames, orientation, ViewportSize { width: short, height: long });
+        }
         let mut nodes: Vec<RawNode> = self.nodes.into_iter().enumerate().map(|(index, row)| node(index, row)).collect();
         let keyboard = mark_keyboard(&mut nodes, viewport, self.truncated);
         mark_hidden(&mut nodes);
@@ -532,6 +550,55 @@ mod tests {
         assert!(read.nodes[2].heading);
         assert_eq!(read.nodes[3].role, "Other");
         assert!(serde_json::from_value::<Row>(json!([1, 9, 0, 10])).is_err());
+    }
+
+    /// SpringBoard turns with the device, and the window of its alert does not.
+    #[test]
+    fn a_system_alert_is_where_the_user_sees_it_in_landscape() {
+        let rows = json!([
+            [0, 2, 0, 0, 0, 800, 400],
+            [1, 4, 0, 0, 0, 1200, 2400],
+            [1, 4, 0, 0, 0, 400, 800],
+            [2, 7, 0, 30, 240, 360, 320, "", "Allow location?"],
+            [3, 9, 0, 40, 260, 50, 280, "", "Don\u{2019}t Allow"]
+        ]);
+        let read = |app: &str, orientation: u8| {
+            let capture = json!({ "app": app, "orientation": orientation, "scale": 3.0, "screen": [400.0, 800.0], "truncated": false, "nodes": rows });
+            serde_json::from_value::<Capture>(capture).unwrap().into_snapshot(1.0)
+        };
+        let left = read(SPRINGBOARD, 3);
+        assert_eq!(left.nodes[3].rect, Rect { x: 240.0, y: 10.0, width: 320.0, height: 360.0 });
+        assert_eq!(left.nodes[4].rect, Rect { x: 260.0, y: 310.0, width: 280.0, height: 50.0 });
+        assert!(left.nodes[4].hittable);
+        assert_eq!(read(SPRINGBOARD, 4).nodes[4].rect, Rect { x: 260.0, y: 40.0, width: 280.0, height: 50.0 });
+        // An app's frames are the user's already.
+        assert_eq!(read("com.example.shop", 3).nodes[4].rect, Rect { x: 40.0, y: 260.0, width: 50.0, height: 280.0 });
+    }
+
+    #[test]
+    fn a_frame_that_is_no_number_costs_its_own_node_and_no_other() {
+        let read = snapshot(
+            1,
+            json!([
+                [0, 2, 0, 0, 0, 400, 800],
+                [1, 9, 0, null, 100, 400, 40, "", "Broken"],
+                [2, 9, 0, 0, null, null, null, "", "Inside"],
+                [1, 9, 0, 0, 200, 400, 40, "", "Fine"]
+            ]),
+        );
+        assert_eq!(read.nodes.iter().map(|node| node.depth).collect::<Vec<_>>(), [0, 1, 2, 1]);
+        assert_eq!((read.nodes[1].rect, read.nodes[2].rect), (Rect::default(), Rect::default()));
+        assert_eq!(hittable(&read), ["Fine"]);
+    }
+
+    #[test]
+    fn a_password_field_tells_how_long_its_content_is() {
+        let length = |value: &str, placeholder: &str| {
+            let rows = json!([[0, 2, 0, 0, 0, 400, 800], [1, 50, 4, 0, 100, 400, 40, "", "", value, placeholder]]);
+            let capture = json!({ "app": "a", "orientation": 1, "scale": 3.0, "screen": [400.0, 800.0], "truncated": false, "nodes": rows });
+            serde_json::from_value::<Capture>(capture).unwrap().secret_length(Point { x: 1.0, y: 1.0 })
+        };
+        assert_eq!([length("\u{2022}\u{2022}\u{2022}", "PIN"), length("PIN", "PIN"), length("", "")], [Some(3), Some(0), Some(0)]);
     }
 
     #[test]

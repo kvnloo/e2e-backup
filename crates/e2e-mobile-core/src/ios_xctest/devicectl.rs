@@ -202,23 +202,35 @@ fn processes_of(running: &Value, app: &str) -> Vec<u64> {
     if folder == "/" { Vec::new() } else { found.filter_map(inside).collect() }
 }
 
+/// What follows `devicectl device process launch`.
+fn launch_arguments(params: &AppOpenParams, bundle_id: &str) -> Outcome<Vec<String>> {
+    let mut arguments = Vec::new();
+    if params.relaunch {
+        arguments.push("--terminate-existing".into());
+    }
+    if !params.environment.is_empty() {
+        let environment = serde_json::to_string(&params.environment).map_err(|error| DriverFailure::invalid_argument(error.to_string()))?;
+        arguments.extend(["--environment-variables".into(), environment]);
+    }
+    arguments.push(bundle_id.into());
+    if !params.arguments.is_empty() {
+        // Without it, devicectl takes `-AppleLanguages` for an option of its own.
+        arguments.push("--".into());
+        arguments.extend_from_slice(&params.arguments);
+    }
+    Ok(arguments)
+}
+
 impl Host for Devicectl {
     fn launch(&self, params: &AppOpenParams, bundle_id: &str, call: &Call) -> Outcome<Option<u32>> {
         let mut command = devicectl(&["--quiet", "--json-output", "/dev/stdout", "device", "process", "launch", "--device", &self.udid])?;
-        if params.relaunch {
-            command.arg("--terminate-existing");
-        }
-        if !params.environment.is_empty() {
-            let environment = serde_json::to_string(&params.environment).map_err(|error| DriverFailure::invalid_argument(error.to_string()))?;
-            command.args(["--environment-variables", &environment]);
-        }
-        let output = tool::act(command.arg(bundle_id).args(&params.arguments), call)?;
+        let output = tool::act(command.args(launch_arguments(params, bundle_id)?), call)?;
         if output.ok {
             let answer: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
             let pid = answer.pointer("/result/process/processIdentifier").and_then(Value::as_u64);
             return Ok(pid.and_then(|pid| pid.try_into().ok()));
         }
-        if self.app(bundle_id, call)?.is_none() {
+        if self.app(bundle_id, call).map_err(DriverFailure::delivered)?.is_none() {
             return Err(not_installed(bundle_id, call));
         }
         Err(failure(call, &output).delivered())
@@ -227,18 +239,17 @@ impl Host for Devicectl {
     fn terminate(&self, bundle_id: &str, call: &Call) -> Outcome<()> {
         let app = self.app(bundle_id, call)?.ok_or_else(|| not_installed(bundle_id, call))?;
         let running = json(&["device", "info", "processes", "--device", &self.udid], call)?;
-        for pid in processes_of(&running, &app.url) {
-            self.act(&["device", "process", "terminate", "--kill", "--pid", &pid.to_string()], call)?;
+        for (count, pid) in processes_of(&running, &app.url).into_iter().enumerate() {
+            let ended = self.act(&["device", "process", "terminate", "--kill", "--pid", &pid.to_string()], call);
+            ended.map_err(|failure| if count > 0 { failure.delivered() } else { failure })?;
         }
         Ok(())
     }
 
     fn install(&self, params: &AppInstallParams, call: &Call) -> Outcome<InstalledAppInfo> {
         let app = inspect(&params.path, call)?;
-        if params.reinstall {
-            self.uninstall(params.bundle_id.as_deref().unwrap_or(&app.bundle_id), call)?;
-        }
-        self.act(&["device", "install", "app", &params.path], call)?;
+        let old = params.bundle_id.as_deref().unwrap_or(&app.bundle_id);
+        tool::reinstall(|| Ok(params.reinstall && self.uninstall(old, call)?), || self.act(&["device", "install", "app", &params.path], call))?;
         Ok(app)
     }
 
@@ -311,6 +322,22 @@ mod tests {
         assert!(off.obstacle().unwrap().message.contains("Developer Mode is off"));
         let stranger = Phone { paired: false, ..off };
         assert!(stranger.obstacle().unwrap().message.contains("not paired"));
+    }
+
+    #[test]
+    fn an_apps_arguments_are_kept_apart_from_devicectls() {
+        let words = |list: &[&str]| list.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+        let params = AppOpenParams {
+            bundle_id: None,
+            url: None,
+            relaunch: true,
+            arguments: words(&["-AppleLanguages", "(en)", "--console"]),
+            environment: Default::default(),
+        };
+        assert_eq!(
+            launch_arguments(&params, "com.example.shop").unwrap(),
+            words(&["--terminate-existing", "com.example.shop", "--", "-AppleLanguages", "(en)", "--console"])
+        );
     }
 
     #[test]

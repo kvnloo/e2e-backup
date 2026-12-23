@@ -61,9 +61,9 @@ final class Screen {
 
   /**
    * Waits up to `limit` for a screen that held still for `quiet`. `idle` is how long ago the driver last changed something
-   * by a way this server does not see.
+   * by a way this server does not see. `anew` is whether this is the first of the requests that make up one wait.
    */
-  void settle(Writer reply, int quiet, int limit, int idle) throws Exception {
+  void settle(Writer reply, int quiet, int limit, int idle, boolean anew) throws Exception {
     long started = SystemClock.uptimeMillis();
     long deadline = started + limit;
     long floor = Math.max(stirredAt, started - idle);
@@ -71,6 +71,11 @@ final class Screen {
     boolean settled;
     int first;
     synchronized (lock) {
+      // Nothing looked at the screen between two waits, so the last one says nothing of what moves now.
+      if (!mirrored && anew) {
+        still = null;
+        changedAt = movedAt = started;
+      }
       first = frames;
       while (true) {
         long now = SystemClock.uptimeMillis();

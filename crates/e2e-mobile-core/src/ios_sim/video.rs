@@ -75,6 +75,7 @@ impl Transform {
 #[link(name = "CoreVideo", kind = "framework")]
 unsafe extern "C" {
     fn CVPixelBufferPoolCreatePixelBuffer(allocator: *const c_void, pool: *mut AnyObject, buffer: *mut *mut AnyObject) -> i32;
+    fn CVPixelBufferGetHeight(buffer: *mut AnyObject) -> usize;
     fn CVPixelBufferLockBaseAddress(buffer: *mut AnyObject, flags: u64) -> i32;
     fn CVPixelBufferUnlockBaseAddress(buffer: *mut AnyObject, flags: u64) -> i32;
     fn CVPixelBufferGetBaseAddress(buffer: *mut AnyObject) -> *mut u8;
@@ -294,14 +295,12 @@ impl Buffer {
                 return Err(DriverFailure::engine("a video frame could not be written"));
             }
             let (base, stride) = (CVPixelBufferGetBaseAddress(self.0), CVPixelBufferGetBytesPerRow(self.0));
-            let copied = screen.size().and_then(|(_, height)| {
-                let pixels = std::slice::from_raw_parts_mut(base, stride * (height & !1));
-                screen.copy_to(pixels, stride)?;
-                if let Some((at, scale)) = mark {
-                    draw_mark(pixels, stride, Point { x: at.x * scale, y: at.y * scale }, MARK * scale);
-                }
-                Ok(())
-            });
+            // The buffer's own height: the screen may have changed its size since the recording started.
+            let pixels = std::slice::from_raw_parts_mut(base, stride * CVPixelBufferGetHeight(self.0));
+            let copied = screen.copy_to(pixels, stride);
+            if let (Ok(()), Some((at, scale))) = (&copied, mark) {
+                draw_mark(pixels, stride, Point { x: at.x * scale, y: at.y * scale }, MARK * scale);
+            }
             CVPixelBufferUnlockBaseAddress(self.0, 0);
             copied
         }

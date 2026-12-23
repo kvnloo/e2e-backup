@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(unix)]
+use std::process::Command;
 
 #[test]
 fn virtual_devices_are_the_ini_files_of_the_avd_directory() {
@@ -18,4 +20,17 @@ fn virtual_devices_are_the_ini_files_of_the_avd_directory() {
         [("Living_Room".into(), "Living Room".into(), DeviceKind::Tv, false), ("Pixel_9".into(), "Pixel 9 Pro".into(), DeviceKind::Emulator, false)]
     );
     assert!(avds_in(&home).is_empty(), "a machine without a directory has none");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_emulator_runs_on_after_its_boot_and_is_waited_for_when_it_ends() {
+    let mut child = Command::new("/bin/cat").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+    let (input, pid) = (child.stdin.take(), child.id() as libc::pid_t);
+    let waiter = reap(child).unwrap();
+    assert!(!waiter.is_finished(), "it still runs");
+    drop(input);
+    waiter.join().unwrap();
+    // SAFETY: a signal of 0 is not sent, and only asks whether the process is there. A zombie would be.
+    assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
 }

@@ -47,6 +47,8 @@ struct Link {
     _host: Shell,
     /// The part of the replies that arrived and was not used.
     inbox: Vec<u8>,
+    /// The request whose call gave up on its reply. The server is at it still, and takes no other before it is done.
+    unanswered: Option<u32>,
 }
 
 /// Speaks to the server, and starts it again when it is gone.
@@ -126,7 +128,7 @@ impl Agent {
         let mut host = self.device.start(&command, call)?;
         host.line_after(READY, call)?;
         let socket = self.device.open(&format!("localabstract:{socket}"), call)?;
-        self.link = Some(Link { socket, _host: host, inbox: Vec::new() });
+        self.link = Some(Link { socket, _host: host, inbox: Vec::new(), unanswered: None });
         Ok(())
     }
 
@@ -152,6 +154,7 @@ impl Agent {
 
     /// Runs one operation, and keeps a refusal of the device apart from a failure to reach it.
     pub fn attempt(&mut self, operation: Operation, arguments: &Arguments, call: &Call) -> Outcome<Result<Vec<u8>, (Refusal, DriverFailure)>> {
+        self.catch_up(call)?;
         if !self.link.as_ref().is_some_and(|link| link.socket.is_open()) {
             self.launch(call)?;
         }
@@ -163,6 +166,23 @@ impl Agent {
             }
             outcome => outcome,
         }
+    }
+
+    /// Waits until the server is done with what an earlier call left it with. A request sent before that would be carried out
+    /// whenever the server gets to it, which can be after its own call ended.
+    fn catch_up(&mut self, call: &Call) -> Outcome<()> {
+        let Some(link) = &mut self.link else { return Ok(()) };
+        let Some(id) = link.unanswered else { return Ok(()) };
+        match link.receive(id, call) {
+            Ok(_) => link.unanswered = None,
+            // It ended with that request, and is started again for this one.
+            Err(failure) if failure.code == DriverErrorCode::EngineFailure => self.link = None,
+            Err(failure) if failure.code == DriverErrorCode::Timeout => {
+                return Err(DriverFailure::new(failure.code, format!("{} ran out of time waiting for the device to finish an earlier call", call.label())));
+            }
+            Err(failure) => return Err(failure),
+        }
+        Ok(())
     }
 
     fn send(&mut self, operation: Operation, arguments: &Arguments, call: &Call) -> Outcome<Result<Vec<u8>, (Refusal, DriverFailure)>> {
@@ -178,9 +198,10 @@ impl Agent {
         let reply = match link.receive(id, call) {
             Ok(reply) => reply,
             Err(failure) => {
-                // A call that gave up leaves its reply for the next one to skip.
                 if failure.code == DriverErrorCode::EngineFailure {
                     self.link = None;
+                } else {
+                    link.unanswered = Some(id);
                 }
                 return Err(if operation.changes() { failure.delivered() } else { failure });
             }
@@ -203,7 +224,7 @@ impl Agent {
 }
 
 impl Link {
-    /// Waits for the reply to one request, past the replies of calls that gave up on theirs.
+    /// Waits for the reply to one request.
     fn receive(&mut self, id: u32, call: &Call) -> Outcome<Reply> {
         let mut chunk = vec![0; 64 * 1024];
         loop {
@@ -244,4 +265,4 @@ fn socket_name() -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

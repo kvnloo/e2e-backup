@@ -1,6 +1,7 @@
 //! Screen recordings, made by the device's own `screenrecord`.
 
 use super::adb::{Device, Shell, said};
+use super::cleaning;
 use crate::call::Call;
 use crate::types::{DriverFailure, Outcome, VideoStartParams, VideoStopResult};
 use std::fs::File;
@@ -23,35 +24,56 @@ pub struct Recording {
     pid: u32,
     remote: String,
     path: PathBuf,
-    /// The setting `show_touches` had, when the recording changed it.
-    touches: Option<String>,
     signalled: bool,
 }
 
+/// The setting `show_touches` as it was before a recording changed it, until it is back.
+#[derive(Default)]
+pub struct Touches {
+    before: Option<String>,
+}
+
+impl Touches {
+    fn show(&mut self, device: &Device, call: &Call) -> Outcome<()> {
+        // One that is still to be put back is the user's; what the device has now is not.
+        if self.before.is_none() {
+            self.before = Some(device.ask(&["settings", "get", "system", "show_touches"], call)?);
+        }
+        device.cmd(&["settings", "put", "system", "show_touches", "1"], call).map(drop)
+    }
+
+    /// Puts the setting back, and keeps what it was when that fails, for the next time.
+    pub fn restore(&mut self, device: &Device, call: &Call) {
+        let restored = match self.before.as_deref() {
+            None => return,
+            Some("null") => device.cmd(&["settings", "delete", "system", "show_touches"], call),
+            Some(before) => device.cmd(&["settings", "put", "system", "show_touches", before], call),
+        };
+        if restored.is_ok() {
+            self.before = None;
+        }
+    }
+}
+
 impl Recording {
-    pub fn start(device: &Device, params: &VideoStartParams, call: &Call) -> Outcome<Self> {
+    /// Whoever holds `touches` restores it, whether the start works or not.
+    pub fn start(device: &Device, params: &VideoStartParams, touches: &mut Touches, call: &Call) -> Outcome<Self> {
         let path = PathBuf::from(&params.path);
         if !path.is_absolute() || !path.parent().is_some_and(Path::is_dir) {
             return Err(DriverFailure::invalid_argument(format!("{}: {} is not an absolute path in a directory that exists", call.label(), params.path)));
         }
-        let touches = if params.show_touches {
-            let before = device.ask(&["settings", "get", "system", "show_touches"], call)?;
-            device.cmd(&["settings", "put", "system", "show_touches", "1"], call)?;
-            Some(before)
-        } else {
-            None
-        };
+        if params.show_touches {
+            touches.show(device, call)?;
+        }
         let remote = format!("/data/local/tmp/e2e-video-{}.mp4", std::process::id());
         // An older recorder stops after three minutes, whatever it is told.
         let command = format!(
             "limit=180; screenrecord --help 2>&1 | grep -q 'remove the time limit' && limit=0; rm -f {remote}; echo {PID}$$; exec screenrecord --time-limit $limit {remote} 2>&1"
         );
-        let started = device.start(&command, call).and_then(|mut recorder| {
-            let pid = recorder.line_after(PID, call)?;
-            let pid = pid.parse().map_err(|_| DriverFailure::engine(format!("{}: the recorder has no process id: {pid}", call.label())))?;
-            Ok(Self { device: device.clone(), recorder, pid, remote, path, touches: touches.clone(), signalled: false })
-        });
-        let mut recording = started.inspect_err(|_| restore_touches(device, touches.as_deref(), &cleaning(call)))?;
+        let mut recorder = device.start(&command, call)?;
+        let pid = recorder.line_after(PID, call)?;
+        let pid = pid.parse().map_err(|_| DriverFailure::engine(format!("{}: the recorder has no process id: {pid}", call.label())))?;
+        let mut recording = Self { device: device.clone(), recorder, pid, remote, path, signalled: false };
         match recording.wait_for_frames(call) {
             Ok(()) => Ok(recording),
             Err(failure) => {
@@ -99,29 +121,15 @@ impl Recording {
 
     /// Ends the recording and drops what it recorded.
     pub fn discard(&mut self, call: &Call) {
-        let cleaning = cleaning(call);
-        let _ = self.device.shell(&format!("kill -INT {} 2>/dev/null", self.pid), &cleaning);
-        let _ = self.recorder.wait_end(&cleaning);
-        self.clean(&cleaning);
+        let ending = cleaning(call);
+        let _ = self.device.shell(&format!("kill -INT {} 2>/dev/null", self.pid), &ending);
+        let _ = self.recorder.wait_end(&ending);
+        self.clean(call);
     }
 
-    fn clean(&mut self, call: &Call) {
-        let _ = self.device.shell(&format!("rm -f {}", self.remote), call);
-        restore_touches(&self.device, self.touches.take().as_deref(), call);
+    fn clean(&self, call: &Call) {
+        let _ = self.device.shell(&format!("rm -f {}", self.remote), &cleaning(call));
     }
-}
-
-fn restore_touches(device: &Device, before: Option<&str>, call: &Call) {
-    let _ = match before {
-        None => return,
-        Some("null") => device.cmd(&["settings", "delete", "system", "show_touches"], call),
-        Some(before) => device.cmd(&["settings", "put", "system", "show_touches", before], call),
-    };
-}
-
-/// A budget for cleaning up after a call that has none left.
-pub fn cleaning(call: &Call) -> Call {
-    Call::new(call.label(), Duration::from_secs(5), crate::CancelToken::default())
 }
 
 /// How long an MP4 plays, from the index at its end. `None` when it has none, as a recording that was cut off.

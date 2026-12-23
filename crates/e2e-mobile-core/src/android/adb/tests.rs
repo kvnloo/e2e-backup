@@ -114,6 +114,20 @@ fn only_an_address_nobody_chose_may_have_a_server_started() {
 }
 
 #[test]
+fn a_server_is_claimed_by_where_it_is_and_not_by_what_named_it() {
+    let qualifiers = |host, port, env_host, env_port| Server::choose(host, port, env_host, env_port).qualifiers();
+    let usual: [String; 0] = [];
+    for (host, port) in [(None, None), (Some("localhost"), None), (Some("LOCALHOST"), Some(5037)), (Some("127.0.0.1"), None), (Some("::1"), None)] {
+        assert_eq!(qualifiers(host, port, None, None), usual);
+        assert_eq!(qualifiers(None, None, host, port.map(|_| "5037")), usual);
+    }
+    // The same one, once through the environment and once by its name.
+    assert_eq!(qualifiers(None, None, Some("Sandbox.example"), Some("7000")), ["sandbox.example", "7000"]);
+    assert_eq!(qualifiers(Some("sandbox.example"), Some(7000), None, None), ["sandbox.example", "7000"]);
+    assert_eq!(qualifiers(Some("127.0.0.1"), Some(5037), Some("sandbox.example"), Some("7000")), usual);
+}
+
+#[test]
 fn the_server_pushes_device_changes_until_the_wanted_one_comes() {
     let adb = FakeAdb::new(|_, stream| {
         for list in ["", "emulator-5554\toffline\n", "emulator-5554\tdevice\n"] {
@@ -271,4 +285,71 @@ fn a_port_with_something_else_on_it_is_no_adb_server() {
     let server = Server { host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(), may_start: false };
     thread::spawn(move || listener.accept().unwrap().0.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n"));
     assert!(server.version(&call(5000)).unwrap_err().hint.unwrap().contains("adbPort"));
+}
+
+/// Makes the socket end with a reset instead of an end once it is dropped.
+#[cfg(unix)]
+pub fn reset(stream: &TcpStream) {
+    use std::os::fd::AsRawFd;
+    let linger = libc::linger { l_onoff: 1, l_linger: 0 };
+    let size = size_of::<libc::linger>() as libc::socklen_t;
+    // SAFETY: the option takes a `linger` of that size, which lives through the call.
+    let set = unsafe { libc::setsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_LINGER, (&raw const linger).cast(), size) };
+    assert_eq!(set, 0);
+}
+
+/// A server that takes a command and resets the connection, before or after its `OKAY`.
+#[cfg(unix)]
+fn resetting(acknowledges: bool) -> Device {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let server = Server { host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(), may_start: false };
+    thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            ask_of(&mut stream);
+            let _ = stream.write_all(b"OKAY");
+            ask_of(&mut stream);
+            if acknowledges {
+                let _ = stream.write_all(b"OKAYSucc");
+            }
+            reset(&stream);
+        }
+    });
+    Device { server, serial: "emulator-5554".into(), abb: true }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_connection_that_is_reset_is_no_answer_and_a_change_may_have_happened() {
+    for acknowledges in [false, true] {
+        let device = resetting(acknowledges);
+        let change = device.cmd(&["package", "clear", "dev.app"], &call(5000)).unwrap_err();
+        assert_eq!((change.code, change.delivered, change.retryable), (DriverErrorCode::EngineFailure, true, false), "acknowledged: {acknowledges}");
+        let shell = device.shell_change("svc wifi enable", &call(5000)).unwrap_err();
+        assert!(shell.delivered);
+        let read = device.ask(&["wifi", "status"], &call(5000)).unwrap_err();
+        assert_eq!((read.delivered, read.retryable), (false, true), "acknowledged: {acknowledges}");
+    }
+}
+
+/// A file that the engine cancels while it is read for the second time.
+struct Cancelled(CancelToken, usize);
+
+impl Read for Cancelled {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        assert!(!self.0.is_cancelled(), "a cancelled call sends no more");
+        self.1 += 1;
+        if self.1 == 2 {
+            self.0.cancel();
+        }
+        Ok(buffer.len())
+    }
+}
+
+#[test]
+fn a_cancel_ends_a_file_whose_every_chunk_is_taken() {
+    let adb = FakeAdb::new(hang);
+    let token = CancelToken::default();
+    let cancelled = Call::new("installApp", Duration::from_secs(60), token.clone());
+    let failure = adb.device().cmd_with_file(&["package", "install"], Cancelled(token, 0), 1 << 30, &cancelled).unwrap_err();
+    assert_eq!((failure.code, failure.delivered), (DriverErrorCode::Cancelled, false), "a part of an APK installs nothing");
 }

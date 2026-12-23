@@ -59,9 +59,10 @@ impl Socket {
                 }
                 Ok(count) => return Ok(count),
                 Err(error) if is_slice_over(&error) => call.check()?,
+                // Not an end: whatever ran at the other side may or may not have finished.
                 Err(error) if error.kind() == ErrorKind::ConnectionReset => {
                     call.check()?;
-                    return Ok(0);
+                    return Err(closed(call.label()).retryable());
                 }
                 Err(error) => return Err(DriverFailure::engine(format!("{}: reading from ADB failed: {error}", call.label()))),
             }
@@ -104,10 +105,11 @@ impl Socket {
 
     pub fn write_all(&mut self, mut bytes: &[u8], call: &Call) -> Outcome<()> {
         while !bytes.is_empty() {
+            call.check()?;
             match self.stream.write(bytes) {
                 Ok(0) => return Err(closed(call.label())),
                 Ok(count) => bytes = &bytes[count..],
-                Err(error) if is_slice_over(&error) => call.check()?,
+                Err(error) if is_slice_over(&error) => {}
                 Err(error) if matches!(error.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted) => {
                     return Err(closed(call.label()));
                 }
@@ -131,13 +133,21 @@ impl Socket {
 
     /// One request of the smart socket: four hex digits of length, the payload, then `OKAY` or `FAIL` and a reason.
     fn request(&mut self, payload: &str, call: &Call) -> Outcome<()> {
+        self.dispatch(payload, call)?
+    }
+
+    /// The same, with a request that never ran, as the inner failure, kept apart from one whose fate is unknown.
+    fn dispatch(&mut self, payload: &str, call: &Call) -> Outcome<Outcome<()>> {
         if payload.len() > 0xffff {
-            return Err(DriverFailure::invalid_argument(format!("{}: ADB takes a command of at most 65535 bytes, not {}", call.label(), payload.len())));
+            return Ok(Err(DriverFailure::invalid_argument(format!("{}: ADB takes a command of at most 65535 bytes, not {}", call.label(), payload.len()))));
         }
-        self.write_all(format!("{:04x}{payload}", payload.len()).as_bytes(), call)?;
+        // The server runs nothing it got a part of.
+        if let Err(unsent) = self.write_all(format!("{:04x}{payload}", payload.len()).as_bytes(), call) {
+            return Ok(Err(unsent));
+        }
         match &self.array::<4>(call)? {
-            b"OKAY" => Ok(()),
-            b"FAIL" => Err(refused(&self.counted(call)?, call)),
+            b"OKAY" => Ok(Ok(())),
+            b"FAIL" => Ok(Err(self.counted(call).map_or_else(|failure| failure, |reason| refused(&reason, call)))),
             other => Err(DriverFailure::engine(format!("{}: the ADB server answered {:?}", call.label(), String::from_utf8_lossy(other)))
                 .with_hint("check that adbHost and adbPort name an ADB server, not a device")),
         }
@@ -201,9 +211,16 @@ impl Server {
         format!("{}:{}", self.host, self.port)
     }
 
+    /// What tells this server from the usual one, so nothing for that. The names of this machine are all one.
+    pub fn qualifiers(&self) -> Vec<String> {
+        let host = (!self.is_local()).then(|| self.host.to_ascii_lowercase());
+        let port = (self.port != DEFAULT_PORT).then(|| self.port.to_string());
+        [host, port].into_iter().flatten().collect()
+    }
+
     /// Whether the server runs on this machine, and so its emulators do.
     pub fn is_local(&self) -> bool {
-        self.host == "localhost" || self.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        self.host.eq_ignore_ascii_case("localhost") || self.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
     }
 
     fn unreachable(&self, call: &Call, error: &dyn std::fmt::Display) -> DriverFailure {
@@ -420,11 +437,19 @@ impl Device {
         self.start(command, call)?.wait(call)
     }
 
+    /// Runs a shell command that changes something, so a failure once it was sent is a delivered one.
+    pub fn shell_change(&self, command: &str, call: &Call) -> Outcome<Output> {
+        let mut socket = self.reach(call)?;
+        socket.dispatch(&format!("shell,v2,raw:{command}"), call).map_err(DriverFailure::delivered)??;
+        let ran = socket.write_all(&Shell::CLOSE_STDIN, call).and_then(|()| Shell::new(socket).wait(call));
+        ran.map_err(DriverFailure::delivered)
+    }
+
     /// Starts a shell command that runs until it is done or signalled.
     pub fn start(&self, command: &str, call: &Call) -> Outcome<Shell> {
         let mut socket = self.open(&format!("shell,v2,raw:{command}"), call)?;
         socket.write_all(&Shell::CLOSE_STDIN, call)?;
-        Ok(Shell { socket, output: Output::default(), pending: Vec::new(), ended: false })
+        Ok(Shell::new(socket))
     }
 
     /// Runs a system service's command that reads something, as `cmd` does, and answers with its text. The exit code is not
@@ -439,7 +464,7 @@ impl Device {
     pub fn cmd(&self, arguments: &[&str], call: &Call) -> Outcome<String> {
         let service = self.cmd_service(arguments, call)?;
         let mut socket = self.reach(call)?;
-        socket.request(&service, call).map_err(|failure| if failure.code == DriverErrorCode::EngineFailure { failure } else { failure.delivered() })?;
+        socket.dispatch(&service, call).map_err(DriverFailure::delivered)??;
         let answer = socket.read_to_end(call).map_err(DriverFailure::delivered)?;
         Ok(String::from_utf8_lossy(&answer).trim().to_owned())
     }
@@ -461,6 +486,7 @@ impl Device {
         let mut chunk = vec![0; SYNC_CHUNK];
         let mut left = size;
         while left > 0 {
+            call.check()?;
             let want = chunk.len().min(usize::try_from(left).unwrap_or(usize::MAX));
             let count = file.read(&mut chunk[..want]).map_err(|error| DriverFailure::engine(format!("{}: could not read the file: {error}", call.label())))?;
             if count == 0 {
@@ -470,7 +496,12 @@ impl Device {
                 // The command ended before it read everything, and says why.
                 call.check()?;
                 let reason = String::from_utf8_lossy(&socket.read_to_end(call).unwrap_or_default()).trim().to_owned();
-                return if reason.is_empty() { Err(failure) } else { Ok(reason) };
+                // It cannot have used a file it did not get to the end of.
+                let unknown = left == count as u64;
+                return match reason.is_empty() {
+                    true => Err(if unknown { failure.delivered() } else { failure }),
+                    false => Ok(reason),
+                };
             }
             left -= count as u64;
         }
@@ -503,6 +534,10 @@ impl Shell {
     const EXIT: u8 = 3;
     /// A packet of no bytes on the channel that ends the command's input.
     const CLOSE_STDIN: [u8; 5] = [3, 0, 0, 0, 0];
+
+    fn new(socket: Socket) -> Self {
+        Self { socket, output: Output::default(), pending: Vec::new(), ended: false }
+    }
 
     /// Takes in what arrived, waiting for something. True once the command ended.
     fn advance(&mut self, call: &Call) -> Outcome<bool> {

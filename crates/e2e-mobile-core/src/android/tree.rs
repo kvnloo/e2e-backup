@@ -95,7 +95,7 @@ fn app_of(windows: &[Window]) -> Option<&str> {
     windows.iter().find(|window| Some(window.id) == chosen).and_then(|window| window.nodes.first()?.package.as_deref())
 }
 
-/// The nodes of every window, the app's first and the ones in front of it after it.
+/// The nodes of every window, the app's first and the ones in front of it after it, and which of them a tap reaches.
 pub fn nodes(tree: &Tree, geometry: &Geometry) -> Vec<RawNode> {
     let app = app_of(&tree.windows);
     let mut nodes = Vec::with_capacity(tree.windows.iter().map(|window| window.nodes.len()).sum());
@@ -103,6 +103,9 @@ pub fn nodes(tree: &Tree, geometry: &Geometry) -> Vec<RawNode> {
         for node in &window.nodes {
             nodes.push(raw(node, window, app, nodes.len() as u32, geometry));
         }
+    }
+    for (node, hittable) in nodes.iter_mut().zip(hittable(tree)) {
+        node.hittable = hittable;
     }
     nodes
 }
@@ -156,9 +159,6 @@ fn raw(node: &Node, window: &Window, app: Option<&str>, index: u32, geometry: &G
 pub fn snapshot(tree: &Tree, geometry: &Geometry, params: &SnapshotParams, app_names: &HashMap<String, Option<String>>, capture_ms: f64) -> RawSnapshot {
     let app = app_of(&tree.windows);
     let mut nodes = nodes(tree, geometry);
-    for (node, hittable) in nodes.iter_mut().zip(hittable(tree)) {
-        node.hittable = hittable;
-    }
     let answered = tree.windows.iter().any(|window| window.kind != INPUT_METHOD && !window.nodes.is_empty());
     let mut warnings = Vec::new();
     if !answered {

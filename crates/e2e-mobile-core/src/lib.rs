@@ -10,6 +10,7 @@
 pub mod android;
 pub mod call;
 pub mod driver;
+mod facing;
 pub mod ios_sim;
 pub mod ios_xctest;
 pub mod selector;
@@ -17,5 +18,5 @@ pub mod settle;
 pub mod types;
 
 pub use call::{Call, CancelToken};
-pub use driver::{Backends, MobileBackend, MobileSession, OpenedSession, SessionManager, Ticket};
+pub use driver::{Backends, Claim, MobileBackend, MobileSession, OpenedSession, Owner, SessionManager, Ticket};
 pub use types::{DriverErrorCode, DriverFailure, Envelope, Outcome};

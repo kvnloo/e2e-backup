@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// An answer: JSON, and the raw bytes of a screenshot, which are never base64.
@@ -41,7 +42,8 @@ struct Response {
 
 /// Serves one client at a time and refuses a second one as busy. A connection carries request frames (`u32 length`, then
 /// that much JSON with an `op` and the session's `token`), or one `POST /rpc` whose body is a single request frame and
-/// whose answer's body is a single reply frame, for a proxy that forwards HTTP alone.
+/// whose answer's body is a single reply frame, for a proxy that forwards HTTP alone. `hello` alone carries a nonce and no
+/// token: its answer proves that this is the runner, before the client gives the token away.
 final class Server {
   private static let largestRequest = 1 << 20
   private static let largestHead = 16 << 10
@@ -104,7 +106,7 @@ final class Server {
     if head.elementsEqual("POST".utf8) { return serveHTTP(client) }
     while let body = Self.read(client, Self.length(head)), let answer = respond(client, body, bearer: nil) {
       guard Self.send(client, answer.response.frame), !answer.last else { return }
-      deadline(client, seconds: 0)
+      if answer.trusted { deadline(client, seconds: 0) }
       guard let next = Self.read(client, 4) else { return }
       head = next
     }
@@ -115,12 +117,17 @@ final class Server {
     /// The connection ends with it.
     var last = false
     var refused = false
+    /// The client showed the token, so it may stay as long as it likes.
+    var trusted = false
   }
 
   /// Answers one request; `nil` drops a client that sent none. A proxy may keep the header's credential for itself, so
   /// the frame's own token does as well as `bearer`.
   private func respond(_ client: Int32, _ body: Data, bearer: String?) -> Answer? {
     guard let request = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return nil }
+    if request["op"] as? String == "hello", let nonce = request["nonce"] as? String {
+      return Answer(response: Response(json: "{\"proof\":\"\(proof(nonce))\"}"))
+    }
     guard matches(bearer) || matches(request["token"] as? String) else {
       return Answer(response: Response(Failure("the runner refused the session's token", code: "INVALID_CONFIG")), last: true, refused: true)
     }
@@ -129,7 +136,12 @@ final class Server {
       lock.withLock { stopping = true }
       return Answer(response: Response(json: "null"), last: true)
     }
-    return Answer(response: answer(request))
+    return Answer(response: answer(request), trusted: true)
+  }
+
+  private func proof(_ nonce: String) -> String {
+    let code = HMAC<SHA256>.authenticationCode(for: Data("e2e runner \(nonce)".utf8), using: SymmetricKey(data: token))
+    return code.map { String(format: "%02x", $0) }.joined()
   }
 
   private func serveHTTP(_ client: Int32) {

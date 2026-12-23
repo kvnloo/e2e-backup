@@ -17,9 +17,10 @@ mod tree;
 mod video;
 
 use crate::call::Call;
-use crate::driver::{MobileBackend, MobileSession, OpenedSession};
+use crate::driver::{Claim, MobileBackend, MobileSession, OpenedSession};
 use crate::types::*;
-use adb::{Device, Listed, Server};
+pub(crate) use adb::Server;
+use adb::{Device, Listed};
 use agent::Agent;
 use control::StandIn;
 use input::keycode;
@@ -27,7 +28,7 @@ use protocol::{Arguments, Hello, Operation, Reader};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tree::Geometry;
-use video::Recording;
+use video::{Recording, Touches};
 
 /// The part of a longer wait that the server on the device waits in one go, so a cancelled call leaves it free again soon.
 const SETTLE_SLICE: Duration = Duration::from_millis(250);
@@ -39,6 +40,11 @@ const JPEG_QUALITY: u8 = 80;
 
 #[derive(Default)]
 pub struct Android {}
+
+/// A budget for cleaning up after a call that has none left.
+fn cleaning(call: &Call) -> Call {
+    Call::new(call.label(), Duration::from_secs(5), crate::CancelToken::default())
+}
 
 /// The same call with less time.
 fn within(call: &Call, limit: Duration) -> Call {
@@ -123,35 +129,10 @@ impl MobileBackend for Android {
         }
     }
 
-    fn open(&self, config: &DeviceSessionConfig, call: &Call) -> Outcome<OpenedSession> {
-        let server = Server::new(config.adb_host.as_deref(), config.adb_port);
-        let device = server.device(&config.device_id, call)?;
-        let (agent, hello) = Agent::start(device.clone(), call)?;
-        let coordinates = config.coordinates.unwrap_or(AndroidCoordinates::Dp);
-        let geometry = Geometry::new(hello.display, coordinates);
-        let info = DeviceInfo {
-            id: config.device_id.clone(),
-            name: hello.avd.as_ref().map_or_else(|| hello.model.clone(), |avd| avd.replace('_', " ")),
-            platform: Platform::Android,
-            kind: kind_of(&config.device_id, &hello.characteristics, hello.avd.is_some()),
-            backend: DeviceBackend::Android,
-            os_version: Some(hello.release.clone()),
-            booted: true,
-        };
-        let session = AndroidSession {
-            device,
-            agent,
-            hello,
-            info: info.clone(),
-            coordinates,
-            geometry,
-            changed_at: Instant::now(),
-            app_names: HashMap::new(),
-            user: None,
-            recording: None,
-            stand_in: None,
-        };
-        Ok(OpenedSession { device: info, unit: geometry.unit(), scale: geometry.scale(), session: Box::new(session) })
+    fn open(&self, config: &DeviceSessionConfig, claim: &Claim, call: &Call) -> Outcome<OpenedSession> {
+        let server = claim.adb.clone().unwrap_or_else(|| Server::new(config.adb_host.as_deref(), config.adb_port));
+        let session = AndroidSession::open(&server, config, call)?;
+        Ok(OpenedSession { device: session.info.clone(), unit: session.geometry.unit(), scale: session.geometry.scale(), session: Box::new(session) })
     }
 
     fn doctor(&self, device_id: Option<&str>, call: &Call) -> Outcome<Vec<DoctorCheck>> {
@@ -167,6 +148,8 @@ struct AndroidSession {
     coordinates: AndroidCoordinates,
     /// The screen as the last tree had it.
     geometry: Geometry,
+    /// Another display may have come on since then, with a density of its own.
+    display_switched: bool,
     /// When this session last changed something, by whatever way.
     changed_at: Instant,
     /// The apps whose name was asked for, and the name if they have one.
@@ -174,11 +157,47 @@ struct AndroidSession {
     /// The Android user in front, whom packages belong to.
     user: Option<String>,
     recording: Option<Recording>,
-    /// What reports a place instead of a phone's own sensors.
-    stand_in: Option<StandIn>,
+    touches: Touches,
+    stand_in: StandIn,
 }
 
 impl AndroidSession {
+    fn open(server: &Server, config: &DeviceSessionConfig, call: &Call) -> Outcome<Self> {
+        let device = server.device(&config.device_id, call)?;
+        let (agent, hello) = Agent::start(device.clone(), call)?;
+        let coordinates = config.coordinates.unwrap_or(AndroidCoordinates::Dp);
+        let geometry = Geometry::new(hello.display, coordinates);
+        let info = DeviceInfo {
+            id: config.device_id.clone(),
+            name: hello.avd.as_ref().map_or_else(|| hello.model.clone(), |avd| avd.replace('_', " ")),
+            platform: Platform::Android,
+            kind: kind_of(&config.device_id, &hello.characteristics, hello.avd.is_some()),
+            backend: DeviceBackend::Android,
+            os_version: Some(hello.release.clone()),
+            booted: true,
+        };
+        Ok(Self {
+            device,
+            agent,
+            hello,
+            info,
+            coordinates,
+            geometry,
+            display_switched: false,
+            changed_at: Instant::now(),
+            app_names: HashMap::new(),
+            user: None,
+            recording: None,
+            touches: Touches::default(),
+            stand_in: StandIn::default(),
+        })
+    }
+
+    fn measure(&mut self, display: protocol::Display) {
+        self.geometry = Geometry::new(display, self.coordinates);
+        self.display_switched = false;
+    }
+
     fn is_tv(&self) -> bool {
         self.info.kind == DeviceKind::Tv
     }
@@ -193,11 +212,14 @@ impl AndroidSession {
     fn wait_still(&mut self, params: &SettleParams, call: &Call) -> Outcome<SettleResult> {
         let started = Instant::now();
         let limit = Duration::from_millis(params.timeout_ms.into());
-        let mut frames = 0;
+        let (mut frames, mut first) = (0, true);
         loop {
             let left = limit.saturating_sub(started.elapsed()).min(call.remaining());
             let idle = self.changed_at.elapsed().as_millis().min(i32::MAX as u128) as u32;
             let arguments = Arguments::default().count(params.quiet_ms).count(left.min(SETTLE_SLICE).as_millis() as u32).count(idle);
+            // Only the first slice starts to look anew.
+            let arguments = arguments.flag(first);
+            first = false;
             let answer = self.agent.request(Operation::Settle, &arguments, call)?;
             let step = Reader::new(&answer).settled()?;
             frames += step.frames;
@@ -209,20 +231,21 @@ impl AndroidSession {
     }
 
     fn capture(&mut self, params: &ScreenshotParams, call: &Call) -> Outcome<ScreenshotResult> {
+        let scale = self.current_geometry(call)?.scale();
         let quality = params.quality.unwrap_or(JPEG_QUALITY).clamp(1, 100);
         let arguments = Arguments::default().flag(params.format == ImageFormat::Png).count(quality.into());
         let answer = self.agent.request(Operation::Shot, &arguments, call)?;
         let (width, height, picture) = Reader::new(&answer).picture()?;
-        Ok(ScreenshotResult { data: picture.to_vec(), width, height, scale: self.geometry.scale(), format: params.format })
+        Ok(ScreenshotResult { data: picture.to_vec(), width, height, scale, format: params.format })
     }
 
     /// Gives back what outlives the server on the device.
     fn release(&mut self, call: &Call) {
-        let cleaning = video::cleaning(call);
         if let Some(mut recording) = self.recording.take() {
-            recording.discard(&cleaning);
+            recording.discard(call);
         }
-        let _ = self.stop_standing_in(&cleaning);
+        self.touches.restore(&self.device, &cleaning(call));
+        let _ = self.stop_standing_in(&cleaning(call));
     }
 }
 
@@ -272,7 +295,7 @@ impl MobileSession for AndroidSession {
     fn snapshot(&mut self, params: &SnapshotParams, call: &Call) -> Outcome<RawSnapshot> {
         let started = Instant::now();
         let tree = self.agent.tree(params.max_depth, params.max_children, call)?;
-        self.geometry = Geometry::new(tree.display, self.coordinates);
+        self.measure(tree.display);
         let capture_ms = started.elapsed().as_secs_f64() * 1000.0;
         let mut snapshot = tree::snapshot(&tree, &self.geometry, params, &self.app_names, capture_ms);
         if let Some(app) = snapshot.app_bundle_id.clone() {
@@ -422,15 +445,24 @@ impl MobileSession for AndroidSession {
         if self.recording.is_some() {
             return Err(DriverFailure::invalid_argument(format!("{}: a recording is already running", call.label())));
         }
-        self.recording = Some(Recording::start(&self.device, params, call)?);
+        let started = Recording::start(&self.device, params, &mut self.touches, call);
+        self.recording = Some(started.inspect_err(|_| self.touches.restore(&self.device, &cleaning(call)))?);
         Ok(())
     }
 
     fn stop_video(&mut self, call: &Call) -> Outcome<VideoStopResult> {
         let recording = self.recording.as_mut().ok_or_else(|| DriverFailure::invalid_argument(format!("{}: no recording is running", call.label())))?;
-        let stopped = recording.stop(call)?;
+        let stopped = recording.stop(call);
+        if let Err(failure) = &stopped {
+            // One that ran out of time can be stopped by another call. Any other failure would only repeat.
+            if matches!(failure.code, DriverErrorCode::Timeout | DriverErrorCode::Cancelled) {
+                return stopped;
+            }
+            recording.discard(call);
+        }
         self.recording = None;
-        Ok(stopped)
+        self.touches.restore(&self.device, &cleaning(call));
+        stopped
     }
 }
 

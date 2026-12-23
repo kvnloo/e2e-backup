@@ -1,5 +1,6 @@
 //! What a snapshot says, from the elements the accessibility reader delivers.
 
+use super::device::LinkPrompt;
 use crate::types::*;
 
 /// Raw values of `XCUIElementType`.
@@ -307,7 +308,7 @@ pub struct Tree {
 /// Reads the elements of one app as the nodes of a snapshot.
 pub fn read(elements: &[Element], viewport: ViewportSize, params: &SnapshotParams) -> Tree {
     let ends = ends(elements);
-    let screen = Rect { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
+    let screen = screen_of(viewport);
     let on_keyboard = keyboard_parts(elements, &ends);
     let keyboard = keyboard(elements, &on_keyboard, &screen);
     let covers = covers(elements, &ends, viewport, &keyboard);
@@ -388,10 +389,25 @@ fn keyboard_parts(elements: &[Element], ends: &[usize]) -> Vec<bool> {
     parts
 }
 
-/// The band of the screen the keyboard takes. One that was dismissed stays in the tree, below the screen.
+/// The keyboard that is on the screen. One that was dismissed stays in the tree, below the screen.
+fn board<'a>(elements: &'a [Element], screen: &Rect) -> Option<&'a Element> {
+    elements.iter().filter(|element| element.kind == KEYBOARD).find(|element| {
+        let shown = overlap(&element.frame, screen);
+        shown.width >= 1.0 && shown.height >= 1.0
+    })
+}
+
+pub fn shows_keyboard(elements: &[Element], viewport: ViewportSize) -> bool {
+    board(elements, &screen_of(viewport)).is_some()
+}
+
+fn screen_of(viewport: ViewportSize) -> Rect {
+    Rect { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height }
+}
+
+/// The band of the screen the keyboard takes.
 fn keyboard(elements: &[Element], on_keyboard: &[bool], screen: &Rect) -> KeyboardInfo {
-    let shown = |element: &&Element| overlap(&element.frame, screen).height >= 1.0;
-    let Some(board) = elements.iter().filter(|element| element.kind == KEYBOARD).find(shown) else { return KeyboardInfo::Absent };
+    let Some(board) = board(elements, screen) else { return KeyboardInfo::Absent };
     let (mut top, mut bottom) = (board.frame.y, board.frame.y + board.frame.height);
     // The suggestions above the keys and the buttons below them are elements beside the keyboard's own.
     for (element, _) in elements.iter().zip(on_keyboard).filter(|(element, on)| **on && !element.frame.is_empty()) {
@@ -459,15 +475,63 @@ fn hidden(elements: &[Element], at: usize, end: usize) -> (bool, bool) {
     hidden
 }
 
+/// Turns the frames of the home screen's process into the interface's, as an app's are.
+pub fn face_user(elements: &mut [Element], orientation: Orientation, upright: ViewportSize) {
+    crate::facing::face_user(elements.iter_mut().map(|element| (element.depth, &mut element.frame)), orientation, upright);
+}
+
+/// The parts of the alert in front.
+fn alert(elements: &[Element]) -> Option<&[Element]> {
+    let at = elements.iter().rposition(|element| element.kind == ALERT)?;
+    Some(&elements[at..ends(elements)[at]])
+}
+
+/// The button of the alert in front that an earlier read found, where it is now.
+pub fn same_button<'a>(elements: &'a [Element], button: &Element) -> Option<&'a Element> {
+    let from = button.frame.center();
+    let distance = |part: &Element| (part.frame.center().x - from.x).hypot(part.frame.center().y - from.y);
+    let same = |part: &&Element| part.kind == BUTTON && part.label == button.label && !part.frame.is_empty();
+    alert(elements)?.iter().filter(same).min_by(|a, b| distance(a).total_cmp(&distance(b)))
+}
+
+/// Whether the alert in front is the one of an earlier read. Another that asks something else may offer the same buttons.
+pub fn same_alert(now: &[Element], before: &[Element]) -> bool {
+    let says = |elements| alert(elements).map(|parts| parts.iter().map(|part| &part.label).collect::<Vec<_>>());
+    says(now).is_some_and(|now| says(before) == Some(now))
+}
+
+/// The button that opens a link in the app that handles it, when that is what the alert in front asks. The texts are the
+/// system's own, so no other question passes for it in any language.
+pub fn link_button(elements: &[Element], prompts: &[LinkPrompt]) -> Option<Element> {
+    let parts = alert(elements)?;
+    let button = |prompt: &LinkPrompt| parts.iter().find(|part| part.kind == BUTTON && part.label == prompt.open && !part.frame.is_empty());
+    let asks = |prompt: &&LinkPrompt| parts.iter().any(|part| fits(&prompt.title, &part.label) || fits(&prompt.title_with_source, &part.label));
+    prompts.iter().filter(asks).find_map(button).cloned()
+}
+
+/// Whether a text is what a format gives for some names.
+fn fits(format: &str, text: &str) -> bool {
+    // Text that runs both ways has marks around each name.
+    let plain = |text: &str| text.replace(['\u{200e}', '\u{200f}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}'], "");
+    let (format, text) = (plain(format).replace("%1$@", "%@").replace("%2$@", "%@"), plain(text));
+    let mut parts = format.split("%@");
+    let Some(mut rest) = parts.next().and_then(|start| text.strip_prefix(start)) else { return false };
+    let mut parts = parts.peekable();
+    while let Some(part) = parts.next() {
+        let name = if parts.peek().is_none() { rest.strip_suffix(part).map(str::len) } else { rest.find(part) };
+        let Some(name) = name.filter(|name| *name > 0) else { return false };
+        rest = &rest[name + part.len()..];
+    }
+    rest.is_empty()
+}
+
 /// The button of an alert that accepts or dismisses it. `None` when no alert shows.
 pub fn alert_button(elements: &[Element], action: AlertAction) -> Option<Element> {
     // What people tap to agree, in English; in another language the place of a button decides.
     const ACCEPTS: [&str; 9] = ["Allow While Using App", "Allow Full Access", "Allow", "OK", "Open", "Continue", "Yes", "Install", "Allow Once"];
     const DISMISSES: [&str; 7] = ["Don’t Allow", "Don't Allow", "Cancel", "Not Now", "No", "Close", "Ask App Not to Track"];
-    let ends = ends(elements);
-    let at = elements.iter().rposition(|element| element.kind == ALERT)?;
     let mut buttons: Vec<&Element> = Vec::new();
-    for element in &elements[at..ends[at]] {
+    for element in alert(elements)? {
         if element.kind == BUTTON && !element.frame.is_empty() && !buttons.iter().any(|known| known.frame == element.frame) {
             buttons.push(element);
         }
@@ -603,6 +667,107 @@ mod tests {
         let gone = with(888.0);
         assert_eq!(gone.keyboard, KeyboardInfo::Absent);
         assert!(node(&gone, "submit").hittable);
+    }
+
+    #[test]
+    fn a_keyboard_that_was_dismissed_is_hidden_whichever_way_the_device_is_turned() {
+        let sideways = ViewportSize { width: 844.0, height: 390.0 };
+        let shown = |y: f64, viewport| {
+            let board = el(2, KEYBOARD, "", [75.0, y, 694.0, 180.0]);
+            let elements = [vec![el(0, APPLICATION, "App", [0.0, 0.0, 844.0, 390.0])], vec![board]].concat();
+            let snapshot = matches!(read(&elements, viewport, &ALL).keyboard, KeyboardInfo::Visible { .. });
+            assert_eq!(shows_keyboard(&elements, viewport), snapshot, "both answer alike");
+            snapshot
+        };
+        assert!(shown(210.0, sideways));
+        // It waits just below the screen, whose longer side would still hold it.
+        assert!(!shown(390.0, sideways) && !shown(844.0, SCREEN));
+    }
+
+    /// Frames of a permission prompt on an iPhone held in landscape. Turning the device once more leaves the windows of
+    /// SpringBoard upright and turns only the application.
+    #[test]
+    fn a_system_alert_is_where_the_user_sees_it_in_landscape() {
+        const WINDOW: u16 = 0;
+        let alert = |application: [f64; 4]| {
+            vec![
+                el(0, APPLICATION, "SpringBoard", application),
+                el(1, WINDOW, "", [0.0, 0.0, 1170.0, 2532.0]),
+                el(1, WINDOW, "", [0.0, 0.0, 390.0, 844.0]),
+                el(2, ALERT, "Allow “Maps” to use your location?", [29.0, 262.0, 353.0, 320.0]),
+                el(3, BUTTON, "Allow Once", [100.0, 278.0, 48.0, 288.0]),
+                el(3, BUTTON, "Don’t Allow", [45.0, 278.0, 48.0, 288.0]),
+            ]
+        };
+        let (upright, sideways) = ([0.0, 0.0, 390.0, 844.0], [0.0, 0.0, 844.0, 390.0]);
+        for application in [upright, sideways] {
+            for (orientation, frame) in [
+                (Orientation::LandscapeLeft, Rect { x: 262.0, y: 8.0, width: 320.0, height: 353.0 }),
+                (Orientation::LandscapeRight, Rect { x: 262.0, y: 29.0, width: 320.0, height: 353.0 }),
+            ] {
+                let mut elements = alert(application);
+                face_user(&mut elements, orientation, SCREEN);
+                assert_eq!(elements[0].frame, Rect { x: 0.0, y: 0.0, width: 844.0, height: 390.0 });
+                assert_eq!(elements[3].frame, frame, "{orientation:?}");
+                let button = alert_button(&elements, AlertAction::Dismiss).expect("the alert has it");
+                let drawn = alert(application)[5].frame.center();
+                assert_eq!(super::super::hid::upright(button.frame.center(), orientation, SCREEN), drawn, "the finger lands where it is drawn");
+                let viewport = ViewportSize { width: SCREEN.height, height: SCREEN.width };
+                assert!(node(&read(&elements, viewport, &ALL), "Don’t Allow").hittable);
+            }
+        }
+        let mut held_upright = alert(upright);
+        face_user(&mut held_upright, Orientation::Portrait, SCREEN);
+        assert_eq!(held_upright[3].frame, alert(upright)[3].frame);
+    }
+
+    #[test]
+    fn a_window_of_the_home_screen_that_turned_already_stays_beside_one_that_did_not() {
+        let mut elements = vec![
+            el(0, APPLICATION, "SpringBoard", [0.0, 0.0, 844.0, 390.0]),
+            el(1, 0, "", [0.0, 0.0, 844.0, 390.0]),
+            el(2, BUTTON, "Icon", [400.0, 300.0, 100.0, 44.0]),
+            el(1, 0, "", [0.0, 0.0, 390.0, 844.0]),
+            // A window that does not fill the screen is listed as the one before it.
+            el(1, 0, "", [0.0, 0.0, 390.0, 50.0]),
+        ];
+        face_user(&mut elements, Orientation::LandscapeLeft, SCREEN);
+        assert_eq!(elements[2].frame, Rect { x: 400.0, y: 300.0, width: 100.0, height: 44.0 });
+        assert_eq!(elements[4].frame, Rect { x: 0.0, y: 0.0, width: 50.0, height: 390.0 });
+    }
+
+    #[test]
+    fn an_alert_with_the_same_buttons_that_asks_something_else_is_another_one() {
+        let asks = |title: &str| {
+            let button = el(3, BUTTON, "Don’t Allow", [60.0, 440.0, 130.0, 44.0]);
+            [app(), vec![el(2, ALERT, title, [50.0, 300.0, 290.0, 200.0]), button]].concat()
+        };
+        let camera = asks("“App” Would Like to Access the Camera");
+        assert!(same_alert(&camera, &asks("“App” Would Like to Access the Camera")));
+        assert!(!same_alert(&asks("“App” Would Like to Access the Microphone"), &camera));
+        assert!(!same_alert(&app(), &camera) && !same_alert(&app(), &app()));
+    }
+
+    #[test]
+    fn only_the_question_whether_to_open_a_link_is_answered_in_any_language() {
+        let german =
+            LinkPrompt { title: "In „%@“ öffnen?".into(), title_with_source: "Die App „%@“ möchte „%@“ öffnen".into(), open: "Öffnen".into() };
+        let prompts = [german, LinkPrompt::english()];
+        let answered = |title: &str, buttons: [&str; 2]| {
+            let mut elements = app();
+            elements.push(el(2, ALERT, title, [50.0, 300.0, 290.0, 200.0]));
+            elements.push(el(3, BUTTON, buttons[0], [60.0, 440.0, 130.0, 44.0]));
+            elements.push(el(3, BUTTON, buttons[1], [200.0, 440.0, 130.0, 44.0]));
+            link_button(&elements, &prompts).map(|button| button.label)
+        };
+        assert_eq!(answered("Open in “Bench”?", ["Cancel", "Open"]).as_deref(), Some("Open"));
+        assert_eq!(answered("In „Bench“ öffnen?", ["Abbrechen", "Öffnen"]).as_deref(), Some("Öffnen"));
+        assert_eq!(answered("“Safari” wants to open “Bench”", ["Cancel", "Open"]).as_deref(), Some("Open"));
+        assert_eq!(answered("“Bench” Would Like to Send You Notifications", ["Don’t Allow", "Allow"]), None);
+        assert_eq!(answered("„Bench“ möchte dir Mitteilungen senden", ["Nicht erlauben", "Erlauben"]), None);
+        assert_eq!(answered("Allow “Bench” to paste?", ["Don’t Allow Paste", "Allow Paste"]), None);
+        assert_eq!(answered("Open in “”?", ["Cancel", "Open"]), None);
+        assert_eq!(answered("Open in “Bench”?", ["Cancel", "Allow"]), None);
     }
 
     #[test]

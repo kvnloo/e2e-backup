@@ -17,6 +17,19 @@ use std::time::{Duration, Instant};
 /// How long a call that ended may still take to stop by itself, which it does at its next `check`.
 const GRACE: Duration = Duration::from_secs(1);
 
+/// Runs one change of the device, unless the call ended before it. The device counts as touched from its start, since a
+/// change that failed may have been made, but not for a refusal that says nothing was.
+pub fn change<T>(touched: &AtomicBool, call: &Call, work: impl FnOnce() -> Outcome<T>) -> Outcome<T> {
+    use DriverErrorCode::*;
+    call.check()?;
+    let earlier = touched.swap(true, SeqCst);
+    work().inspect_err(|failure| {
+        if matches!(failure.code, InvalidArgument | InvalidConfig | UnsupportedCapability | AppNotInstalled) {
+            touched.store(earlier, SeqCst);
+        }
+    })
+}
+
 type Job<S> = Box<dyn FnOnce(&mut S) + Send>;
 
 pub struct Worker<S> {
@@ -27,8 +40,15 @@ pub struct Worker<S> {
 }
 
 impl<S: 'static> Worker<S> {
-    /// Starts the thread, and builds what it owns there. `touched` is the flag that state sets.
-    pub fn start(name: String, touched: Arc<AtomicBool>, call: &Call, build: impl FnOnce(&Call) -> Outcome<S> + Send + 'static) -> Outcome<Self> {
+    /// Starts the thread, and builds what it owns there. `touched` is the flag that state sets. The thread keeps `hold`
+    /// until it ends, however long after its session that is: a call that is stuck can still act on the device.
+    pub fn start(
+        name: String,
+        touched: Arc<AtomicBool>,
+        hold: impl Send + 'static,
+        call: &Call,
+        build: impl FnOnce(&Call) -> Outcome<S> + Send + 'static,
+    ) -> Outcome<Self> {
         let (jobs, queue) = mpsc::channel::<Job<S>>();
         let (built, answer) = mpsc::sync_channel(1);
         let (end, ended) = mpsc::sync_channel(1);
@@ -47,6 +67,7 @@ impl<S: 'static> Worker<S> {
                 Ok(Err(failure)) => drop(built.send(Ok(Err(failure)))),
                 Err(panic) => drop(built.send(Err(panic))),
             }
+            drop(hold);
             let _ = end.send(());
         };
         std::thread::Builder::new().name(name).spawn(run).map_err(|error| DriverFailure::engine(format!("could not start a thread: {error}")))?;
@@ -159,7 +180,7 @@ mod tests {
 
     fn worker(touched: &Arc<AtomicBool>) -> Worker<Arc<AtomicBool>> {
         let state = touched.clone();
-        Worker::start("test".into(), touched.clone(), &call(5000), move |_| Ok(state)).unwrap_or_else(|failure| panic!("{failure}"))
+        Worker::start("test".into(), touched.clone(), (), &call(5000), move |_| Ok(state)).unwrap_or_else(|failure| panic!("{failure}"))
     }
 
     fn call(ms: u64) -> Call {
@@ -191,6 +212,60 @@ mod tests {
         assert_eq!((late.code, late.delivered), (DriverErrorCode::Timeout, false));
         release.send(()).expect("the first call still waits");
         worker.read(&call(5000), |_, _| Ok(())).expect("the thread is free again");
+    }
+
+    #[test]
+    fn a_change_counts_from_its_start_and_is_not_made_for_a_call_that_ended() {
+        let worker = worker(&Arc::default());
+        let failing = |codes: &'static [Option<DriverErrorCode>]| {
+            let work = move |touched: &mut Arc<AtomicBool>, call: &Call| {
+                codes.iter().try_for_each(|code| change(touched, call, || code.map_or(Ok(()), |code| Err(DriverFailure::new(code, "refused")))))
+            };
+            worker.act(&call(5000), work).expect_err("the last one fails").delivered
+        };
+        assert!(failing(&[Some(DriverErrorCode::EngineFailure)]), "it may have been made");
+        assert!(!failing(&[Some(DriverErrorCode::AppNotInstalled)]));
+        assert!(failing(&[None, Some(DriverErrorCode::UnsupportedCapability)]), "the first of two was made");
+
+        // A permission can be several of the simulator's, and a cancel comes between two.
+        let token = CancelToken::default();
+        let (cancelled, cancel) = (Call::new("setPermission", Duration::from_secs(5), token.clone()), token);
+        let (set, was_set) = mpsc::channel();
+        let work = move |touched: &mut Arc<AtomicBool>, call: &Call| {
+            [1, 2].into_iter().try_for_each(|service| {
+                change(touched, call, || {
+                    set.send(service).expect("the test listens");
+                    cancel.cancel();
+                    Ok(())
+                })
+            })
+        };
+        let failure = worker.act(&cancelled, work).expect_err("it was cancelled");
+        assert_eq!((failure.code, failure.delivered), (DriverErrorCode::Cancelled, true));
+        assert_eq!(was_set.iter().collect::<Vec<_>>(), [1]);
+    }
+
+    #[test]
+    fn a_stuck_call_keeps_the_device_after_its_session_and_changes_nothing_once_it_goes_on() {
+        let device = Arc::new(());
+        let mut worker = Worker::start("test".into(), Arc::default(), device.clone(), &call(5000), |_| Ok(())).unwrap_or_else(|failure| panic!("{failure}"));
+        let (found, lookup) = mpsc::channel::<()>();
+        let (removed, was_removed) = mpsc::channel::<()>();
+        let token = CancelToken::default();
+        let uninstall = Call::new("uninstallApp", Duration::from_secs(5), token.clone());
+        token.cancel();
+        let started = Call::new("uninstallApp", Duration::from_millis(20), CancelToken::default());
+        let work = move |(): &mut (), _: &Call| {
+            let _ = lookup.recv();
+            change(&AtomicBool::new(false), &uninstall, || removed.send(()).map_err(|_| DriverFailure::engine("nobody listens")))
+        };
+        assert_eq!(worker.act(&started, work).expect_err("the lookup is stuck").code, DriverErrorCode::Timeout);
+        worker.stop(Duration::ZERO);
+        assert_eq!(Arc::strong_count(&device), 2, "no other session may have the device yet");
+        found.send(()).expect("the lookup still waits");
+        worker.ended.recv_timeout(Duration::from_secs(5)).expect("the thread ends");
+        assert_eq!(Arc::strong_count(&device), 1);
+        assert!(was_removed.recv().is_err(), "the app is still there");
     }
 
     #[test]

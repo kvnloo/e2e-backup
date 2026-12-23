@@ -4,7 +4,7 @@
 //! the screen is memory this process maps, and the accessibility tree comes from the bridge that Xcode itself uses.
 
 use crate::call::Call;
-use crate::driver::{MobileBackend, OpenedSession};
+use crate::driver::{Claim, MobileBackend, OpenedSession};
 use crate::types::{DeviceInfo, DeviceSessionConfig, DoctorCheck, Outcome};
 
 #[cfg(target_os = "macos")]
@@ -44,8 +44,8 @@ impl MobileBackend for IosSim {
         worker::apart(call, move |call| session::boot(&udid, call))
     }
 
-    fn open(&self, config: &DeviceSessionConfig, call: &Call) -> Outcome<OpenedSession> {
-        session::open(&config.device_id, call)
+    fn open(&self, config: &DeviceSessionConfig, claim: &Claim, call: &Call) -> Outcome<OpenedSession> {
+        session::open(&config.device_id, claim.clone(), call)
     }
 
     fn doctor(&self, device_id: Option<&str>, call: &Call) -> Outcome<Vec<DoctorCheck>> {
@@ -69,7 +69,7 @@ impl MobileBackend for IosSim {
         elsewhere()
     }
 
-    fn open(&self, _config: &DeviceSessionConfig, _call: &Call) -> Outcome<OpenedSession> {
+    fn open(&self, _config: &DeviceSessionConfig, _claim: &Claim, _call: &Call) -> Outcome<OpenedSession> {
         elsewhere()
     }
 

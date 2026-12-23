@@ -1,7 +1,7 @@
 //! The client and the session against a runner that a test scripts.
 
 use super::client::{Client, Effect, Link, Route};
-use super::protocol::{HttpHead, http_head, reply_frame};
+use super::protocol::{HttpHead, http_head, prove, reply_frame};
 use super::session::Session;
 use super::*;
 use crate::call::CancelToken;
@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const TOKEN: &str = "0123456789abcdef";
@@ -83,7 +84,14 @@ fn serve(mut stream: TcpStream, seen: &Sender<Value>, count: &mut usize, answer:
         let mut body = vec![0; u32::from_be_bytes(first) as usize];
         stream.read_exact(&mut body).unwrap();
         let mut request: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(request.as_object_mut().unwrap().remove("token"), Some(TOKEN.into()));
+        let token = request.as_object_mut().unwrap().remove("token");
+        if request["op"] == "hello" {
+            assert_eq!(token, None);
+            let proof = json!({ "proof": prove(TOKEN, request["nonce"].as_str().unwrap()) });
+            stream.write_all(&reply_frame(true, &proof.to_string(), b"")).unwrap();
+            continue;
+        }
+        assert_eq!(token, Some(TOKEN.into()));
         let _ = seen.send(request.clone());
         let frame = match answer(&request, *count) {
             Answer::Json(value) => reply_frame(true, &value.to_string(), b""),
@@ -114,7 +122,7 @@ fn call(timeout: u64) -> Call {
 }
 
 fn ping() -> Value {
-    json!({ "protocol": 1, "scale": 3.0, "osVersion": "27.0", "name": "iPhone", "simulator": false, "fast": ["touch"] })
+    json!({ "protocol": 2, "scale": 3.0, "osVersion": "27.0", "name": "iPhone", "simulator": false, "fast": ["touch"] })
 }
 
 fn tap() -> Value {
@@ -196,7 +204,7 @@ fn http_carries_the_same_frames_one_to_a_connection() {
 fn a_runner_of_another_version_is_refused() {
     let runner = Runner::start(|_, _| {
         let mut newer = ping();
-        newer["protocol"] = 2.into();
+        newer["protocol"] = 3.into();
         Answer::Json(newer)
     });
     assert_eq!(runner.client().greet(&call(5000)).unwrap_err().code, DriverErrorCode::InvalidConfig);
@@ -222,7 +230,7 @@ fn remote(port: u16, change: impl FnOnce(&mut DeviceSessionConfig)) -> DeviceSes
 #[test]
 fn a_runner_that_already_runs_is_opened_with_no_xcode() {
     let runner = Runner::start(|_, _| Answer::Json(ping()));
-    let mut opened = IosXctest::default().open(&remote(runner.port, |_| {}), &call(5000)).unwrap();
+    let mut opened = IosXctest::default().open(&remote(runner.port, |_| {}), &Claim::on_nothing(), &call(5000)).unwrap();
     assert_eq!((opened.device.id.as_str(), opened.device.kind, opened.scale), ("cloud-phone", DeviceKind::Device, 3.0));
     let install = AppInstallParams { path: "/tmp/a.ipa".into(), bundle_id: None, reinstall: false };
     assert_eq!(opened.session.install_app(&install, &call(5000)).unwrap_err().code, DriverErrorCode::UnsupportedCapability);
@@ -230,7 +238,7 @@ fn a_runner_that_already_runs_is_opened_with_no_xcode() {
 
 #[test]
 fn a_runner_address_that_could_not_work_is_refused_before_it_is_tried() {
-    let refused = |change: fn(&mut DeviceSessionConfig)| match IosXctest::default().open(&remote(4711, change), &call(5000)) {
+    let refused = |change: fn(&mut DeviceSessionConfig)| match IosXctest::default().open(&remote(4711, change), &Claim::on_nothing(), &call(5000)) {
         Err(failure) => failure.code,
         Ok(_) => panic!("it opened"),
     };
@@ -260,11 +268,28 @@ fn fill(text: &str) -> FillParams {
 }
 
 /// A field that a tap focuses and that takes keys at its end, or after `caret` characters.
-fn typing(value: &'static str, focused: bool, caret: Option<usize>) -> Runner {
-    let (mut text, mut focused, mut caret, mut selected) = (value.to_owned(), focused, caret, false);
-    Runner::start(move |request, _| {
+fn typing(value: &str, focused: bool, caret: Option<usize>) -> Runner {
+    let row = |text: &str, focused| field(if text.is_empty() { "you@example.com" } else { text }, focused);
+    typing_into(row, value, focused, caret).0
+}
+
+/// The same for a password field, with what is really in it.
+fn typing_a_secret(value: &str, caret: Option<usize>) -> (Runner, Arc<Mutex<String>>) {
+    let row = |text: &str, focused| {
+        let shown = if text.is_empty() { "Password".to_owned() } else { "\u{2022}".repeat(text.len()) };
+        json!([2, 50, if focused { 4 } else { 0 }, 20, 100, 360, 40, "password", "", shown, "Password"])
+    };
+    typing_into(row, value, false, caret)
+}
+
+fn typing_into(row: impl Fn(&str, bool) -> Value + Send + 'static, value: &str, mut focused: bool, mut caret: Option<usize>) -> (Runner, Arc<Mutex<String>>) {
+    let content = Arc::new(Mutex::new(value.to_owned()));
+    let shared = Arc::clone(&content);
+    let mut selected = false;
+    let runner = Runner::start(move |request, _| {
+        let mut text = shared.lock().unwrap();
         match request["op"].as_str().unwrap() {
-            "snapshot" => return Answer::Json(screen("com.example.shop", vec![field(if text.is_empty() { "you@example.com" } else { &text }, focused)])),
+            "snapshot" => return Answer::Json(screen("com.example.shop", vec![row(&text, focused)])),
             "tap" => focused = true,
             "multi_tap" => selected = true,
             "type_text" => {
@@ -291,7 +316,8 @@ fn typing(value: &'static str, focused: bool, caret: Option<usize>) -> Runner {
             _ => {}
         }
         Answer::Json(Value::Null)
-    })
+    });
+    (runner, content)
 }
 
 fn value_after(runner: &Runner, session: &mut Session) -> (Option<String>, Vec<String>) {
@@ -401,4 +427,242 @@ fn a_tap_goes_where_the_element_is_once_it_holds_still() {
     };
     runner.session().tap(&TapParams { point: Point { x: 200.0, y: 720.0 }, target: Some(target) }, &call(5000)).unwrap();
     assert_eq!(runner.requests().pop().unwrap(), json!({ "op": "tap", "x": 200.0, "y": 320.0 }));
+}
+
+#[test]
+fn a_program_that_took_the_runners_port_never_sees_the_token() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (sender, heard) = channel();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut length = [0; 4];
+            stream.read_exact(&mut length).unwrap();
+            let mut all = vec![0; u32::from_be_bytes(length) as usize];
+            stream.read_exact(&mut all).unwrap();
+            stream.write_all(&reply_frame(true, r#"{"proof":"00"}"#, b"")).unwrap();
+            let _ = stream.read_to_end(&mut all);
+            sender.send(String::from_utf8(all).unwrap()).unwrap();
+        }
+    });
+    let link = Link { route: Route::Tcp { host: "127.0.0.1".into(), port }, token: TOKEN.into() };
+    let failure = Client::new(link.clone(), None).send(Effect::Act, tap(), &call(5000)).err().unwrap();
+    assert_eq!((failure.code, failure.delivered), (DriverErrorCode::InvalidConfig, false));
+    let said = heard.recv().unwrap();
+    assert!(said.contains("hello") && !said.contains(TOKEN) && !said.contains("tap"), "{said}");
+    // This machine's own runner is started again, and gets the input.
+    let runner = Runner::start(|_, _| Answer::Json(Value::Null));
+    let started = runner.link();
+    Client::new(link, Some(Box::new(move |_| Ok(started.clone())))).send(Effect::Act, tap(), &call(5000)).unwrap();
+    assert_eq!(runner.ops(), ["tap"]);
+}
+
+#[test]
+fn a_read_that_the_runner_calls_delivered_changed_nothing_and_can_be_tried_again() {
+    let runner = Runner::start(|_, _| Answer::Refuse("ENGINE_FAILURE", true));
+    let mut client = runner.client();
+    let mut refused = |effect| client.send(effect, tap(), &call(5000)).err().unwrap();
+    let (read, act) = (refused(Effect::Read), refused(Effect::Act));
+    assert_eq!((read.delivered, read.retryable), (false, true));
+    assert_eq!((act.delivered, act.retryable), (true, false));
+}
+
+#[test]
+fn input_cancelled_while_its_runner_starts_is_never_sent() {
+    let gone = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let runner = Runner::start(|_, _| Answer::Json(Value::Null));
+    let link = Link { route: Route::Tcp { host: "127.0.0.1".into(), port: gone }, token: TOKEN.into() };
+    let token = CancelToken::default();
+    let cancelled = Call::new("tap", Duration::from_secs(60), token.clone());
+    let started = runner.link();
+    let restart = move |_: &Call| {
+        token.cancel();
+        Ok(started.clone())
+    };
+    let failure = Client::new(link, Some(Box::new(restart))).send(Effect::Act, tap(), &cancelled).err().unwrap();
+    assert_eq!((failure.code, failure.delivered), (DriverErrorCode::Cancelled, false));
+    assert_eq!(runner.ops(), [""; 0]);
+}
+
+fn target(role: &str, identifier: &str, rect: Rect) -> NodeTarget {
+    NodeTarget { role: role.into(), identifier: Some(identifier.into()), label: None, rect }
+}
+
+#[test]
+fn a_tap_at_an_element_that_is_covered_or_disabled_goes_nowhere() {
+    let covered = vec![
+        json!([2, 9, 0, 0, 380, 400, 40, "submit", ""]),
+        json!([2, 7, 0, 60, 300, 280, 180, "", "Are you sure?"]),
+        json!([3, 9, 0, 70, 380, 260, 40, "", "OK"]),
+    ];
+    let disabled = vec![json!([2, 9, 1, 0, 380, 400, 40, "submit", ""])];
+    for (rows, why) in [(covered, "something covers the element"), (disabled, "the element is disabled")] {
+        let runner = Runner::start(move |_, _| Answer::Json(screen("com.example.shop", rows.clone())));
+        let submit = target("Button", "submit", Rect { x: 0.0, y: 380.0, width: 400.0, height: 40.0 });
+        let tap = TapParams { point: Point { x: 200.0, y: 400.0 }, target: Some(submit) };
+        let failure = runner.session().tap(&tap, &call(200)).unwrap_err();
+        assert_eq!((failure.code, failure.delivered), (DriverErrorCode::ElementNotActionable, false));
+        assert!(failure.message.contains(why), "{}", failure.message);
+        assert!(runner.ops().iter().all(|op| op == "snapshot"));
+    }
+}
+
+/// Two fields with no names, the first with the focus. A tap gives it to whatever `moves` says, if anything.
+fn two_fields(moves: Option<usize>) -> Runner {
+    let mut focused = 0;
+    Runner::start(move |request, _| {
+        if request["op"] == "tap" {
+            focused = moves.unwrap_or(focused);
+        }
+        if request["op"] != "snapshot" {
+            return Answer::Json(Value::Null);
+        }
+        // Everything moves up for the keyboard.
+        let top = |at: usize| if focused == 0 { 100 + 100 * at } else { 40 + 100 * at };
+        let row = |at: usize, value: &str| json!([2, 49, if focused == at { 4 } else { 0 }, 20, top(at), 360, 40, "", "", value]);
+        Answer::Json(screen("com.example.shop", vec![row(0, "old"), row(1, ""), row(2, "")]))
+    })
+}
+
+#[test]
+fn a_fill_never_types_into_the_field_that_kept_the_focus() {
+    let second = || FillParams { point: Point { x: 200.0, y: 220.0 }, ..fill("new") };
+    let ignored = two_fields(None);
+    let failure = ignored.session().fill(&second(), &call(400)).unwrap_err();
+    assert!(failure.delivered, "the tap went out");
+    assert!(!ignored.ops().contains(&"type_text".into()));
+    // The field itself, though it moved, and another one that the app hands the focus to.
+    for focused in [1, 2] {
+        let runner = two_fields(Some(focused));
+        let _ = runner.session().fill(&second(), &call(2000));
+        let typed: Vec<Value> = runner.requests().into_iter().filter(|request| request["op"] == "type_text").collect();
+        assert_eq!(typed[0]["text"], "new", "nothing of the first field's text is erased");
+    }
+}
+
+#[test]
+fn a_password_is_replaced_whole_however_long_it_is_and_wherever_the_caret_is() {
+    for (length, caret) in [(80, None), (80, Some(30)), (250, None), (5, Some(0))] {
+        let (runner, content) = typing_a_secret(&"x".repeat(length), caret);
+        let secret = FillParams { sensitive: true, ..fill("new") };
+        runner.session().fill(&secret, &call(20_000)).unwrap();
+        assert_eq!(*content.lock().unwrap(), "new", "{length} characters, the caret at {caret:?}");
+    }
+    let (runner, content) = typing_a_secret("", None);
+    runner.session().fill(&fill("new"), &call(20_000)).unwrap();
+    assert_eq!(*content.lock().unwrap(), "new");
+    assert_eq!(runner.requests().iter().filter(|request| request["op"] == "type_text").count(), 1, "an empty one is not erased");
+}
+
+#[test]
+fn a_password_that_stays_in_its_field_is_a_failure_and_nothing_is_typed_after_it() {
+    let runner = Runner::start(|request, _| match request["op"].as_str() {
+        Some("snapshot") => Answer::Json(screen("com.example.shop", vec![json!([2, 50, 4, 20, 100, 360, 40, "password", "", "\u{2022}\u{2022}"])])),
+        _ => Answer::Json(Value::Null),
+    });
+    let failure = runner.session().fill(&fill("new"), &call(300)).unwrap_err();
+    assert!(failure.delivered && !failure.message.contains("new"));
+    assert!(runner.requests().iter().all(|request| !request["text"].as_str().unwrap_or_default().contains("new")));
+}
+
+#[test]
+fn erasing_a_paragraph_is_no_secret_to_a_runner_that_would_log_one() {
+    let runner = typing("old text", false, Some(3));
+    runner.session().fill(&fill("new"), &call(5000)).unwrap();
+    let typed: Vec<Value> = runner.requests().into_iter().filter(|request| request["op"] == "type_text").collect();
+    assert_eq!(typed.iter().map(|request| &request["sensitive"]).collect::<Vec<_>>(), [&json!(false); 3]);
+}
+
+#[test]
+fn a_cancel_ends_a_long_text_after_the_part_that_is_out() {
+    let token = CancelToken::default();
+    let canceller = token.clone();
+    let runner = Runner::start(move |request, _| {
+        if request["op"] == "type_text" {
+            canceller.cancel();
+        }
+        Answer::Json(screen("com.example.shop", vec![field("", true)]))
+    });
+    let long = TypeParams { text: "word ".repeat(100), sensitive: false, key_delay_ms: None };
+    let failure = runner.session().type_text(&long, &Call::new("typeText", Duration::from_secs(60), token)).unwrap_err();
+    assert_eq!((failure.code, failure.delivered), (DriverErrorCode::Cancelled, true));
+    let typed: Vec<Value> = runner.requests().into_iter().filter(|request| request["op"] == "type_text").collect();
+    assert_eq!(typed.len(), 1);
+    // A second of keys at most.
+    assert!(typed[0]["text"].as_str().unwrap().len() as u64 <= typed[0]["rate"].as_u64().unwrap());
+}
+
+#[test]
+fn a_home_press_that_leaves_the_app_in_front_is_a_failure() {
+    let runner = Runner::start(|request, _| match request["op"].as_str() {
+        Some("foreground_app") => Answer::Json(json!({ "bundleId": "com.example.shop", "pid": 42 })),
+        _ => Answer::Json(Value::Null),
+    });
+    let failure = runner.session().home(&call(20_000)).unwrap_err();
+    assert_eq!((failure.code, failure.delivered), (DriverErrorCode::EngineFailure, true));
+}
+
+#[test]
+fn a_home_press_that_a_system_alert_swallows_is_a_failure() {
+    let runner = Runner::start(|request, _| match request["op"].as_str() {
+        Some("snapshot") if request["app"].is_null() => Answer::Json(screen("com.apple.springboard", prompt())),
+        Some("snapshot") => Answer::Json(screen("com.example.shop", vec![])),
+        Some("foreground_app") if request["app"].is_null() => Answer::Json(json!({ "bundleId": "com.apple.springboard", "pid": 1 })),
+        Some("foreground_app") => Answer::Json(json!({ "bundleId": "com.example.shop", "pid": 42 })),
+        _ => Answer::Json(Value::Null),
+    });
+    let mut session = runner.session();
+    let open = AppOpenParams { bundle_id: Some("com.example.shop".into()), url: None, relaunch: false, arguments: vec![], environment: Default::default() };
+    session.open_app(&open, &call(10_000)).unwrap();
+    let failure = session.home(&call(20_000)).unwrap_err();
+    assert_eq!((failure.code, failure.delivered), (DriverErrorCode::EngineFailure, true));
+}
+
+#[test]
+fn a_field_inside_the_one_with_the_focus_is_filled_without_a_tap() {
+    let runner = Runner::start(|request, _| match request["op"].as_str() {
+        Some("snapshot") => {
+            let fields = vec![json!([2, 49, 4, 20, 100, 360, 40, "outer", "Address"]), json!([3, 49, 0, 20, 100, 360, 40, "inner", "Address"])];
+            Answer::Json(screen("com.apple.mobilesafari", fields))
+        }
+        _ => Answer::Json(Value::Null),
+    });
+    runner.session().fill(&fill("new"), &call(20_000)).unwrap();
+    let ops = runner.ops();
+    assert!(ops.contains(&"type_text".into()) && !ops.contains(&"tap".into()), "{ops:?}");
+}
+
+#[test]
+fn an_alert_is_answered_only_once_it_is_gone_or_another_one_is_up() {
+    // iOS drops the taps on an alert that has just come up.
+    let answered = |next: Option<&'static str>, dropped: usize| {
+        let mut taps = 0;
+        let mut message = "Delete the first file?";
+        let runner = Runner::start(move |request, _| {
+            if request["op"] == "tap" {
+                taps += 1;
+                message = next.filter(|_| taps > dropped).unwrap_or(message);
+                return Answer::Json(Value::Null);
+            }
+            let rows = vec![
+                json!([2, 7, 0, 60, 300, 280, 180, "", "Shop"]),
+                json!([3, 48, 0, 70, 340, 260, 40, "", message]),
+                json!([3, 9, 0, 70, 430, 120, 40, "", "Cancel"]),
+                json!([3, 9, 0, 210, 430, 120, 40, "", "Delete"]),
+            ];
+            Answer::Json(screen("com.example.shop", rows))
+        });
+        let outcome = runner.session().alert(AlertAction::Accept, &call(20_000));
+        (outcome, runner.ops().iter().filter(|op| *op == "tap").count())
+    };
+    for dropped in [0, 1] {
+        let (outcome, taps) = answered(Some("Delete the second file?"), dropped);
+        outcome.unwrap();
+        assert_eq!(taps, dropped + 1, "the next alert is not answered too");
+    }
+    let (outcome, taps) = answered(None, 0);
+    let failure = outcome.unwrap_err();
+    assert_eq!(taps, 2);
+    assert_eq!((failure.code, failure.delivered), (DriverErrorCode::EngineFailure, true));
+    assert_eq!(failure.message, "tap: the alert stayed after a tap on \"Delete\"");
 }

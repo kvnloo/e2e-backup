@@ -151,7 +151,7 @@ impl Host for Simctl {
             // `com.apple.Preferences: 4242`
             return Ok(output.text().rsplit(": ").next().and_then(|pid| pid.trim().parse().ok()));
         }
-        if container(&self.udid, bundle_id, "app", call)?.is_none() {
+        if container(&self.udid, bundle_id, "app", call).map_err(DriverFailure::delivered)?.is_none() {
             return Err(not_installed(bundle_id, call));
         }
         Err(complain(call, &output).delivered())
@@ -168,10 +168,8 @@ impl Host for Simctl {
 
     fn install(&self, params: &AppInstallParams, call: &Call) -> Outcome<InstalledAppInfo> {
         let app = inspect(&params.path, call)?;
-        if params.reinstall {
-            self.uninstall(params.bundle_id.as_deref().unwrap_or(&app.bundle_id), call)?;
-        }
-        act(&["install", &self.udid, &params.path], call)?;
+        let old = params.bundle_id.as_deref().unwrap_or(&app.bundle_id);
+        tool::reinstall(|| Ok(params.reinstall && self.uninstall(old, call)?), || self.act(&["install", &self.udid, &params.path], call))?;
         Ok(app)
     }
 

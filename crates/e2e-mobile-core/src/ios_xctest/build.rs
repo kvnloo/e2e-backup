@@ -25,11 +25,12 @@ macro_rules! sources {
     };
 }
 
-const SOURCES: [(&str, &[u8]); 8] = sources![
+const SOURCES: [(&str, &[u8]); 9] = sources![
     "E2EMobileRunner.xcodeproj/project.pbxproj",
     "E2EMobileRunner.xcodeproj/xcshareddata/xcschemes/E2EMobileRunner.xcscheme",
     "Host/HostApp.swift",
     "Runner/Device.swift",
+    "Runner/Pending.h",
     "Runner/Private.h",
     "Runner/Private.m",
     "Runner/Runner.swift",
@@ -287,6 +288,21 @@ mod tests {
         files(&root, &root, &mut found);
         found.sort();
         assert_eq!(found, SOURCES.map(|(path, _)| path));
+    }
+
+    #[test]
+    fn an_event_that_raises_or_never_ends_holds_up_no_later_one() {
+        let own = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let program = std::env::temp_dir().join(format!("e2e-pending-{}", std::process::id()));
+        let mut clang = Command::new("/usr/bin/clang");
+        clang
+            .args(["-fobjc-arc", "-fblocks", "-Wall", "-Werror", "-Wno-unused-parameter", "-framework", "Foundation", "-I"])
+            .arg(own.join("ios-runner/Runner"));
+        let compiled = clang.arg(own.join("src/ios_xctest/pending_test.m")).arg("-o").arg(&program).output().unwrap();
+        assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+        let ran = Command::new(&program).output().unwrap();
+        let _ = std::fs::remove_file(&program);
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
     }
 
     #[test]

@@ -7,18 +7,24 @@
 
 use e2e_mobile_core::selector::SelectorChain;
 use e2e_mobile_core::types::*;
-use e2e_mobile_core::{SessionManager, Ticket};
+use e2e_mobile_core::{Owner, SessionManager, Ticket};
 use napi::bindgen_prelude::{Buffer, Object, PromiseRaw, ToNapiValue, spawn_blocking};
 use napi::{Env, Result};
 use napi_derive::napi;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::cell::RefCell;
 use std::future::Future;
 use std::sync::LazyLock;
 use std::time::Duration;
 
 static SESSIONS: LazyLock<SessionManager> = LazyLock::new(SessionManager::default);
+
+thread_local! {
+    /// The JavaScript environment of this thread: the main one's, or a worker's.
+    static OWNER: RefCell<Option<Owner>> = const { RefCell::new(None) };
+}
 
 /// Longer than any call takes, and short enough to add to a clock.
 const LONGEST_CALL_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
@@ -31,9 +37,25 @@ pub struct CallOptions {
     pub timeout_ms: f64,
 }
 
-fn begin(label: &'static str, session_id: Option<&str>, options: &CallOptions) -> Outcome<Ticket> {
+/// Who this environment's sessions are for. A worker that is terminated runs no more JavaScript, so the hook ends what it
+/// left open; on a thread of its own, since the environment waits for the hook and a device can be slow to let go.
+fn owner(env: &Env) -> Result<Owner> {
+    if let Some(owner) = OWNER.with_borrow(Clone::clone) {
+        return Ok(owner);
+    }
+    let owner = Owner::default();
+    env.add_env_cleanup_hook(owner.clone(), |owner| {
+        let _ = OWNER.try_with(RefCell::take);
+        std::thread::spawn(move || SESSIONS.retire(&owner));
+    })?;
+    OWNER.set(Some(owner.clone()));
+    Ok(owner)
+}
+
+fn begin(env: &Env, label: &'static str, session_id: Option<&str>, options: &CallOptions) -> Outcome<Ticket> {
     let timeout = Duration::from_millis(options.timeout_ms.clamp(0.0, LONGEST_CALL_MS) as u64);
-    SESSIONS.begin(label, session_id, options.request_id.as_deref(), timeout)
+    let owner = owner(env).map_err(|error| DriverFailure::engine(format!("{label}: {error}")))?;
+    Ok(SESSIONS.begin(label, session_id, options.request_id.as_deref(), timeout)?.owned_by(&owner))
 }
 
 /// Runs `work` on a blocking thread, and gives the call's id back when it is done.
@@ -64,19 +86,19 @@ fn spawn<'env, T: ToNapiValue + Send + 'static>(env: &'env Env, work: impl Futur
 /// The devices of a platform, booted or not.
 #[napi(ts_args_type = "platform: Platform, call: CallOptions", ts_return_type = "Promise<Envelope<DeviceList>>")]
 pub fn list_devices<'env>(env: &'env Env, platform: Value, call: CallOptions) -> Result<PromiseRaw<'env, Value>> {
-    spawn(env, answer(begin("listDevices", None, &call), move |ticket| SESSIONS.list_devices(read("listDevices", platform)?, ticket)))
+    spawn(env, answer(begin(env, "listDevices", None, &call), move |ticket| SESSIONS.list_devices(read("listDevices", platform)?, ticket)))
 }
 
 /// Boots a simulator or emulator, and resolves once a session can open on it. A booted one is left as it is.
 #[napi(ts_args_type = "platform: Platform, deviceId: string, call: CallOptions", ts_return_type = "Promise<Envelope<DeviceInfo>>")]
 pub fn boot_device<'env>(env: &'env Env, platform: Value, device_id: String, call: CallOptions) -> Result<PromiseRaw<'env, Value>> {
-    spawn(env, answer(begin("bootDevice", None, &call), move |ticket| SESSIONS.boot_device(read("bootDevice", platform)?, &device_id, ticket)))
+    spawn(env, answer(begin(env, "bootDevice", None, &call), move |ticket| SESSIONS.boot_device(read("bootDevice", platform)?, &device_id, ticket)))
 }
 
 /// What this machine, and the device when one is named, need before a session can open.
 #[napi(ts_args_type = "platform: Platform, deviceId: string | null, call: CallOptions", ts_return_type = "Promise<Envelope<DoctorReport>>")]
 pub fn doctor<'env>(env: &'env Env, platform: Value, device_id: Option<String>, call: CallOptions) -> Result<PromiseRaw<'env, Value>> {
-    spawn(env, answer(begin("doctor", None, &call), move |ticket| SESSIONS.doctor(read("doctor", platform)?, device_id.as_deref(), ticket)))
+    spawn(env, answer(begin(env, "doctor", None, &call), move |ticket| SESSIONS.doctor(read("doctor", platform)?, device_id.as_deref(), ticket)))
 }
 
 /// Opens a session on a booted device. One device has one session at a time, over every process on this machine.
@@ -86,13 +108,13 @@ pub fn open_session<'env>(env: &'env Env, config: Value, call: CallOptions) -> R
         let config = serde_json::from_value(config).map_err(|error| DriverFailure::invalid_config(format!("openSession: {error}")))?;
         SESSIONS.open_session(&config, ticket)
     };
-    spawn(env, answer(begin("openSession", None, &call), work))
+    spawn(env, answer(begin(env, "openSession", None, &call), work))
 }
 
 /// Cancels the session's other calls, ends it, and frees its device. The app stays as it is.
 #[napi(ts_args_type = "sessionId: string, call: CallOptions", ts_return_type = "Promise<Envelope<null>>")]
 pub fn close_session<'env>(env: &'env Env, session_id: String, call: CallOptions) -> Result<PromiseRaw<'env, Value>> {
-    spawn(env, answer(begin("closeSession", Some(&session_id), &call), move |ticket| SESSIONS.close_session(&session_id, ticket)))
+    spawn(env, answer(begin(env, "closeSession", Some(&session_id), &call), move |ticket| SESSIONS.close_session(&session_id, ticket)))
 }
 
 /// Stops the live call that was given `requestId`: it sends no input from then on and fails with `CANCELLED`, though what
@@ -150,7 +172,7 @@ impl ToNapiValue for ScreenshotAnswer {
 /// Captures the screen.
 #[napi(ts_args_type = "sessionId: string, params: ScreenshotParams, call: CallOptions", ts_return_type = "Promise<Envelope<ScreenshotImage>>")]
 pub fn screenshot<'env>(env: &'env Env, session_id: String, params: Value, call: CallOptions) -> Result<PromiseRaw<'env, ScreenshotAnswer>> {
-    let captured = blocking(begin("screenshot", Some(&session_id), &call), move |ticket| {
+    let captured = blocking(begin(env, "screenshot", Some(&session_id), &call), move |ticket| {
         let params: ScreenshotParams = read("screenshot", params)?;
         SESSIONS.run(&session_id, ticket, |session, call| session.screenshot(&params, call))
     });
@@ -175,7 +197,7 @@ macro_rules! operations {
             $(#[$meta])*
             #[napi(js_name = $js, ts_args_type = $args, ts_return_type = $answer)]
             pub fn $name<'env>(env: &'env Env, session_id: String, $($param: Value,)? call: CallOptions) -> Result<PromiseRaw<'env, Value>> {
-                spawn(env, answer(begin($js, Some(&session_id), &call), move |ticket| {
+                spawn(env, answer(begin(env, $js, Some(&session_id), &call), move |ticket| {
                     $(let $param: $type = read($js, $param)?;)?
                     SESSIONS.run(&session_id, ticket, |$session, $call| $run)
                 }))

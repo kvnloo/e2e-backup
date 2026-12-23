@@ -9,6 +9,7 @@ use std::fs::File;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::Child;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 /// The console ports an ADB server looks for emulators on. Each takes the next one too, for its adbd.
@@ -107,8 +108,9 @@ fn boot_on(server: &Server, avd: &str, port: u16, options: &[&str], call: &Call)
     })?;
     let serial = format!("emulator-{port}");
     let booted = wait_until_booted(server, &serial, Some((&mut child, &log)), call);
-    if booted.is_err() {
-        end(&mut child, port, call);
+    match booted {
+        Ok(_) => drop(reap(child)),
+        Err(_) => end(&mut child, port, call),
     }
     let _ = std::fs::remove_file(&log);
     booted
@@ -118,6 +120,11 @@ fn boot_on(server: &Server, avd: &str, port: u16, options: &[&str], call: &Call)
 fn is_headless() -> bool {
     let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     set("CI") || (cfg!(target_os = "linux") && !set("DISPLAY") && !set("WAYLAND_DISPLAY"))
+}
+
+/// Waits for an emulator to end, on a thread of its own. Without that it stays a zombie for as long as this process runs.
+fn reap(mut child: Child) -> std::io::Result<JoinHandle<()>> {
+    std::thread::Builder::new().name("e2e-emulator".into()).spawn(move || drop(child.wait()))
 }
 
 fn end(child: &mut Child, port: u16, call: &Call) {

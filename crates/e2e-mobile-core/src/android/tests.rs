@@ -1,6 +1,11 @@
-use super::adb::tests::{FakeAdb, call, packet};
+use super::adb::tests::{FakeAdb, call, packet, read_exact};
+use super::agent::tests as server;
+use super::protocol::tests::Wire;
 use super::*;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 #[test]
 fn the_kind_of_a_device_comes_from_what_it_says_it_is() {
@@ -21,4 +26,330 @@ fn a_device_that_cannot_be_asked_keeps_the_name_adb_has() {
     assert_eq!((ready.name.as_str(), ready.os_version.as_deref(), ready.booted), ("Pixel 9", Some("16"), true));
     let offline = describe(&adb.server, &listed("offline"), &call(5000));
     assert_eq!((offline.name.as_str(), offline.os_version, offline.booted), ("sdk gphone64", None, false));
+}
+
+/// The words of a system service's command.
+fn words(service: &str) -> Option<String> {
+    Some(service.strip_prefix("abb_exec:")?.replace('\0', " "))
+}
+
+/// A phone that takes every command. `service` answers one, and says whether it did; `serve` answers the server's operations.
+fn phone(
+    service: impl Fn(&str, &mut TcpStream) -> bool + Send + Sync + 'static,
+    serve: impl Fn(u8, &[u8]) -> Vec<u8> + Send + Sync + 'static,
+) -> (FakeAdb, AndroidSession) {
+    let adb = FakeAdb::new(move |asked, stream| {
+        if asked.contains("app_process") {
+            server::host_until_closed(stream);
+        } else if asked.starts_with("localabstract:") {
+            while let Some((id, operation, arguments)) = server::request(stream) {
+                let answer = if operation == Operation::Hello as u8 { server::hello() } else { serve(operation, &arguments) };
+                server::answer(stream, id, 0, false, &answer);
+            }
+        } else if service(asked, stream) {
+        } else if asked == "sync:" {
+            server::take_push(stream);
+        } else if asked.starts_with("shell") {
+            let _ = stream.write_all(&packet(3, &[0]));
+        }
+    });
+    let config = DeviceSessionConfig {
+        platform: Platform::Android,
+        device_id: "R58M123".into(),
+        backend: None,
+        coordinates: None,
+        adb_host: None,
+        adb_port: None,
+        signing_team: None,
+        bundle_prefix: None,
+        allow_provisioning_updates: None,
+        runner: None,
+    };
+    let session = AndroidSession::open(&adb.server, &config, &call(5000)).unwrap();
+    (adb, session)
+}
+
+/// A phone whose commands print what `print` says, or nothing.
+fn printing(print: impl Fn(&str) -> Option<&'static str> + Send + Sync + 'static) -> (FakeAdb, AndroidSession) {
+    let service = move |asked: &str, stream: &mut TcpStream| {
+        let Some(text) = words(asked).and_then(|words| print(&words)) else { return false };
+        stream.write_all(text.as_bytes()).is_ok()
+    };
+    phone(service, |_, _| Vec::new())
+}
+
+/// The commands that ran, as words.
+fn commands(adb: &FakeAdb) -> Vec<String> {
+    adb.services().iter().filter_map(|service| words(service)).collect()
+}
+
+/// A window of one app: its root, then buttons in it, the later over the earlier.
+fn screen(density: i32, buttons: &[(&str, [i32; 4])]) -> Vec<u8> {
+    use protocol::bits;
+    let ints = |wire: Wire, values: [i32; 4]| values.into_iter().fold(wire, Wire::int);
+    let null = 0xffff;
+    let whole = [0, 0, 1080, 2400];
+    let mut wire = ints(Wire::default(), [1080, 2400, density, 0]).int(1000).byte(0).short(1);
+    wire = ints(ints(wire.int(1).byte(1).byte(1).int(1), whole), whole).text("App").byte(1);
+    let node = |wire: Wire, bits: u32, bounds, order: u16| ints(wire.int((bits | bits::VISIBLE | bits::ENABLED) as i32), bounds).short(order);
+    wire = node(wire, 0, whole, 0).text("android.view.View").text("dev.app").short(null).short(null).short(null).short(null).short(buttons.len() as u16);
+    for (order, (text, bounds)) in buttons.iter().enumerate() {
+        wire = node(wire, bits::CLICKABLE, *bounds, order as u16).text("android.widget.Button").text("dev.app");
+        wire = wire.short(null).text(text).short(null).short(null).short(0);
+    }
+    wire.0
+}
+
+fn relaunch() -> AppOpenParams {
+    AppOpenParams { bundle_id: Some("dev.app".into()), url: None, relaunch: true, arguments: vec![], environment: Default::default() }
+}
+
+#[test]
+fn a_relaunch_that_ended_the_app_and_did_not_start_it_is_delivered() {
+    let (adb, mut session) = printing(|command| match command {
+        "activity get-current-user" => Some("0"),
+        command if command.starts_with("package resolve-activity") => Some("dev.app/.Main"),
+        command if command.starts_with("activity start-activity") => Some("Error: Activity not started"),
+        _ => None,
+    });
+    let failure = session.open_app(&relaunch(), &call(5000)).unwrap_err();
+    assert_eq!((failure.code, failure.delivered), (DriverErrorCode::EngineFailure, true));
+    assert!(commands(&adb).contains(&"activity force-stop dev.app".into()));
+    let bring_back = AppOpenParams { relaunch: false, ..relaunch() };
+    assert!(!session.open_app(&bring_back, &call(5000)).unwrap_err().delivered, "nothing was ended");
+}
+
+#[test]
+fn a_reinstall_that_removed_the_app_and_failed_is_delivered() {
+    let apk = std::env::temp_dir().join(format!("e2e-reinstall-{}.apk", std::process::id()));
+    std::fs::write(&apk, b"apk").unwrap();
+    for there in [true, false] {
+        let service = move |asked: &str, stream: &mut TcpStream| {
+            let Some(command) = words(asked) else { return false };
+            let answer = match command.as_str() {
+                command if command.starts_with("package path") && there => "package:/data/app/base.apk",
+                command if command.starts_with("package uninstall") => "Success",
+                command if command.starts_with("package install") => {
+                    read_exact(stream, 3);
+                    "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"
+                }
+                _ => return false,
+            };
+            stream.write_all(answer.as_bytes()).is_ok()
+        };
+        let (_adb, mut session) = phone(service, |_, _| Vec::new());
+        let install = AppInstallParams { path: apk.to_string_lossy().into_owned(), bundle_id: Some("dev.app".into()), reinstall: true };
+        let failure = session.install_app(&install, &call(5000)).unwrap_err();
+        assert!(failure.message.contains("INSUFFICIENT_STORAGE"), "{}", failure.message);
+        assert_eq!(failure.delivered, there);
+    }
+    std::fs::remove_file(&apk).unwrap();
+}
+
+#[test]
+fn a_tap_at_a_covered_element_waits_until_it_is_uncovered() {
+    let covered = Arc::new(AtomicBool::new(true));
+    let (touches, over) = (Arc::new(AtomicUsize::new(0)), covered.clone());
+    let touched = touches.clone();
+    let submit = ("Submit", [0, 1000, 1080, 1100]);
+    let (_adb, mut session) = phone(
+        |_, _| false,
+        move |operation, _| match operation {
+            _ if operation == Operation::Tree as u8 && over.load(Ordering::SeqCst) => screen(420, &[submit, ("OK", [0, 900, 1080, 1200])]),
+            _ if operation == Operation::Tree as u8 => screen(420, &[submit]),
+            _ if operation == Operation::Settle as u8 => Wire::default().byte(1).int(1).0,
+            _ if operation == Operation::Touch as u8 => {
+                touched.fetch_add(1, Ordering::SeqCst);
+                Vec::new()
+            }
+            _ => Vec::new(),
+        },
+    );
+    let tree = session.agent.tree(None, None, &call(5000)).unwrap();
+    let nodes = tree::nodes(&tree, &session.geometry);
+    let node = nodes.iter().find(|node| node.label.as_deref() == Some("Submit") || node.value.as_deref() == Some("Submit")).unwrap();
+    let target = NodeTarget { role: node.role.clone(), identifier: node.identifier.clone(), label: node.label.clone(), rect: node.rect };
+    let tap = TapParams { point: node.rect.center(), target: Some(target) };
+    let failure = session.tap(&tap, &call(200)).unwrap_err();
+    assert_eq!((failure.code, failure.delivered), (DriverErrorCode::ElementNotActionable, false));
+    assert!(failure.message.contains("something covers the element"), "{}", failure.message);
+    assert_eq!(touches.load(Ordering::SeqCst), 0);
+    covered.store(false, Ordering::SeqCst);
+    session.tap(&tap, &call(5000)).unwrap();
+    assert_eq!(touches.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_point_after_a_fold_is_measured_on_the_display_that_came_on() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let (_adb, mut session) = phone(
+        |_, _| false,
+        move |operation, arguments| {
+            log.lock().unwrap().push((operation, arguments.to_vec()));
+            if operation == Operation::Tree as u8 { screen(320, &[]) } else { Vec::new() }
+        },
+    );
+    let tap = TapParams { point: Point { x: 100.0, y: 200.0 }, target: None };
+    session.tap(&tap, &call(5000)).unwrap();
+    session.display_switched = true;
+    session.tap(&tap, &call(5000)).unwrap();
+    session.tap(&tap, &call(5000)).unwrap();
+    let seen = seen.lock().unwrap();
+    let touches: Vec<[f32; 2]> = seen
+        .iter()
+        .filter(|(operation, _)| *operation == Operation::Touch as u8)
+        .map(|(_, arguments)| [0, 4].map(|at| f32::from_be_bytes(arguments[at..at + 4].try_into().unwrap())))
+        .collect();
+    assert_eq!(touches, [[262.5, 525.0], [200.0, 400.0], [200.0, 400.0]]);
+    assert_eq!(seen.iter().filter(|(operation, _)| *operation == Operation::Tree as u8).count(), 1, "one look at the new display does");
+}
+
+#[test]
+fn only_the_first_slice_of_a_wait_starts_to_look_anew() {
+    let anew = Arc::new(Mutex::new(Vec::new()));
+    let log = anew.clone();
+    let (_adb, mut session) = phone(
+        |_, _| false,
+        move |_, arguments| {
+            let mut log = log.lock().unwrap();
+            log.push(*arguments.last().unwrap());
+            Wire::default().byte((log.len() % 3 == 0).into()).int(1).0
+        },
+    );
+    let params = SettleParams { quiet_ms: 100, timeout_ms: 60_000 };
+    for _ in 0..2 {
+        assert_eq!(session.settle(&params, &call(5000)).unwrap().frames, 3);
+    }
+    assert_eq!(*anew.lock().unwrap(), [1, 0, 0, 1, 0, 0]);
+}
+
+#[test]
+fn a_denied_permission_is_denied_for_good_and_a_reset_one_may_be_asked_for() {
+    let (adb, mut session) = phone(
+        |_, _| false,
+        |operation, _| if operation == Operation::Permissions as u8 { Wire::default().int(1).text("android.permission.CAMERA").0 } else { Vec::new() },
+    );
+    let mut flags = |state| {
+        session.set_permission(&PermissionParams { bundle_id: "dev.app".into(), permission: Permission::Camera, state }, &call(5000)).unwrap();
+        commands(&adb).pop().unwrap()
+    };
+    assert_eq!(flags(PermissionState::Deny), "package set-permission-flags --user 0 dev.app android.permission.CAMERA user-set user-fixed");
+    assert_eq!(flags(PermissionState::Reset), "package clear-permission-flags --user 0 dev.app android.permission.CAMERA user-set user-fixed");
+    assert_eq!(flags(PermissionState::Grant), "package grant --user 0 dev.app android.permission.CAMERA");
+}
+
+#[test]
+fn a_place_that_could_not_be_set_up_is_taken_back_whole() {
+    let (adb, mut session) = printing(|command| (command == "location providers add-test-provider network").then_some("Exception: no provider"));
+    let failure = session.place_by_provider(1.0, 2.0, &call(5000)).unwrap_err();
+    assert!(failure.delivered);
+    let commands = commands(&adb);
+    let taken_back = commands.iter().position(|command| command.starts_with("location providers remove-test-provider")).unwrap();
+    assert_eq!(
+        commands[taken_back..],
+        [
+            "location providers remove-test-provider gps",
+            "location providers remove-test-provider network",
+            "appops set com.android.shell android:mock_location default"
+        ]
+    );
+    assert!(session.stand_in.left() == (false, &[][..]));
+}
+
+#[test]
+fn a_part_of_a_place_that_stays_is_taken_back_the_next_time() {
+    let stuck = Arc::new(AtomicBool::new(true));
+    let stays = stuck.clone();
+    let (adb, mut session) = printing(move |command| match command {
+        "location providers add-test-provider network" => Some("Exception: no provider"),
+        "location providers remove-test-provider gps" if stays.load(Ordering::SeqCst) => Some("Exception: busy"),
+        _ => None,
+    });
+    session.place_by_provider(1.0, 2.0, &call(5000)).unwrap_err();
+    assert_eq!(session.stand_in.left(), (false, &["gps"][..]), "the rest is taken back all the same");
+    stuck.store(false, Ordering::SeqCst);
+    let before = commands(&adb).len();
+    session.forget_place(&call(5000)).unwrap();
+    assert_eq!(commands(&adb)[before..], ["location providers remove-test-provider gps", "location set-location-enabled false"]);
+}
+
+fn video(name: &str, show_touches: bool) -> VideoStartParams {
+    let path = std::env::temp_dir().join(format!("e2e-video-{name}-{}.mp4", std::process::id()));
+    VideoStartParams { path: path.to_string_lossy().into_owned(), show_touches }
+}
+
+/// A recorder that ends at once when it is interrupted, and leaves a file with no index.
+fn recorder(asked: &str, stream: &mut TcpStream, interrupted: &AtomicBool) -> bool {
+    if asked.contains("exec screenrecord") {
+        interrupted.store(false, Ordering::SeqCst);
+        let _ = stream.write_all(&packet(1, b"e2e-pid=42\n"));
+        while !interrupted.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        return stream.write_all(&packet(3, &[0])).is_ok();
+    }
+    if asked.contains("kill -INT 42") {
+        interrupted.store(true, Ordering::SeqCst);
+        return false;
+    }
+    let mut kind = [0; 4];
+    if asked != "sync:" || stream.peek(&mut kind).is_err() || &kind == b"SEND" {
+        return false;
+    }
+    let mut header = [0; 8];
+    while stream.read_exact(&mut header).is_ok() {
+        read_exact(stream, u32::from_le_bytes(header[4..].try_into().unwrap()) as usize);
+        let answer = match &header[..4] {
+            b"STAT" => [&b"STAT"[..], &0o100_644u32.to_le_bytes(), &5u32.to_le_bytes(), &[0; 4]].concat(),
+            _ => b"DATA\x08\0\0\0\0\0\0\x08ftypDONE\0\0\0\0".to_vec(),
+        };
+        let _ = stream.write_all(&answer);
+    }
+    true
+}
+
+#[test]
+fn a_recording_with_no_index_fails_once_and_the_next_one_starts() {
+    let interrupted = AtomicBool::new(false);
+    let service = move |asked: &str, stream: &mut TcpStream| {
+        if words(asked).as_deref() == Some("settings get system show_touches") {
+            return stream.write_all(b"0").is_ok();
+        }
+        recorder(asked, stream, &interrupted)
+    };
+    let (adb, mut session) = phone(service, |_, _| Vec::new());
+    let params = video("no-index", true);
+    session.start_video(&params, &call(5000)).unwrap();
+    let failure = session.stop_video(&call(5000)).unwrap_err();
+    assert!(failure.message.contains("no index"), "{}", failure.message);
+    assert_eq!(commands(&adb).last().unwrap(), "settings put system show_touches 0");
+    assert_eq!(session.stop_video(&call(5000)).unwrap_err().code, DriverErrorCode::InvalidArgument, "it is over");
+    session.start_video(&params, &call(5000)).unwrap();
+    drop(session);
+    let _ = std::fs::remove_file(&params.path);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_touch_setting_comes_back_although_the_answer_to_its_change_was_lost() {
+    let failures = AtomicUsize::new(0);
+    let service = move |asked: &str, stream: &mut TcpStream| match words(asked).as_deref() {
+        Some("settings get system show_touches") => stream.write_all(b"null").is_ok(),
+        Some("settings put system show_touches 1") => {
+            adb::tests::reset(stream);
+            true
+        }
+        // The first try to put it back fails too.
+        Some("settings delete system show_touches") if failures.fetch_add(1, Ordering::SeqCst) == 0 => {
+            adb::tests::reset(stream);
+            true
+        }
+        _ => false,
+    };
+    let (adb, mut session) = phone(service, |_, _| Vec::new());
+    assert!(session.start_video(&video("touches", true), &call(5000)).unwrap_err().delivered);
+    drop(session);
+    let restored = commands(&adb).into_iter().filter(|command| command == "settings delete system show_touches").count();
+    assert_eq!(restored, 2, "the end of the session tries again");
 }

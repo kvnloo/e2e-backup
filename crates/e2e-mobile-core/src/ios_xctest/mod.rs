@@ -28,7 +28,7 @@ mod tool;
 mod usbmuxd;
 
 use crate::call::Call;
-use crate::driver::{MobileBackend, OpenedSession};
+use crate::driver::{Claim, MobileBackend, OpenedSession};
 use crate::types::*;
 use client::{Greeting, Link, Route};
 use session::Session;
@@ -94,7 +94,7 @@ impl MobileBackend for IosXctest {
         phone.obstacle().map_or(Ok(phone.info()), Err)
     }
 
-    fn open(&self, config: &DeviceSessionConfig, call: &Call) -> Outcome<OpenedSession> {
+    fn open(&self, config: &DeviceSessionConfig, _claim: &Claim, call: &Call) -> Outcome<OpenedSession> {
         if let Some(endpoint) = &config.runner {
             return open_remote(config, endpoint, call);
         }
@@ -126,7 +126,7 @@ impl MobileBackend for IosXctest {
         needs_mac()
     }
 
-    fn open(&self, config: &DeviceSessionConfig, call: &Call) -> Outcome<OpenedSession> {
+    fn open(&self, config: &DeviceSessionConfig, _claim: &Claim, call: &Call) -> Outcome<OpenedSession> {
         match &config.runner {
             Some(endpoint) => open_remote(config, endpoint, call),
             None => needs_mac(),

@@ -4,7 +4,7 @@ use super::AndroidSession;
 use super::protocol::{Arguments, Operation, Reader, Refusal};
 use super::tree::{Geometry, alert_button, nodes};
 use crate::call::Call;
-use crate::settle::{BoundsTracker, Placement, in_place, wait_until_in_place};
+use crate::settle::{BoundsTracker, Placement, Reach, Seen, in_place, wait_until_in_place};
 use crate::types::*;
 use std::time::{Duration, Instant};
 
@@ -117,7 +117,7 @@ impl AndroidSession {
     /// still first: one read tells on a screen where nothing moves. On any other, boxes that agree are not enough, since a
     /// window that comes in keeps its old ones for a while, and a list that coasts its last pixel takes a tap as a stop.
     fn aim(&mut self, point: Point, target: Option<&NodeTarget>, call: &Call) -> Outcome<Point> {
-        let Some(target) = target else { return Ok(self.geometry.pixels(point)) };
+        let Some(target) = target else { return Ok(self.current_geometry(call)?.pixels(point)) };
         let (seen, quiet) = self.place_of(target, call)?;
         let viewport = self.geometry.viewport();
         if quiet && let Placement::Still(rect) = BoundsTracker::new(viewport).observe(seen, Instant::now(), true) {
@@ -126,17 +126,17 @@ impl AndroidSession {
         loop {
             let held = wait_until_in_place(viewport, call, || Ok(self.place_of(target, call)?.0))?;
             self.wait_still(&STOPS_DRAWING, call)?;
-            if self.place_of(target, call)?.0.is_some_and(|now| in_place(&held, &now)) {
+            if self.place_of(target, call)?.0.is_some_and(|now| now.reach == Reach::Open && in_place(&held, &now.rect)) {
                 return Ok(self.geometry.pixels(held.center()));
             }
         }
     }
 
-    /// The target's box, and whether nothing on the screen moves.
-    fn place_of(&mut self, target: &NodeTarget, call: &Call) -> Outcome<(Option<Rect>, bool)> {
+    /// The target's box and whether a tap there reaches it, and whether nothing on the screen moves.
+    fn place_of(&mut self, target: &NodeTarget, call: &Call) -> Outcome<(Option<Seen>, bool)> {
         let tree = self.read_tree(call)?;
         let quiet = tree.quiet_ms.is_some_and(|quiet| Duration::from_millis(quiet.into()) >= STILL) && self.changed_at.elapsed() >= STILL;
-        Ok((target.find(&nodes(&tree, &self.geometry)).map(|node| node.rect), quiet))
+        Ok((target.find(&nodes(&tree, &self.geometry)).map(Seen::from), quiet))
     }
 
     fn touch(&mut self, at: Point, count: u32, interval_ms: u32, hold_ms: u32, call: &Call) -> Outcome<()> {
@@ -160,7 +160,7 @@ impl AndroidSession {
     }
 
     pub(super) fn hover_at(&mut self, point: Point, call: &Call) -> Outcome<()> {
-        let at = self.geometry.pixels(point);
+        let at = self.current_geometry(call)?.pixels(point);
         self.agent.request(Operation::Hover, &Arguments::default().float(at.x).float(at.y), call).map(drop)
     }
 
@@ -171,7 +171,8 @@ impl AndroidSession {
     }
 
     pub(super) fn swipe_between(&mut self, params: &SwipeParams, call: &Call) -> Outcome<()> {
-        self.move_finger(self.geometry.pixels(params.from), params.to, [0, params.duration_ms, 0], call)
+        let from = self.current_geometry(call)?.pixels(params.from);
+        self.move_finger(from, params.to, [0, params.duration_ms, 0], call)
     }
 
     pub(super) fn drag_between(&mut self, params: &DragParams, call: &Call) -> Outcome<()> {
@@ -298,8 +299,16 @@ impl AndroidSession {
 
     pub(super) fn read_tree(&mut self, call: &Call) -> Outcome<super::protocol::Tree> {
         let tree = self.agent.tree(None, None, call)?;
-        self.geometry = Geometry::new(tree.display, self.coordinates);
+        self.measure(tree.display);
         Ok(tree)
+    }
+
+    /// The geometry of the display that is on, which is read again when another one may have come on.
+    pub(super) fn current_geometry(&mut self, call: &Call) -> Outcome<Geometry> {
+        if self.display_switched {
+            self.read_tree(call)?;
+        }
+        Ok(self.geometry)
     }
 }
 

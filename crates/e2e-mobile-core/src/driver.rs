@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fs::{File, TryLockError};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -22,12 +22,30 @@ pub trait MobileBackend: Send + Sync {
     /// Boots a device and returns once a session can open on it. A booted one is left as it is.
     fn boot(&self, device_id: &str, call: &Call) -> Outcome<DeviceInfo>;
 
-    /// Connects to a booted device. The caller holds the device: no other session opens on it until this one is dropped.
-    fn open(&self, config: &DeviceSessionConfig, call: &Call) -> Outcome<OpenedSession>;
+    /// Connects to a booted device. The caller holds the device: no other session opens on it until this one is dropped. A
+    /// backend whose work can go on after that keeps a clone of `claim` for as long.
+    fn open(&self, config: &DeviceSessionConfig, claim: &Claim, call: &Call) -> Outcome<OpenedSession>;
 
     /// What this machine, and the device when one is named, lack. A problem found is a failed check; an error means the
     /// checks themselves could not run.
     fn doctor(&self, device_id: Option<&str>, call: &Call) -> Outcome<Vec<DoctorCheck>>;
+}
+
+/// The hold on a device, which is free again once every clone is gone.
+#[derive(Clone)]
+pub struct Claim {
+    _file: Arc<File>,
+    /// The ADB server that was claimed on, which is the one to connect to.
+    pub(crate) adb: Option<android::Server>,
+}
+
+#[cfg(test)]
+impl Claim {
+    /// A hold on no device.
+    pub(crate) fn on_nothing() -> Self {
+        let file = std::env::current_exe().and_then(File::open).expect("a test runs from a file");
+        Self { _file: Arc::new(file), adb: None }
+    }
 }
 
 pub struct OpenedSession {
@@ -157,10 +175,31 @@ fn backends_of(platform: Platform) -> &'static [DeviceBackend] {
 /// A call that is registered, so `SessionManager::cancel` reaches it until the ticket is dropped.
 pub struct Ticket {
     call: Call,
+    owner: Option<Owner>,
     registered: Option<(Arc<CallRegistry>, CallKey)>,
 }
 
+/// Who a session is for, such as one JavaScript thread. A session belongs to whoever opened or used it last.
+#[derive(Clone, Debug, Default)]
+pub struct Owner(Arc<AtomicBool>);
+
+impl Owner {
+    fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    fn is_gone(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
 impl Ticket {
+    /// Hands the session of the call to `owner` once the call reaches it.
+    pub fn owned_by(mut self, owner: &Owner) -> Self {
+        self.owner = Some(owner.clone());
+        self
+    }
+
     pub fn call(&self) -> &Call {
         &self.call
     }
@@ -211,14 +250,14 @@ impl SessionManager {
     pub fn begin(&self, label: &'static str, session_id: Option<&str>, request_id: Option<&str>, timeout: Duration) -> Outcome<Ticket> {
         let token = CancelToken::default();
         let call = Call::new(label, timeout, token.clone());
-        let Some(request_id) = request_id else { return Ok(Ticket { call, registered: None }) };
+        let Some(request_id) = request_id else { return Ok(Ticket { call, owner: None, registered: None }) };
         let key = (session_id.map(str::to_owned), request_id.to_owned());
         let mut calls = lock(&self.calls.0);
         if calls.contains_key(&key) {
             return Err(DriverFailure::invalid_argument(format!("{label}: a call with the id \"{request_id}\" is still running")));
         }
         calls.insert(key.clone(), token);
-        Ok(Ticket { call, registered: Some((Arc::clone(&self.calls), key)) })
+        Ok(Ticket { call, owner: None, registered: Some((Arc::clone(&self.calls), key)) })
     }
 
     /// Cancels a live call, one still waiting for its device included. False when no such call is live.
@@ -286,25 +325,44 @@ impl SessionManager {
         };
         let claim = self.claim(config)?;
         call.check()?;
-        let opened = guarded(call, || self.backends.get(backend).open(config, call)).unwrap_or_else(Err)?;
+        let opened = guarded(call, || self.backends.get(backend).open(config, &claim, call)).unwrap_or_else(Err)?;
         if call.token().is_cancelled() {
             // Its caller is gone, and would never close it.
             return Err(call.check().expect_err("a cancelled call fails its check"));
         }
         let session_id = format!("{}-{}", backend_name(backend), self.opened.fetch_add(1, Ordering::Relaxed) + 1);
         let info = SessionInfo { session_id: session_id.clone(), device: opened.device, backend, unit: opened.unit, scale: opened.scale };
-        lock(&self.sessions).insert(session_id, Arc::new(Slot::new(opened.session, claim)));
+        lock(&self.sessions).insert(session_id, Arc::new(Slot::new(opened.session, claim, ticket.owner.clone())));
+        // Its owner may have ended while it opened, and looked for its sessions before this one was there.
+        if let Some(owner) = ticket.owner.as_ref().filter(|owner| owner.is_gone()) {
+            self.retire(owner);
+            return Err(DriverFailure::new(DriverErrorCode::Cancelled, format!("{}: its caller ended", call.label())));
+        }
         Ok(info)
+    }
+
+    /// Ends every session of an owner that is gone, and cancels what still runs on them.
+    pub fn retire(&self, owner: &Owner) {
+        owner.0.store(true, Ordering::SeqCst);
+        let ended: Vec<_> = lock(&self.sessions).extract_if(|_, slot| lock(&slot.state).owner.as_ref().is_some_and(|holder| holder.is(owner))).collect();
+        for (session_id, slot) in ended {
+            self.cancel_calls_on(&session_id, None);
+            slot.abandon();
+        }
+    }
+
+    fn cancel_calls_on(&self, session_id: &str, but: Option<&CancelToken>) {
+        for (key, token) in lock(&self.calls.0).iter() {
+            if key.0.as_deref() == Some(session_id) && !but.is_some_and(|but| token.same(but)) {
+                token.cancel();
+            }
+        }
     }
 
     /// Cancels what still runs on the session, ends it, and frees its device.
     pub fn close_session(&self, session_id: &str, ticket: &Ticket) -> Outcome<()> {
         let slot = lock(&self.sessions).remove(session_id).ok_or_else(|| not_open(session_id))?;
-        for (key, token) in lock(&self.calls.0).iter() {
-            if key.0.as_deref() == Some(session_id) && !token.same(ticket.call.token()) {
-                token.cancel();
-            }
-        }
+        self.cancel_calls_on(session_id, Some(ticket.call.token()));
         let mut lease = slot.close(&ticket.call)?;
         // A session that crashed is already gone.
         let Some(session) = lease.session.as_mut() else { return Ok(()) };
@@ -316,6 +374,13 @@ impl SessionManager {
     pub fn run<T>(&self, session_id: &str, ticket: &Ticket, operation: impl FnOnce(&mut dyn MobileSession, &Call) -> Outcome<T>) -> Outcome<T> {
         let call = &ticket.call;
         let slot = lock(&self.sessions).get(session_id).cloned().ok_or_else(|| not_open(session_id))?;
+        if let Some(owner) = &ticket.owner {
+            let mut state = lock(&slot.state);
+            // `retire` marks an owner before it looks for its sessions, so a late call hands it none.
+            if !owner.is_gone() {
+                state.owner = Some(owner.clone());
+            }
+        }
         let mut lease = slot.acquire(call)?;
         let Some(session) = lease.session.as_mut() else {
             return Err(DriverFailure::engine("the session ended when the driver crashed; open a new one"));
@@ -340,12 +405,11 @@ impl SessionManager {
     }
 
     /// A lock on the device's file, which the system releases when the process ends, however it ends.
-    fn claim(&self, config: &DeviceSessionConfig) -> Outcome<File> {
+    fn claim(&self, config: &DeviceSessionConfig) -> Outcome<Claim> {
         let device = &config.device_id;
-        // Two ADB servers can each have an `emulator-5554`. The usual server is the same one whether it is named or not.
-        let host = config.adb_host.clone().filter(|host| host != "127.0.0.1" && host != "localhost");
-        let port = config.adb_port.filter(|port| *port != 5037).map(|port| port.to_string());
-        let server = [host, port].into_iter().flatten();
+        let adb = (config.platform == Platform::Android).then(|| android::Server::new(config.adb_host.as_deref(), config.adb_port));
+        // Two ADB servers can each have an `emulator-5554`.
+        let server = adb.iter().flat_map(android::Server::qualifiers);
         let name = server.chain([device.clone()]).collect::<Vec<_>>().join("_");
         let name: String = name.chars().map(|char| if char.is_ascii_alphanumeric() || matches!(char, '-' | '.') { char } else { '_' }).collect();
         let path = self.claims.join(format!("{name}.lock"));
@@ -353,7 +417,7 @@ impl SessionManager {
         std::fs::create_dir_all(&self.claims).map_err(failed)?;
         let file = File::options().create(true).truncate(false).write(true).open(&path).map_err(failed)?;
         match file.try_lock() {
-            Ok(()) => Ok(file),
+            Ok(()) => Ok(Claim { _file: Arc::new(file), adb }),
             Err(TryLockError::WouldBlock) => Err(DriverFailure::engine(format!("another session drives the device {device}"))
                 .with_hint("close that session, or give this one another device")
                 .retryable()),
@@ -413,7 +477,7 @@ fn panic_text(panic: &(dyn Any + Send)) -> &str {
 struct Slot {
     state: Mutex<SlotState>,
     freed: Condvar,
-    _claim: File,
+    _claim: Claim,
 }
 
 struct SlotState {
@@ -421,6 +485,7 @@ struct SlotState {
     session: Option<Box<dyn MobileSession>>,
     running: Option<&'static str>,
     life: Life,
+    owner: Option<Owner>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -433,8 +498,8 @@ enum Life {
 }
 
 impl Slot {
-    fn new(session: Box<dyn MobileSession>, claim: File) -> Self {
-        Self { state: Mutex::new(SlotState { session: Some(session), running: None, life: Life::Open }), freed: Condvar::new(), _claim: claim }
+    fn new(session: Box<dyn MobileSession>, claim: Claim, owner: Option<Owner>) -> Self {
+        Self { state: Mutex::new(SlotState { session: Some(session), running: None, life: Life::Open, owner }), freed: Condvar::new(), _claim: claim }
     }
 
     fn acquire(&self, call: &Call) -> Outcome<Lease<'_>> {
@@ -445,13 +510,16 @@ impl Slot {
     fn close(&self, call: &Call) -> Outcome<Lease<'_>> {
         lock(&self.state).life = Life::Closing;
         self.freed.notify_all();
-        self.wait(call, Life::Closing).inspect_err(|_| {
-            let mut state = lock(&self.state);
-            state.life = Life::Abandoned;
-            let session = state.session.take();
-            drop(state);
-            drop(session);
-        })
+        self.wait(call, Life::Closing).inspect_err(|_| self.abandon())
+    }
+
+    fn abandon(&self) {
+        let mut state = lock(&self.state);
+        state.life = Life::Abandoned;
+        let session = state.session.take();
+        drop(state);
+        self.freed.notify_all();
+        drop(session);
     }
 
     fn wait(&self, call: &Call, during: Life) -> Outcome<Lease<'_>> {

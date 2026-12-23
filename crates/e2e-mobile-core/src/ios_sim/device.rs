@@ -3,6 +3,7 @@
 //! It is the framework `simctl` calls, so every method here does what the `simctl` command of its name does, without the
 //! 100 ms and more that a new process costs.
 
+use super::hid::SendRight;
 use super::objc::*;
 use crate::call::Call;
 use crate::types::*;
@@ -155,6 +156,13 @@ impl Device {
         string_of(&*self.runtime()?, sel!(root)).map(PathBuf::from)
     }
 
+    /// What the system asks before a link leaves for another app, in every language it knows.
+    pub fn link_prompts(&self) -> Vec<LinkPrompt> {
+        let framework = self.runtime_root().map(|root| root.join("System/Library/Frameworks/CoreServices.framework"));
+        let languages = framework.and_then(|framework| std::fs::read_dir(framework).ok()).into_iter().flatten().flatten();
+        languages.filter_map(|language| plist::from_file(language.path().join("SchemeApproval.strings")).ok()).chain([LinkPrompt::english()]).collect()
+    }
+
     pub fn family(&self) -> Option<Family> {
         let kind = self.device_type()?;
         family_of(guarded(|| unsafe { msg_send![&*kind, productFamilyID] }))
@@ -249,12 +257,12 @@ impl Device {
         })
     }
 
-    /// The Mach port of a service that runs in the simulator.
-    pub fn lookup(&self, service: &str) -> Outcome<u32> {
+    /// The Mach port of a service that runs in the simulator. Each lookup adds a reference to it.
+    pub fn lookup(&self, service: &str) -> Outcome<SendRight> {
         guard("looking up a simulator service", || {
             let mut error = NIL;
             let port: u32 = unsafe { msg_send![self.object(), lookup: &*ns(service), error: &mut error] };
-            if port == 0 { Err(failure(&format!("the simulator has no {service}"), error)) } else { Ok(port) }
+            if port == 0 { Err(failure(&format!("the simulator has no {service}"), error)) } else { Ok(SendRight::new(port)) }
         })
     }
 
@@ -424,22 +432,18 @@ impl Device {
         attempt_plain!("clearing the location", self.object(), clearSimulatedLocationWithError)
     }
 
-    pub fn set_permission(&self, params: &PermissionParams) -> Outcome<()> {
-        let bundle_id = &params.bundle_id;
-        self.app(bundle_id)?;
-        for service in privacy_services(params.permission)? {
-            let service = ns(service);
-            match params.state {
-                PermissionState::Reset => {
-                    attempt!("resetting a permission", self.object(), resetPrivacyAccessForService: &*service, bundleID: &*ns(bundle_id))
-                }
-                state => {
-                    let granted = state == PermissionState::Grant;
-                    attempt!("setting a permission", self.object(), setPrivacyAccessForService: &*service, bundleID: &*ns(bundle_id), granted: granted)
-                }
-            }?;
+    /// Sets one of `privacy_services`.
+    pub fn set_privacy(&self, service: &str, bundle_id: &str, state: PermissionState) -> Outcome<()> {
+        let service = ns(service);
+        match state {
+            PermissionState::Reset => {
+                attempt!("resetting a permission", self.object(), resetPrivacyAccessForService: &*service, bundleID: &*ns(bundle_id))
+            }
+            state => {
+                let granted = state == PermissionState::Grant;
+                attempt!("setting a permission", self.object(), setPrivacyAccessForService: &*service, bundleID: &*ns(bundle_id), granted: granted)
+            }
         }
-        Ok(())
     }
 
     pub fn reset_keychain(&self) -> Outcome<()> {
@@ -561,7 +565,7 @@ impl Device {
     /// Turns the device, as Simulator's Device > Rotate does: a Purple event to SpringBoard's workspace port.
     pub fn rotate(&self, to: Orientation) -> Outcome<()> {
         let port = self.lookup("PurpleWorkspacePort")?;
-        super::hid::send_mach(&mut rotation_message(port, to), ROTATION_SIZE)
+        super::hid::send_mach(&mut rotation_message(port.name(), to), ROTATION_SIZE)
     }
 }
 
@@ -630,6 +634,23 @@ fn app(bundle_id: &str, info: &Dict) -> App {
     }
 }
 
+/// The texts of one language for the question whether to open a link, in which `%@` is the name of an app.
+#[derive(serde::Deserialize)]
+pub struct LinkPrompt {
+    #[serde(rename = "SCHEME_APPROVAL_PROMPT_TITLE_NO_SOURCE")]
+    pub title: String,
+    #[serde(rename = "SCHEME_APPROVAL_PROMPT_TITLE")]
+    pub title_with_source: String,
+    #[serde(rename = "SCHEME_APPROVAL_OPEN_BUTTON")]
+    pub open: String,
+}
+
+impl LinkPrompt {
+    pub fn english() -> Self {
+        Self { title: "Open in “%@”?".into(), title_with_source: "“%@” wants to open “%@”".into(), open: "Open".into() }
+    }
+}
+
 /// `AppleLanguages` and `AppleLocale`, each as the property list text `defaults` reads and writes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LocaleSetting {
@@ -662,7 +683,7 @@ impl LocaleSetting {
 }
 
 /// The names CoreSimulator knows a permission by. `simctl`'s short ones are refused.
-fn privacy_services(permission: Permission) -> Outcome<&'static [&'static str]> {
+pub fn privacy_services(permission: Permission) -> Outcome<&'static [&'static str]> {
     const ALL: [&str; 12] = [
         "kTCCServiceCamera",
         "kTCCServiceMicrophone",

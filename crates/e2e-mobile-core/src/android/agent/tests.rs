@@ -3,21 +3,23 @@ use super::super::protocol::tests::Wire;
 use super::*;
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::channel;
 
-fn hello() -> Vec<u8> {
+pub fn hello() -> Vec<u8> {
     let texts = ["16", "Pixel", "emulator", "osk", "en-US", "app_process"];
     let wire = texts.into_iter().fold(Wire::default().int(36), Wire::text);
     [1080, 2400, 420, 0].into_iter().fold(wire, Wire::int).0
 }
 
-fn answer(stream: &mut TcpStream, id: u32, status: u8, delivered: bool, body: &[u8]) {
+pub fn answer(stream: &mut TcpStream, id: u32, status: u8, delivered: bool, body: &[u8]) {
     let frame = [&(body.len() as u32 + 6).to_be_bytes()[..], &id.to_be_bytes(), &[status, delivered.into()], body].concat();
     let _ = stream.write_all(&frame);
 }
 
 /// Reads one request: its id, its operation, and its arguments.
-fn request(stream: &mut TcpStream) -> Option<(u32, u8, Vec<u8>)> {
+pub fn request(stream: &mut TcpStream) -> Option<(u32, u8, Vec<u8>)> {
     let mut length = [0; 4];
     stream.read_exact(&mut length).ok()?;
     let frame = read_exact(stream, u32::from_be_bytes(length) as usize);
@@ -25,7 +27,7 @@ fn request(stream: &mut TcpStream) -> Option<(u32, u8, Vec<u8>)> {
 }
 
 /// Takes a pushed file and says `OKAY`.
-fn take_push(stream: &mut TcpStream) {
+pub fn take_push(stream: &mut TcpStream) {
     loop {
         let header = read_exact(stream, 8);
         if &header[..4] == b"DONE" {
@@ -36,7 +38,7 @@ fn take_push(stream: &mut TcpStream) {
     }
 }
 
-fn host_until_closed(stream: &mut TcpStream) {
+pub fn host_until_closed(stream: &mut TcpStream) {
     let _ = stream.write_all(&packet(1, b"INSTRUMENTATION_STATUS: e2e-ready=true\n"));
     let _ = std::io::copy(stream, &mut std::io::sink());
 }
@@ -125,18 +127,42 @@ fn a_taken_uiautomation_place_is_waited_for() {
 
 #[test]
 fn a_reply_that_comes_after_its_call_ended_answers_no_other() {
-    let adb = device(|stream, id, operation, _| {
+    let (release, released) = channel::<()>();
+    let released = Mutex::new(released);
+    let adb = device(move |stream, id, operation, _| {
         if operation == Operation::ReadClipboard as u8 {
-            // The first of these is answered only once the next request is in.
-            let (next, ..) = request(stream).unwrap();
-            answer(stream, id, 0, false, b"late");
-            answer(stream, next, 0, false, b"now");
+            released.lock().unwrap().recv().unwrap();
         }
+        answer(stream, id, 0, false, if operation == Operation::ReadClipboard as u8 { b"late" } else { b"now" });
     });
     let (mut agent, _) = Agent::start(adb.device(), &call(5000)).unwrap();
     let none = Arguments::default();
     assert_eq!(agent.request(Operation::ReadClipboard, &none, &call(60)).unwrap_err().code, DriverErrorCode::Timeout);
+    release.send(()).unwrap();
     assert_eq!(agent.request(Operation::Foreground, &none, &call(5000)).unwrap(), b"now");
+}
+
+#[test]
+fn a_gesture_whose_time_ends_behind_an_earlier_one_is_never_sent() {
+    let (release, released) = channel::<()>();
+    let (seen, gestures) = channel();
+    let released = Mutex::new(released);
+    let adb = device(move |stream, id, operation, _| {
+        seen.send(operation).unwrap();
+        if operation == Operation::Drag as u8 {
+            released.lock().unwrap().recv().unwrap();
+        }
+        answer(stream, id, 0, true, b"");
+    });
+    let (mut agent, _) = Agent::start(adb.device(), &call(5000)).unwrap();
+    let none = Arguments::default();
+    let first = agent.request(Operation::Drag, &none, &call(60)).unwrap_err();
+    let second = agent.request(Operation::Touch, &none, &call(60)).unwrap_err();
+    assert_eq!([&first, &second].map(|failure| (failure.code, failure.delivered)), [(DriverErrorCode::Timeout, true), (DriverErrorCode::Timeout, false)]);
+    release.send(()).unwrap();
+    agent.request(Operation::Key, &none, &call(5000)).unwrap();
+    assert_eq!(gestures.try_iter().collect::<Vec<_>>(), [Operation::Drag as u8, Operation::Key as u8]);
+    assert_eq!(adb.services().iter().filter(|service| service.contains("app_process")).count(), 1, "it was slow, not gone");
 }
 
 #[test]

@@ -1,5 +1,7 @@
 #import "Private.h"
 
+#import "Pending.h"
+
 const NSInteger E2EFailureDelivered = 2;
 const NSInteger E2EFailureMissing = 3;
 
@@ -40,10 +42,6 @@ const NSInteger E2EFailureMissing = 3;
 - (NSData *)data;
 @end
 
-static NSError *Failed(NSInteger code, NSString *message) {
-  return [NSError errorWithDomain:@"e2e" code:code userInfo:@{NSLocalizedDescriptionKey: message}];
-}
-
 static BOOL Has(Class class, NSArray<NSString *> *selectors) {
   for (NSString *name in selectors) {
     SEL selector = NSSelectorFromString(name);
@@ -72,79 +70,31 @@ static BOOL Has(Class class, NSArray<NSString *> *selectors) {
 }
 
 + (BOOL)catching:(NS_NOESCAPE dispatch_block_t)block error:(NSError **)error {
-  @try {
-    block();
-    return YES;
-  } @catch (NSException *exception) {
-    if (error) *error = Failed(E2EFailureDelivered, [NSString stringWithFormat:@"%@: %@", exception.name, exception.reason]);
-    return NO;
-  }
+  NSError *raised = Raised(block);
+  if (raised && error) *error = raised;
+  return raised == nil;
 }
 
 /// Runs a private call that sends nothing itself, so an exception means only that this Xcode changed it.
 static BOOL Reach(NS_NOESCAPE dispatch_block_t block, NSError **error) {
-  NSError *raised = nil;
-  if ([E2EPrivate catching:block error:&raised]) return YES;
+  NSError *raised = Raised(block);
+  if (!raised) return YES;
   if (error) *error = Failed(E2EFailureMissing, raised.localizedDescription);
   return NO;
-}
-
-static BOOL Await(double seconds, void (^ask)(void (^)(NSError *_Nullable))) {
-  dispatch_semaphore_t done = dispatch_semaphore_create(0);
-  ask(^(NSError *_) { dispatch_semaphore_signal(done); });
-  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:seconds];
-  while (dispatch_semaphore_wait(done, DISPATCH_TIME_NOW) != 0) {
-    if (deadline.timeIntervalSinceNow <= 0) return NO;
-    [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.002]];
-  }
-  return YES;
-}
-
-/// The event testmanagerd has not answered for yet, and how it ended. Only the main thread uses them, except for the end,
-/// which the group orders.
-static dispatch_group_t Outstanding;
-static NSError *OutstandingFailure;
-
-/// Waits out the previous event, since testmanagerd plays one at a time.
-static BOOL Join(NSError **error) {
-  if (!Outstanding) return YES;
-  if (dispatch_group_wait(Outstanding, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC)) != 0) {
-    if (error) *error = Failed(1, @"the previous input never finished");
-    return NO;
-  }
-  Outstanding = nil;
-  NSError *failure = OutstandingFailure;
-  OutstandingFailure = nil;
-  if (failure && error) *error = Failed(1, [@"the previous input failed: " stringByAppendingString:failure.localizedDescription]);
-  return failure == nil;
 }
 
 /// Sends an event. testmanagerd replies only once it has torn its virtual digitizer down, some 200 ms after the lift,
 /// while the app itself reports `confirmation` a frame or two after it. With a confirmation this returns on whichever
 /// comes first, and the reply is joined before the next event.
 static BOOL Send(XCSynthesizedEventRecord *record, NSString *_Nullable confirmation, NSError **error) {
-  id session = [XCUIDevice.sharedDevice eventSynthesizer];
-  dispatch_group_t group = Outstanding = dispatch_group_create();
-  dispatch_group_enter(group);
-  BOOL answered = Await([record maximumOffset] + 10, ^(void (^reply)(NSError *)) {
-    if (confirmation) [E2EPrivate catching:^{ [[XCUIDevice.sharedDevice accessibilityInterface] notifyOnNextOccurrenceOfUserTestingEvent:confirmation handler:^{ reply(nil); }]; } error:nil];
-    [session synthesizeEvent:record completion:^(BOOL sent, NSError *failure) {
-      if (!sent) OutstandingFailure = failure ?: Failed(1, @"testmanagerd gave no reason");
-      dispatch_group_leave(group);
-      reply(nil);
-    }];
-  });
-  if (!answered) {
-    if (error) *error = Failed(E2EFailureDelivered, @"the input was not confirmed in time");
-    return NO;
-  }
-  if (dispatch_group_wait(group, DISPATCH_TIME_NOW) != 0) return YES;
-  // Already answered, so a refusal belongs to this event.
-  Outstanding = nil;
-  NSError *failure = OutstandingFailure;
-  OutstandingFailure = nil;
-  if (failure && error) *error = Failed(E2EFailureDelivered, [@"the input failed: " stringByAppendingString:failure.localizedDescription]);
-  return failure == nil;
+  __block double length = 0;
+  if (!Reach(^{ length = [record maximumOffset]; }, error) || !Join(30, error)) return NO;
+  void (^confirm)(dispatch_block_t) = ^(dispatch_block_t done) {
+    [[XCUIDevice.sharedDevice accessibilityInterface] notifyOnNextOccurrenceOfUserTestingEvent:confirmation handler:done];
+  };
+  return Play(length + 10, confirmation ? confirm : nil, ^(E2EReply reply) {
+    [[XCUIDevice.sharedDevice eventSynthesizer] synthesizeEvent:record completion:reply];
+  }, error);
 }
 
 + (BOOL)touch:(const E2EStroke *)strokes count:(NSInteger)count confirm:(BOOL)confirm error:(NSError **)error {
@@ -168,7 +118,7 @@ static BOOL Send(XCSynthesizedEventRecord *record, NSString *_Nullable confirmat
       [record addPointerEventPath:path];
     }
   }, error)) return NO;
-  return Join(error) && Send(record, confirm ? @"TouchEventsCompleted" : nil, error);
+  return Send(record, confirm ? @"TouchEventsCompleted" : nil, error);
 }
 
 static BOOL SendText(void (NS_NOESCAPE ^write)(XCPointerEventPath *), NSError **error) {
@@ -179,7 +129,7 @@ static BOOL SendText(void (NS_NOESCAPE ^write)(XCPointerEventPath *), NSError **
     record = [[NSClassFromString(@"XCSynthesizedEventRecord") alloc] initWithName:@"e2e text"];
     [record addPointerEventPath:path];
   }, error)) return NO;
-  return Join(error) && Send(record, nil, error);
+  return Send(record, nil, error);
 }
 
 + (BOOL)type:(NSString *)text rate:(NSUInteger)rate error:(NSError **)error {

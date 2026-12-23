@@ -28,6 +28,25 @@ unsafe extern "C" {
     fn IOSurfaceGetPixelFormat(surface: *const c_void) -> u32;
 }
 
+/// A surface that may be read until this is dropped, by a panic too.
+struct Locked(*const c_void);
+
+impl Locked {
+    const READ_ONLY: u32 = 1;
+
+    /// # Safety
+    /// `surface` is an IOSurface, and outlives this.
+    unsafe fn new(surface: *const c_void) -> Option<Self> {
+        (unsafe { IOSurfaceLock(surface, Self::READ_ONLY, std::ptr::null_mut()) } == 0).then_some(Self(surface))
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        unsafe { IOSurfaceUnlock(self.0, Self::READ_ONLY, std::ptr::null_mut()) };
+    }
+}
+
 /// CoreSimulator's proxies send a block over XPC and refuse one that does not name its types, as Rust's do not.
 struct RectsBlock;
 // SAFETY: the encoding is that of a block that takes one object and answers nothing.
@@ -80,7 +99,6 @@ impl Screen {
     }
 
     fn pixels<T>(&self, read: impl FnOnce(Pixels<'_>) -> Outcome<T>) -> Outcome<T> {
-        const READ_ONLY: u32 = 1;
         guard("reading the screen", || {
             let surface: Option<Id> = unsafe { msg_send![&*self.display.0, framebufferSurface] };
             let surface = surface.ok_or_else(|| DriverFailure::engine("the simulator's screen has no picture").retryable())?;
@@ -90,19 +108,15 @@ impl Screen {
                 if format != u32::from_be_bytes(*b"BGRA") {
                     return Err(DriverFailure::engine(format!("the simulator's screen has pixels of an unknown format, {format:#x}")));
                 }
-                if IOSurfaceLock(surface, READ_ONLY, std::ptr::null_mut()) != 0 {
-                    return Err(DriverFailure::engine("the simulator's screen could not be locked").retryable());
-                }
+                let _locked = Locked::new(surface).ok_or_else(|| DriverFailure::engine("the simulator's screen could not be locked").retryable())?;
                 let (width, height, stride) = (IOSurfaceGetWidth(surface), IOSurfaceGetHeight(surface), IOSurfaceGetBytesPerRow(surface));
                 let base = IOSurfaceGetBaseAddress(surface);
-                let answer = if base.is_null() || stride < width * 4 {
+                if base.is_null() || stride < width * 4 {
                     Err(DriverFailure::engine("the simulator's screen could not be read").retryable())
                 } else {
                     let data = std::slice::from_raw_parts(base, stride * height);
                     read(Pixels { data, width, height, stride, order: PixelOrder::Bgra })
-                };
-                IOSurfaceUnlock(surface, READ_ONLY, std::ptr::null_mut());
-                answer
+                }
             }
         })
     }
@@ -334,6 +348,30 @@ mod jpeg {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2::class;
+    use objc2_foundation::{NSDictionary, NSString};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    #[test]
+    fn a_panic_while_the_screen_is_read_leaves_it_unlocked() {
+        let keys = ["IOSurfaceWidth", "IOSurfaceHeight", "IOSurfaceBytesPerElement"].map(NSString::from_str);
+        let sizes = [8, 8, 4].map(NSNumber::new_i32);
+        let properties = NSDictionary::from_retained_objects(&keys.each_ref().map(|key| &**key), &sizes);
+        let surface: Id = unsafe {
+            let made: objc2::rc::Allocated<AnyObject> = msg_send![class!(IOSurface), alloc];
+            msg_send![made, initWithProperties: &*properties]
+        };
+        let surface = raw(&surface);
+        let read = catch_unwind(AssertUnwindSafe(|| {
+            let _locked = unsafe { Locked::new(surface) }.expect("nothing else holds it");
+            panic!("a bug in what reads it");
+        }));
+        assert!(read.is_err());
+        let unlock = || unsafe { IOSurfaceUnlock(surface, Locked::READ_ONLY, std::ptr::null_mut()) };
+        assert_ne!(unlock(), 0, "there is no lock left to give back");
+        std::mem::forget(unsafe { Locked::new(surface) });
+        assert_eq!(unlock(), 0, "one that is still held can be");
+    }
 
     /// Two wide and three high, each pixel's blue its number: 0 1 / 2 3 / 4 5.
     fn frame() -> Frame {

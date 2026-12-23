@@ -60,6 +60,12 @@ pub fn act(command: &mut Command, call: &Call) -> Outcome<Output> {
     run(command, call).map_err(DriverFailure::delivered)
 }
 
+/// Installs an app after `remove` took the old one away. Once that one is gone, a failure has changed the device.
+pub fn reinstall<T>(remove: impl FnOnce() -> Outcome<bool>, install: impl FnOnce() -> Outcome<T>) -> Outcome<T> {
+    let removed = remove()?;
+    install().map_err(|failure| if removed { failure.delivered() } else { failure })
+}
+
 fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
     std::thread::spawn(move || {
         let mut read = Vec::new();
@@ -118,6 +124,15 @@ mod tests {
     use super::*;
     use crate::call::CancelToken;
     use crate::types::DriverErrorCode;
+
+    #[test]
+    fn a_failed_install_is_delivered_once_the_old_app_is_gone() {
+        let failed = || Err::<(), _>(DriverFailure::engine("no space").retryable());
+        let gone = reinstall(|| Ok(true), failed).unwrap_err();
+        assert_eq!((gone.delivered, gone.retryable), (true, false));
+        assert!(!reinstall(|| Ok(false), failed).unwrap_err().delivered, "there was no app to remove");
+        assert!(reinstall(|| Err(DriverFailure::engine("busy")), || -> Outcome<()> { panic!("nothing was removed") }).is_err());
+    }
 
     #[test]
     fn a_tool_that_outlives_the_call_is_ended_with_its_children() {

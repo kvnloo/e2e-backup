@@ -4,7 +4,7 @@
 //! a millisecond. A blinking caret or a spinner never stops, so a change that small does not count as motion.
 
 use crate::call::Call;
-use crate::types::{DriverErrorCode, DriverFailure, Outcome, Rect, SettleParams, SettleResult, ViewportSize};
+use crate::types::{DriverErrorCode, DriverFailure, Outcome, RawNode, Rect, SettleParams, SettleResult, ViewportSize};
 use jpeg_decoder::{Decoder, PixelFormat as JpegFormat};
 use std::time::{Duration, Instant};
 
@@ -190,7 +190,35 @@ pub enum Placement {
     Moving,
     /// It holds still, but its center is off the screen or it has no size, so no tap reaches it.
     OutOfReach(Rect),
+    /// It holds still, but it is disabled, or a tap at its center reaches something else.
+    Blocked(Rect, Reach),
     Still(Rect),
+}
+
+/// Whether a tap at an element's center would act on that element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    Open,
+    Disabled,
+    Covered,
+}
+
+/// One read of an element: where it is, and whether a tap there is one on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seen {
+    pub rect: Rect,
+    pub reach: Reach,
+}
+
+impl From<&RawNode> for Seen {
+    fn from(node: &RawNode) -> Self {
+        let reach = match node {
+            RawNode { enabled: false, .. } => Reach::Disabled,
+            RawNode { hittable: false, .. } => Reach::Covered,
+            _ => Reach::Open,
+        };
+        Self { rect: node.rect, reach }
+    }
 }
 
 /// Decides whether an element holds still, from repeated reads of its bounds. A tree can list a control while it still
@@ -208,8 +236,8 @@ impl BoundsTracker {
 
     /// Takes the next read. Bounds are still once two reads `BOUNDS_GAP` apart agree, or after one read of a screen that
     /// `screen_still` says has settled. Pass `None` when the element was not there.
-    pub fn observe(&mut self, rect: Option<Rect>, at: Instant, screen_still: bool) -> Placement {
-        let Some(rect) = rect else {
+    pub fn observe(&mut self, seen: Option<Seen>, at: Instant, screen_still: bool) -> Placement {
+        let Some(Seen { rect, reach }) = seen else {
             self.first = None;
             return Placement::Moving;
         };
@@ -223,7 +251,11 @@ impl BoundsTracker {
         if !screen_still && at.saturating_duration_since(since) < BOUNDS_GAP {
             return Placement::Moving;
         }
-        if rect.is_empty() || !self.viewport.contains(rect.center()) { Placement::OutOfReach(rect) } else { Placement::Still(rect) }
+        match reach {
+            _ if rect.is_empty() || !self.viewport.contains(rect.center()) => Placement::OutOfReach(rect),
+            Reach::Open => Placement::Still(rect),
+            blocked => Placement::Blocked(rect, blocked),
+        }
     }
 }
 
@@ -233,23 +265,30 @@ pub fn in_place(a: &Rect, b: &Rect) -> bool {
 }
 
 /// Reads an element's bounds until they hold still, and answers where a tap reaches it. One that never holds still, or
-/// holds still out of reach, is `ELEMENT_NOT_ACTIONABLE` when the call runs out of time; one that is not there is
-/// `ELEMENT_NOT_FOUND`.
-pub fn wait_until_in_place(viewport: ViewportSize, call: &Call, mut read: impl FnMut() -> Outcome<Option<Rect>>) -> Outcome<Rect> {
+/// holds still out of reach, disabled, or covered, is `ELEMENT_NOT_ACTIONABLE` when the call runs out of time; one that is
+/// not there is `ELEMENT_NOT_FOUND`.
+pub fn wait_until_in_place(viewport: ViewportSize, call: &Call, mut read: impl FnMut() -> Outcome<Option<Seen>>) -> Outcome<Rect> {
     let mut tracker = BoundsTracker::new(viewport);
     loop {
         let taken = Instant::now();
-        let rect = read()?;
-        let placement = tracker.observe(rect, taken, false);
+        let seen = read()?;
+        let placement = tracker.observe(seen, taken, false);
         if let Placement::Still(rect) = placement {
             return Ok(rect);
         }
-        call.wait(BOUNDS_GAP.saturating_sub(taken.elapsed())).map_err(|failure| match (failure.code, rect, placement) {
+        call.wait(BOUNDS_GAP.saturating_sub(taken.elapsed())).map_err(|failure| match (failure.code, seen, placement) {
             (DriverErrorCode::Timeout, None, _) => {
                 DriverFailure::new(DriverErrorCode::ElementNotFound, format!("{}: the element is gone from the screen", call.label()))
             }
             (DriverErrorCode::Timeout, _, Placement::OutOfReach(_)) => {
                 DriverFailure::new(DriverErrorCode::ElementNotActionable, format!("{}: the element is off the screen", call.label()))
+            }
+            (DriverErrorCode::Timeout, _, Placement::Blocked(_, Reach::Disabled)) => {
+                DriverFailure::new(DriverErrorCode::ElementNotActionable, format!("{}: the element is disabled", call.label()))
+            }
+            (DriverErrorCode::Timeout, _, Placement::Blocked(..)) => {
+                DriverFailure::new(DriverErrorCode::ElementNotActionable, format!("{}: something covers the element", call.label()))
+                    .with_hint("answer the alert or close what is over it first")
             }
             (DriverErrorCode::Timeout, ..) => {
                 DriverFailure::new(DriverErrorCode::ElementNotActionable, format!("{}: the element never stopped moving", call.label()))

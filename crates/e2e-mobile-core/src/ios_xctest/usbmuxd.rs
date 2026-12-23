@@ -34,15 +34,16 @@ impl Usbmuxd {
         Self { socket: socket.as_ref().into() }
     }
 
-    fn open(&self) -> Result<UnixStream> {
+    fn open(&self, limit: Duration) -> Result<UnixStream> {
         let stream = UnixStream::connect(&self.socket)?;
-        stream.set_read_timeout(Some(ANSWER))?;
-        stream.set_write_timeout(Some(ANSWER))?;
+        let limit = Some(limit.clamp(Duration::from_millis(1), ANSWER));
+        stream.set_read_timeout(limit)?;
+        stream.set_write_timeout(limit)?;
         Ok(stream)
     }
 
-    fn list(&self) -> Result<Vec<Attached>> {
-        let answer = exchange(&mut self.open()?, "ListDevices", Dictionary::new())?;
+    fn list(&self, limit: Duration) -> Result<Vec<Attached>> {
+        let answer = exchange(&mut self.open(limit)?, "ListDevices", Dictionary::new())?;
         let read = |device: &Value| {
             let device = device.as_dictionary()?;
             let properties = device.get("Properties")?.as_dictionary()?;
@@ -55,20 +56,20 @@ impl Usbmuxd {
         Ok(answer.get("DeviceList").and_then(Value::as_array).into_iter().flatten().filter_map(read).collect())
     }
 
-    fn cabled(&self, udid: &str) -> Result<Option<Attached>> {
+    fn cabled(&self, udid: &str, limit: Duration) -> Result<Option<Attached>> {
         // Older phones have an id with no hyphen, and newer ones lose theirs here.
         let plain = |udid: &str| udid.replace('-', "").to_uppercase();
-        Ok(self.list()?.into_iter().find(|device| device.connection == "USB" && plain(&device.udid) == plain(udid)))
+        Ok(self.list(limit)?.into_iter().find(|device| device.connection == "USB" && plain(&device.udid) == plain(udid)))
     }
 
     pub fn has(&self, udid: &str) -> bool {
-        matches!(self.cabled(udid), Ok(Some(_)))
+        matches!(self.cabled(udid, ANSWER), Ok(Some(_)))
     }
 
-    /// A stream to a port of the phone, which sees it come from its own loopback.
-    pub fn connect(&self, udid: &str, port: u16) -> Result<UnixStream> {
-        let device = self.cabled(udid)?.ok_or_else(|| Error::new(ErrorKind::NotConnected, "the device is not on a cable"))?;
-        let mut stream = self.open()?;
+    /// A stream to a port of the phone, which sees it come from its own loopback. No answer may take longer than `limit`.
+    pub fn connect(&self, udid: &str, port: u16, limit: Duration) -> Result<UnixStream> {
+        let device = self.cabled(udid, limit)?.ok_or_else(|| Error::new(ErrorKind::NotConnected, "the device is not on a cable"))?;
+        let mut stream = self.open(limit)?;
         let mut request = Dictionary::new();
         request.insert("DeviceID".into(), device.id.into());
         // The two bytes of the port are in network order, inside a number that is not.
@@ -169,7 +170,7 @@ mod tests {
             let (stream, _) = echo.accept().unwrap();
             std::io::copy(&mut &stream, &mut &stream)
         });
-        let mut stream = stand_in("echo", "USB").connect("00008150-00AB12CD", port).unwrap();
+        let mut stream = stand_in("echo", "USB").connect("00008150-00AB12CD", port, ANSWER).unwrap();
         stream.write_all(b"hello").unwrap();
         let mut heard = [0; 5];
         stream.read_exact(&mut heard).unwrap();
@@ -179,11 +180,20 @@ mod tests {
     #[test]
     fn a_port_nobody_listens_on_and_a_phone_on_wifi_are_told_apart() {
         let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let refused = stand_in("closed", "USB").connect("00008150-00AB12CD", free).unwrap_err();
+        let refused = stand_in("closed", "USB").connect("00008150-00AB12CD", free, ANSWER).unwrap_err();
         assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
         let wifi = stand_in("wifi", "Network");
         assert!(!wifi.has("00008150-00AB12CD"));
-        assert_eq!(wifi.connect("00008150-00AB12CD", free).unwrap_err().kind(), ErrorKind::NotConnected);
+        assert_eq!(wifi.connect("00008150-00AB12CD", free, ANSWER).unwrap_err().kind(), ErrorKind::NotConnected);
+    }
+
+    #[test]
+    fn a_daemon_that_never_answers_takes_no_longer_than_the_call_has() {
+        let socket = std::env::temp_dir().join(format!("e2e-mux-silent-{}", std::process::id()));
+        let _ = std::fs::remove_file(&socket);
+        let _listener = UnixListener::bind(&socket).unwrap();
+        let failure = Usbmuxd::at(&socket).connect("00008150-00AB12CD", 1, Duration::from_millis(20)).unwrap_err();
+        assert!(matches!(failure.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut), "{failure}");
     }
 
     #[test]

@@ -40,7 +40,7 @@ impl MobileBackend for Fake {
         Ok(device(device_id, self.backend))
     }
 
-    fn open(&self, config: &DeviceSessionConfig, call: &Call) -> Outcome<OpenedSession> {
+    fn open(&self, config: &DeviceSessionConfig, _: &Claim, call: &Call) -> Outcome<OpenedSession> {
         if config.device_id == "slow" {
             // A backend that finishes opening although its caller left.
             let _ = call.wait(LONG);
@@ -313,6 +313,63 @@ fn an_open_whose_caller_left_leaves_no_session_behind() {
     // Taken again at once: the claim went with the session.
     let file = File::create(rig.claims.join("slow.lock"));
     assert!(file.is_err() || file.unwrap().try_lock().is_ok());
+}
+
+/// A ticket of a worker, which is one owner for all of its calls.
+fn owned(rig: &Rig, session: Option<&str>, owner: &Owner) -> Ticket {
+    rig.ticket(session).owned_by(owner)
+}
+
+#[test]
+fn an_owner_that_ends_leaves_its_devices_free_and_the_others_alone() {
+    let rig = rig();
+    let (worker, main) = (Owner::default(), Owner::default());
+    let open = |device: &str, owner| rig.manager.open_session(&config(device), &owned(&rig, None, owner)).unwrap().session_id;
+    let (mine, other) = (open("sim", &worker), open("phone", &main));
+    let held = rig.hold(&mine);
+    rig.manager.retire(&worker);
+    assert_eq!(code(held.thread.join().unwrap()), DriverErrorCode::Cancelled, "what it still ran is cancelled");
+    assert_eq!(rig.journal.read(), ["drop"]);
+    assert_eq!(code(rig.manager.run(&mine, &rig.ticket(Some(&mine)), |_, _| Ok(()))), DriverErrorCode::InvalidArgument);
+    assert!(rig.open("sim").is_ok(), "the device is free again");
+    assert_eq!(rig.manager.run(&other, &owned(&rig, Some(&other), &main), |_, _| Ok(7)), Ok(7));
+}
+
+#[test]
+fn a_session_belongs_to_the_owner_that_used_it_last() {
+    let rig = rig();
+    let (worker, main) = (Owner::default(), Owner::default());
+    let id = rig.manager.open_session(&config("sim"), &owned(&rig, None, &worker)).unwrap().session_id;
+    rig.manager.run(&id, &owned(&rig, Some(&id), &main), |_, _| Ok(())).unwrap();
+    rig.manager.retire(&worker);
+    // A call the worker began before it ended comes late, and takes nothing back.
+    rig.manager.run(&id, &owned(&rig, Some(&id), &worker), |_, _| Ok(())).unwrap();
+    rig.manager.retire(&worker);
+    assert_eq!(rig.journal.read(), Vec::<String>::new());
+    rig.manager.retire(&main);
+    assert_eq!(rig.journal.read(), ["drop"]);
+}
+
+#[test]
+fn a_session_that_opens_after_its_owner_ended_is_ended_at_once() {
+    let rig = rig();
+    let worker = Owner::default();
+    let ticket = owned(&rig, None, &worker);
+    rig.manager.retire(&worker);
+    assert_eq!(code(rig.manager.open_session(&config("sim"), &ticket)), DriverErrorCode::Cancelled);
+    assert_eq!(rig.journal.read(), ["drop"]);
+    assert!(rig.open("sim").is_ok());
+}
+
+#[test]
+fn work_that_outlives_its_session_keeps_the_device() {
+    let rig = rig();
+    let claim = rig.manager.claim(&config("sim")).unwrap();
+    let kept = claim.clone();
+    drop(claim);
+    assert!(rig.open("sim").expect_err("the stuck work can still reach the device").retryable);
+    drop(kept);
+    assert!(rig.open("sim").is_ok());
 }
 
 #[test]

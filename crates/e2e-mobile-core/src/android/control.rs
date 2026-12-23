@@ -1,10 +1,10 @@
 //! Apps, permissions, and the state of the device outside the screen.
 
-use super::AndroidSession;
 use super::adb::{Device, Shell, said};
 use super::console::{Console, Posture, port_of};
 use super::input::keycode;
 use super::protocol::{Arguments, LockState, Operation, Reader};
+use super::{AndroidSession, cleaning};
 use crate::call::Call;
 use crate::types::*;
 use std::fs::File;
@@ -64,8 +64,7 @@ const FIXED: [&str; 3] = ["not a changeable permission", "managed by role", "is 
 impl AndroidSession {
     /// Runs a command that changes something and prints nothing when it worked.
     fn silent(&mut self, arguments: &[&str], call: &Call) -> Outcome<()> {
-        let answer = self.device.cmd(arguments, call)?;
-        if is_complaint(&answer) { Err(said(call, "Android refused", &answer)) } else { Ok(()) }
+        silent(&self.device, arguments, call)
     }
 
     fn put_setting(&mut self, namespace: &str, name: &str, value: Option<&str>, call: &Call) -> Outcome<()> {
@@ -143,12 +142,17 @@ impl AndroidSession {
             (None, None) => return Err(DriverFailure::invalid_argument(format!("{}: name an app, a url, or both", call.label()))),
         }
         command.extend(params.arguments.iter().map(String::as_str));
-        if let Some(package) = bundle_id.filter(|_| params.relaunch) {
+        let ended = bundle_id.filter(|_| params.relaunch);
+        if let Some(package) = ended {
             self.silent(&["activity", "force-stop", package], call)?;
         }
-        let answer = self.device.cmd(&command, call)?;
-        let started = started_package(&answer).map_err(|reason| said(call, "Android did not open the app", &reason))?;
-        let package = bundle_id.or(started).ok_or_else(|| said(call, "Android did not name the app it opened", &answer))?.to_owned();
+        let started = self.device.cmd(&command, call).and_then(|answer| {
+            started_package(&answer).map_err(|reason| said(call, "Android did not open the app", &reason))?;
+            Ok(answer)
+        });
+        let answer = started.map_err(|failure| if ended.is_some() { failure.delivered() } else { failure })?;
+        let started = started_package(&answer).unwrap_or_default();
+        let package = bundle_id.or(started).ok_or_else(|| said(call, "Android did not name the app it opened", &answer).delivered())?.to_owned();
         let front = self.front(call).ok().flatten().filter(|front| front.bundle_id == package);
         Ok(front.unwrap_or(ForegroundAppInfo { bundle_id: package, name: None, pid: None }))
     }
@@ -177,13 +181,18 @@ impl AndroidSession {
         let file = File::open(&params.path).map_err(unreadable)?;
         let size = file.metadata().map_err(unreadable)?.len();
         let user = self.user(call)?;
+        let mut removed = false;
         if params.reinstall {
             let package = params.bundle_id.as_deref();
             let package = package.ok_or_else(|| DriverFailure::invalid_argument(format!("{}: name the app a reinstall removes", call.label())))?;
-            self.remove_app(package, call)?;
+            removed = self.remove_app(package, call)?;
         }
+        self.install_file(params, file, size, &user, call).map_err(|failure| if removed { failure.delivered() } else { failure })
+    }
+
+    fn install_file(&mut self, params: &AppInstallParams, file: File, size: u64, user: &str, call: &Call) -> Outcome<InstalledAppInfo> {
         let bytes = size.to_string();
-        let command = ["package", "install", "-r", "-t", "--user", &user, "-S", &bytes];
+        let command = ["package", "install", "-r", "-t", "--user", user, "-S", &bytes];
         let answer = self.device.cmd_with_file(&command, file, size, call)?;
         if !answer.contains("Success") {
             let failure = said(call, "Android did not install the app", &answer);
@@ -293,19 +302,22 @@ impl AndroidSession {
         if is_complaint(&answer) {
             return Err(said(call, &format!("Android did not {verb} {permission}"), &answer));
         }
-        if state == PermissionState::Reset {
-            // Android asks again only once it forgot that the user was asked.
-            let command = ["package", "clear-permission-flags", "--user", &user, package, permission, "user-set", "user-fixed"];
-            self.silent(&command, call).map_err(DriverFailure::delivered)?;
-        }
-        Ok(())
+        // Android asks again only once it forgot that the user was asked, and stops asking once the user said no for good.
+        let verb = match state {
+            PermissionState::Reset => "clear-permission-flags",
+            // Before Android 11 there is no way to say so.
+            PermissionState::Deny if self.hello.sdk >= 30 => "set-permission-flags",
+            _ => return Ok(()),
+        };
+        let command = ["package", verb, "--user", &user, package, permission, "user-set", "user-fixed"];
+        self.silent(&command, call).map_err(DriverFailure::delivered)
     }
 
     // Radios, looks, and place
 
     pub(super) fn switch_wifi(&mut self, enabled: bool, call: &Call) -> Outcome<()> {
         if self.hello.sdk < 30 {
-            let output = self.device.shell(&format!("svc wifi {}", if enabled { "enable" } else { "disable" }), call)?;
+            let output = self.device.shell_change(&format!("svc wifi {}", if enabled { "enable" } else { "disable" }), call)?;
             return if output.code == 0 { Ok(()) } else { Err(said(call, "Android did not switch Wi-Fi", &output.text())) };
         }
         self.silent(&["wifi", "set-wifi-enabled", if enabled { "enabled" } else { "disabled" }], call)?;
@@ -374,39 +386,21 @@ impl AndroidSession {
             return Err(DriverFailure::unsupported(format!("{}: a phone takes a location from Android 12 on", call.label())));
         }
         self.enable_location(true, call)?;
-        self.silent(&["appops", "set", "com.android.shell", "android:mock_location", "allow"], call)?;
-        let place = format!("{latitude},{longitude}");
-        if let Some(stand_in) = self.stand_in.take() {
-            stand_in.end(&self.device, call)?;
-        } else {
-            for provider in PROVIDERS {
-                for step in [["add-test-provider", provider].as_slice(), &["set-test-provider-enabled", provider, "true"]] {
-                    self.silent(&[&["location", "providers"], step].concat(), call).map_err(DriverFailure::delivered)?;
-                }
-            }
-        }
-        for provider in PROVIDERS {
-            let command = ["location", "providers", "set-test-provider-location", provider, "--location", &place];
-            self.silent(&command, call).map_err(DriverFailure::delivered)?;
-        }
-        self.stand_in = Some(StandIn::start(&self.device, &place, call).map_err(DriverFailure::delivered)?);
-        Ok(())
+        self.stand_in.report(&self.device, &format!("{latitude},{longitude}"), call).map_err(|failure| {
+            // Half a stand-in would leave the phone with no place at all.
+            let _ = self.stop_standing_in(&cleaning(call));
+            failure.delivered()
+        })
     }
 
     /// Gives a phone its own location back.
     pub(super) fn stop_standing_in(&mut self, call: &Call) -> Outcome<()> {
-        let Some(stand_in) = self.stand_in.take() else { return Ok(()) };
-        let ended = stand_in.end(&self.device, call);
-        for provider in PROVIDERS {
-            self.silent(&["location", "providers", "remove-test-provider", provider], call)?;
-        }
-        self.silent(&["appops", "set", "com.android.shell", "android:mock_location", "default"], call)?;
-        ended
+        self.stand_in.end(&self.device, call)
     }
 
     pub(super) fn forget_place(&mut self, call: &Call) -> Outcome<()> {
-        self.stop_standing_in(call)?;
-        self.enable_location(false, call)
+        let ended = self.stop_standing_in(call).map_err(DriverFailure::delivered);
+        ended.and(self.enable_location(false, call))
     }
 
     pub(super) fn change_locale(&mut self, locale: Option<&str>, call: &Call) -> Outcome<LocaleChange> {
@@ -476,6 +470,7 @@ impl AndroidSession {
             return Err(DriverFailure::unsupported(format!("{}: {} does not fold that way", call.label(), self.info.name))
                 .with_hint("use an emulator with a foldable profile"));
         };
+        self.display_switched = true;
         console.set_posture(posture, call).map_err(DriverFailure::delivered)?;
         let folded = self.until(FOLDS, call, |session| {
             let state = session.device.ask(&["device_state", "print-state"], call)?;
@@ -600,15 +595,80 @@ impl AndroidSession {
     }
 }
 
+fn silent(device: &Device, arguments: &[&str], call: &Call) -> Outcome<()> {
+    let answer = device.cmd(arguments, call)?;
+    if is_complaint(&answer) { Err(said(call, "Android refused", &answer)) } else { Ok(()) }
+}
+
+/// What reports a place instead of a phone's own sensors. Each part is noted before it is set up, so that one that failed, or
+/// whose answer was lost, is taken back as well.
+#[derive(Default)]
+pub struct StandIn {
+    /// The shell may stand in for a provider.
+    allowed: bool,
+    providers: Vec<&'static str>,
+    reporter: Option<Reporter>,
+}
+
+impl StandIn {
+    /// What is still to be taken back.
+    #[cfg(test)]
+    pub fn left(&self) -> (bool, &[&'static str]) {
+        (self.allowed, &self.providers)
+    }
+
+    fn report(&mut self, device: &Device, place: &str, call: &Call) -> Outcome<()> {
+        self.allowed = true;
+        silent(device, &["appops", "set", "com.android.shell", "android:mock_location", "allow"], call)?;
+        for provider in PROVIDERS {
+            if self.reporter.is_none() {
+                if !self.providers.contains(&provider) {
+                    self.providers.push(provider);
+                }
+                silent(device, &["location", "providers", "add-test-provider", provider], call)?;
+                silent(device, &["location", "providers", "set-test-provider-enabled", provider, "true"], call)?;
+            }
+        }
+        self.stop_reporter(device, call)?;
+        for provider in PROVIDERS {
+            silent(device, &["location", "providers", "set-test-provider-location", provider, "--location", place], call)?;
+        }
+        self.reporter = Some(Reporter::start(device, place, call)?);
+        Ok(())
+    }
+
+    fn stop_reporter(&mut self, device: &Device, call: &Call) -> Outcome<()> {
+        if let Some(reporter) = &self.reporter {
+            reporter.end(device, call)?;
+            self.reporter = None;
+        }
+        Ok(())
+    }
+
+    /// Takes back every part it can, and keeps the others for the next time.
+    fn end(&mut self, device: &Device, call: &Call) -> Outcome<()> {
+        let mut ended = self.stop_reporter(device, call);
+        let mut take_back = |command: &[&str]| {
+            let taken = silent(device, command, call);
+            let left = taken.is_err();
+            ended = std::mem::replace(&mut ended, Ok(())).and(taken);
+            left
+        };
+        self.providers.retain(|provider| take_back(&["location", "providers", "remove-test-provider", provider]));
+        self.allowed = self.allowed && take_back(&["appops", "set", "com.android.shell", "android:mock_location", "default"]);
+        ended
+    }
+}
+
 /// Reports a phone's place once a second, as its GPS does. An app that asks where it is waits for a report newer than its
 /// question.
-pub struct StandIn {
+struct Reporter {
     pid: String,
     /// The loop ends when this closes, however this process ends.
     _reporter: Shell,
 }
 
-impl StandIn {
+impl Reporter {
     fn start(device: &Device, place: &str, call: &Call) -> Outcome<Self> {
         let report =
             format!("for provider in {}; do cmd location providers set-test-provider-location $provider --location {place}; done", PROVIDERS.join(" "));
@@ -616,7 +676,7 @@ impl StandIn {
         Ok(Self { pid: reporter.line_after("e2e-pid=", call)?, _reporter: reporter })
     }
 
-    fn end(self, device: &Device, call: &Call) -> Outcome<()> {
+    fn end(&self, device: &Device, call: &Call) -> Outcome<()> {
         device.shell(&format!("kill {}", self.pid), call).map(drop)
     }
 }

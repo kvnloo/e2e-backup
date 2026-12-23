@@ -153,7 +153,7 @@ final class Core {
       case SHOT:
         return screen.shot(in.readBoolean(), in.readInt());
       case SETTLE:
-        screen.settle(reply, in.readInt(), in.readInt(), in.readInt());
+        screen.settle(reply, in.readInt(), in.readInt(), in.readInt(), in.readBoolean());
         return null;
       case CLIP_GET:
         reply.text(device.clipboardText());

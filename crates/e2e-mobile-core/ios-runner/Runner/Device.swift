@@ -4,7 +4,7 @@ import XCTest
 /// Turns each request into XCTest calls. The client owns every decision, such as which node, which point, and when to
 /// wait, so nothing here outlives a request except the private paths found to be missing.
 final class Device {
-  static let protocolVersion = 1
+  static let protocolVersion = 2
   private static let springboard = "com.apple.springboard"
 
   /// The private paths this Xcode still has. A request falls back to public XCTest for the rest.

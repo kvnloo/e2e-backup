@@ -6,7 +6,7 @@ use super::protocol::Reply;
 use super::tree::{self, Capture, SPRINGBOARD};
 use crate::call::{Call, CancelToken};
 use crate::driver::MobileSession;
-use crate::settle::{BOUNDS_GAP, Thumbnail, wait_until_in_place, wait_until_still};
+use crate::settle::{BOUNDS_GAP, Seen, Thumbnail, wait_until_in_place, wait_until_still};
 use crate::types::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -19,8 +19,8 @@ const TYPING_RATE: u32 = 60;
 const ERASING_RATE: u32 = 250;
 /// How many backspaces go at the rate of the text that follows them.
 const FEW_BACKSPACES: usize = 12;
-/// The most characters in one request, so that a cancel ends a long text.
-const TYPING_CHUNK: usize = 240;
+/// The most characters in one request. The runner cannot stop one it plays, so a cancel ends a long text within a second.
+const TYPING_CHUNK: usize = 60;
 /// How long a field may take to get the focus after a tap.
 const FOCUS: Duration = Duration::from_millis(1500);
 /// How long a field's value holds still once the app has taken every key.
@@ -29,8 +29,10 @@ const CAUGHT_UP: Duration = Duration::from_millis(250);
 const MOST_PARAGRAPHS: usize = 12;
 /// A longer text is faster to select than to erase key by key.
 const MOST_BACKSPACES: usize = 200;
-/// How many characters are erased from a password field, which never tells how many it has.
+/// How many characters are erased from a password field that does not tell whether it is empty.
 const LONGEST_SECRET: usize = 64;
+/// How often everything in a password field is selected and erased before it counts as one that cannot be emptied.
+const MOST_SELECTIONS: usize = 3;
 /// Taps with less time between them go out as one gesture, some 100 ms apart. Taps on their own come no closer than this.
 const APART: Duration = Duration::from_millis(200);
 /// How long an app may take to come to the front.
@@ -223,17 +225,20 @@ impl Session {
 
     /// Where to act: the center the element has once it holds still, or the point as given.
     fn aim(&mut self, point: Point, target: Option<&NodeTarget>, call: &Call) -> Outcome<Point> {
-        let Some(target) = target else { return Ok(point) };
-        let first = self.look(&WHOLE, call)?;
-        let mut read = Some(first.nodes);
-        let rect = wait_until_in_place(first.viewport, call, || {
-            let nodes = match read.take() {
-                Some(nodes) => nodes,
-                None => self.look(&WHOLE, call)?.nodes,
-            };
-            Ok(target.find(&nodes).map(|node| node.rect))
+        target.map_or(Ok(point), |target| self.place(target, call).map(|(point, _)| point))
+    }
+
+    /// The center of an element that holds still and that a tap reaches, and the screen it was last seen on.
+    fn place(&mut self, target: &NodeTarget, call: &Call) -> Outcome<(Point, RawSnapshot)> {
+        let mut screen = self.look(&WHOLE, call)?;
+        let mut read = true;
+        let rect = wait_until_in_place(screen.viewport, call, || {
+            if !std::mem::take(&mut read) {
+                screen = self.look(&WHOLE, call)?;
+            }
+            Ok(target.find(&screen.nodes).map(Seen::from))
         })?;
-        Ok(rect.center())
+        Ok((rect.center(), screen))
     }
 
     /// Reads the screen until `found` answers, for `limit` at most.
@@ -268,7 +273,7 @@ impl Session {
     fn enter_text(&mut self, text: &str, erase: usize, sensitive: bool, key_delay_ms: Option<u32>, call: &Call) -> Outcome<()> {
         let rate = key_delay_ms.map_or(TYPING_RATE, |delay| (1000 / delay.max(1)).max(1));
         // A cancel stops the text between two requests, so a slow one is cut into shorter parts.
-        let chunk = TYPING_CHUNK.min(rate as usize * 4).max(1);
+        let chunk = TYPING_CHUNK.min(rate as usize);
         let backspaces = "\u{8}".repeat(erase);
         let joined = format!("{backspaces}{text}");
         let mut parts = Vec::new();
@@ -290,18 +295,24 @@ impl Session {
         Ok(())
     }
 
-    /// Taps a field until something has the focus. An app that still loads loses the first tap, and a second one on a field
-    /// only moves its caret.
-    fn focus(&mut self, point: Point, call: &Call) -> Outcome<()> {
-        // The app may hand the focus to another field than the one at the point, as a search bar does.
-        let focused = |screen: &RawSnapshot| screen.nodes.iter().any(|node| node.focused && !node.on_keyboard).then_some(());
+    /// Taps a field until it has the focus, and answers the screen then. An app that still loads loses the first tap, and a
+    /// second one on a field only moves its caret.
+    fn focus(&mut self, before: &RawSnapshot, point: Point, call: &Call) -> Outcome<RawSnapshot> {
+        let had = in_focus(before).map(|at| Naming::of(&before.nodes, at));
+        let wanted = field_at(before, point).map(|at| Naming::of(&before.nodes, at));
+        // The app may hand the focus to another field than the one at the point, as a search bar does. A field that had it
+        // all along got it from no tap.
+        let focused = |screen: &RawSnapshot| {
+            let has = in_focus(screen).map(|at| Naming::of(&screen.nodes, at))?;
+            (had.as_ref() != Some(&has) || wanted.as_ref() == Some(&has)).then(|| screen.clone())
+        };
         self.touch(point, call)?;
-        if after_input(self.watch(FOCUS, call, focused))?.is_some() {
-            return Ok(());
+        if let Some(screen) = after_input(self.watch(FOCUS, call, focused))? {
+            return Ok(screen);
         }
         after_input(self.touch(point, call))?;
-        if after_input(self.watch(FOCUS, call, focused))?.is_some() {
-            return Ok(());
+        if let Some(screen) = after_input(self.watch(FOCUS, call, focused))? {
+            return Ok(screen);
         }
         Err(DriverFailure::new(DriverErrorCode::ElementNotActionable, format!("{}: a tap on the element gave no field the focus", call.label()))
             .with_hint("fill a text field")
@@ -317,22 +328,87 @@ impl Session {
             let screen = self.look(&WHOLE, call)?;
             let Some(field) = active_field(&screen, point) else { break };
             let before = shown_text(field).to_owned();
-            let secure = field.secure;
-            if before.is_empty() && !secure {
+            if before.is_empty() {
                 return Ok(());
             }
-            let at = overlap_center(field.rect, &screen);
-            self.act(json!({ "op": "multi_tap", "x": at.x, "y": at.y, "count": 4 }), call)?;
-            self.act(json!({ "op": "type_text", "text": "\u{8}", "rate": TYPING_RATE }), call)?;
-            if secure {
-                return Ok(());
-            }
+            self.erase_paragraph(overlap_center(field.rect, &screen), call)?;
             let changed = |screen: &RawSnapshot| active_field(screen, point).is_none_or(|field| shown_text(field) != before).then_some(());
             if self.watch(CHANGE, call, changed)?.is_none() {
                 break;
             }
         }
         Err(DriverFailure::new(DriverErrorCode::ElementNotActionable, format!("{}: the field kept the text it had", call.label())))
+    }
+
+    fn erase_paragraph(&mut self, at: Point, call: &Call) -> Outcome<()> {
+        self.act(json!({ "op": "multi_tap", "x": at.x, "y": at.y, "count": 4 }), call)?;
+        self.act(json!({ "op": "type_text", "text": "\u{8}", "rate": TYPING_RATE, "sensitive": false }), call).map(drop)
+    }
+
+    /// How many characters the password field in use holds, and `None` when there is no such field.
+    fn secret_length(&mut self, point: Point, call: &Call) -> Outcome<Option<usize>> {
+        Ok(self.read::<Capture>(json!({ "op": "snapshot", "maxChildren": 0 }), call)?.secret_length(point))
+    }
+
+    /// Whether the password field empties while the app catches up with the keys.
+    fn secret_is_gone(&mut self, point: Point, call: &Call) -> Outcome<bool> {
+        let until = Instant::now() + CHANGE;
+        loop {
+            if self.secret_length(point, call)? == Some(0) {
+                return Ok(true);
+            }
+            if Instant::now() >= until {
+                return Ok(false);
+            }
+            call.wait(BOUNDS_GAP)?;
+        }
+    }
+
+    /// Empties the password field that has the focus, and makes sure of it before anything is typed. Backspaces do for a
+    /// caret at the end; one inside the text leaves what is after it, which only a selection takes along.
+    ///
+    /// `sensitive` is about the text to come: a runner that cannot type it says so before the old one is gone.
+    fn clear_secret(&mut self, point: Point, sensitive: bool, call: &Call) -> Outcome<()> {
+        let length = match self.secret_length(point, call)? {
+            Some(0) | None => LONGEST_SECRET,
+            Some(length) => length.min(MOST_BACKSPACES),
+        };
+        self.act(json!({ "op": "type_text", "text": "\u{8}".repeat(length), "rate": ERASING_RATE, "sensitive": sensitive }), call)?;
+        after_input((|| {
+            for _ in 0..MOST_SELECTIONS {
+                if self.secret_is_gone(point, call)? {
+                    return Ok(());
+                }
+                let screen = self.look(&WHOLE, call)?;
+                let Some(field) = active_field(&screen, point).filter(|field| field.secure) else { break };
+                self.erase_paragraph(overlap_center(field.rect, &screen), call)?;
+            }
+            if self.secret_is_gone(point, call)? {
+                return Ok(());
+            }
+            Err(DriverFailure::new(DriverErrorCode::ElementNotActionable, format!("{}: the password field could not be emptied", call.label())))
+        })())
+    }
+
+    /// Replaces what the field that has the focus holds.
+    fn replace_text(&mut self, screen: &RawSnapshot, point: Point, params: &FillParams, call: &Call) -> Outcome<()> {
+        let FillParams { text, sensitive, key_delay_ms, .. } = params;
+        let field = active_field(screen, point);
+        if field.is_some_and(|field| field.secure && !field.hint_showing) {
+            self.clear_secret(point, *sensitive, call)?;
+            return after_input(self.enter_text(text, 0, *sensitive, *key_delay_ms, call));
+        }
+        let old = field.map(shown_text).unwrap_or_default();
+        let erase = old.chars().count();
+        if erase <= MOST_BACKSPACES {
+            self.enter_text(text, erase, *sensitive, *key_delay_ms, call)?;
+            // Backspaces erase only what is before the caret, which a tap may have put inside the old text.
+            if !after_input(self.kept_text(text, old, point, call))? {
+                return Ok(());
+            }
+        }
+        after_input(self.clear_field(point, call))?;
+        after_input(self.enter_text(text, 0, *sensitive, *key_delay_ms, call))
     }
 
     /// Whether some of the old text is still in the field once the app caught up with the keys. An app may well show the new
@@ -375,14 +451,50 @@ impl Session {
 /// A snapshot with nothing left out.
 const WHOLE: SnapshotParams = SnapshotParams { interactive_only: false, max_depth: None, max_children: None };
 
-/// The innermost text field at a point.
-fn field_at(screen: &RawSnapshot, point: Point) -> Option<&RawNode> {
-    screen.nodes.iter().rfind(|node| tree::takes_text(&node.role) && tree::holds(&node.rect, point))
+/// The text field at a point: the innermost, or the one with the focus around it.
+fn field_at(screen: &RawSnapshot, point: Point) -> Option<usize> {
+    let nodes = &screen.nodes;
+    let at = nodes.iter().rposition(|node| tree::takes_text(&node.role) && tree::holds(&node.rect, point))?;
+    // Safari's address field has another inside it, which never gets the focus.
+    let around = |outer: &usize| nodes[*outer].focused && tree::takes_text(&nodes[*outer].role) && at < tree::end_of(nodes, *outer);
+    Some((0..at).rfind(around).unwrap_or(at))
+}
+
+/// What has the focus, other than a key of the keyboard.
+fn in_focus(screen: &RawSnapshot) -> Option<usize> {
+    screen.nodes.iter().rposition(|node| node.focused && !node.on_keyboard)
+}
+
+/// What an element is called, which it keeps while it moves and its text changes.
+#[derive(Debug, PartialEq)]
+struct Naming {
+    role: String,
+    identifier: Option<String>,
+    label: Option<String>,
+    placeholder: Option<String>,
+    /// Its place among the elements that are called the same.
+    position: usize,
+}
+
+impl Naming {
+    fn of(nodes: &[RawNode], at: usize) -> Self {
+        let node = &nodes[at];
+        let alike = |other: &&RawNode| {
+            other.role == node.role && other.identifier == node.identifier && other.label == node.label && other.placeholder == node.placeholder
+        };
+        Self {
+            role: node.role.clone(),
+            identifier: node.identifier.clone(),
+            label: node.label.clone(),
+            placeholder: node.placeholder.clone(),
+            position: nodes[..at].iter().filter(alike).count(),
+        }
+    }
 }
 
 /// The field that has the focus. A field may move as the keyboard comes up, so the point it was tapped at comes second.
 fn active_field(screen: &RawSnapshot, point: Point) -> Option<&RawNode> {
-    screen.nodes.iter().rfind(|node| node.focused && tree::takes_text(&node.role)).or_else(|| field_at(screen, point))
+    screen.nodes.iter().rfind(|node| node.focused && tree::takes_text(&node.role)).or_else(|| field_at(screen, point).map(|at| &screen.nodes[at]))
 }
 
 /// What a field holds; a placeholder is nothing.
@@ -405,9 +517,16 @@ fn keeps(now: &str, old: &str, text: &str) -> bool {
     !now.is_empty() && now != text && (now == old || now.strip_prefix(text).is_some_and(|rest| old.ends_with(rest)))
 }
 
+/// Everything the alert on the screen says, since the next one may have the same title. Empty when none is up.
+fn alert_text(screen: &RawSnapshot) -> Vec<(&str, Option<&str>)> {
+    let nodes = &screen.nodes;
+    let alert = tree::alert(nodes).map(|at| &nodes[at..tree::end_of(nodes, at)]).unwrap_or_default();
+    alert.iter().map(|node| (node.role.as_str(), node.label.as_deref())).collect()
+}
+
 fn has_focus(screen: &RawSnapshot) -> Option<()> {
     let shown = matches!(screen.keyboard, KeyboardInfo::Visible { .. });
-    (shown || screen.nodes.iter().any(|node| node.focused && !node.on_keyboard)).then_some(())
+    (shown || in_focus(screen).is_some()).then_some(())
 }
 
 /// Waits until the app is in front, or behind nothing but a system alert.
@@ -673,33 +792,13 @@ impl MobileSession for Session {
 
     fn fill(&mut self, params: &FillParams, call: &Call) -> Outcome<()> {
         self.typed = false;
-        let FillParams { text, sensitive, key_delay_ms, .. } = params;
         let point = self.aim(params.point, params.target.as_ref(), call)?;
-        let mut screen = self.look(&WHOLE, call)?;
-        let focused = field_at(&screen, point).is_some_and(|field| field.focused);
-        if !focused {
-            self.focus(point, call)?;
-            screen = after_input(self.look(&WHOLE, call))?;
-        }
-        let field = active_field(&screen, point);
-        let old = field.map(shown_text).unwrap_or_default().to_owned();
-        let erase = match field {
-            Some(field) if field.secure && !field.hint_showing => LONGEST_SECRET,
-            _ => old.chars().count(),
-        };
-        let mut filled = Ok(());
-        if erase <= MOST_BACKSPACES {
-            filled = self.enter_text(text, erase, *sensitive, *key_delay_ms, call);
-        }
-        if focused {
-            filled?
+        let screen = self.look(&WHOLE, call)?;
+        if field_at(&screen, point).is_some_and(|at| screen.nodes[at].focused) {
+            self.replace_text(&screen, point, params, call)?;
         } else {
-            after_input(filled)?
-        };
-        // Backspaces erase only what is before the caret, which a tap may have put inside the old text.
-        if erase > MOST_BACKSPACES || after_input(self.kept_text(text, &old, point, call))? {
-            after_input(self.clear_field(point, call))?;
-            after_input(self.enter_text(text, 0, *sensitive, *key_delay_ms, call))?;
+            let screen = self.focus(&screen, point, call)?;
+            after_input(self.replace_text(&screen, point, params, call))?;
         }
         self.typed = true;
         Ok(())
@@ -736,7 +835,8 @@ impl MobileSession for Session {
             let done = label == "done" && node.role == "Button" && !node.on_keyboard && (node.rect.y + node.rect.height - frame.y).abs() < 60.0;
             node.enabled && !node.rect.is_empty() && (hides || done)
         };
-        if let Some(button) = screen.nodes.iter().find(closes) {
+        let button = screen.nodes.iter().find(closes);
+        if let Some(button) = button {
             self.touch(button.rect.center(), call)?;
             if after_input(self.watch(CHANGE, call, gone))?.is_some() {
                 return Ok(());
@@ -744,7 +844,12 @@ impl MobileSession for Session {
         }
         if let Some(from) = drag_start(&screen, frame) {
             let to = Point { x: from.x, y: screen.viewport.height - 8.0 };
-            self.stroke(from, to, 0, 300, call)?;
+            let swiped = self.stroke(from, to, 0, 300, call);
+            if button.is_some() {
+                after_input(swiped)?
+            } else {
+                swiped?
+            };
             if after_input(self.watch(CHANGE, call, gone))?.is_some() {
                 return Ok(());
             }
@@ -779,13 +884,13 @@ impl MobileSession for Session {
         // The app stays in front until it has shrunk into its icon.
         let until = Instant::now() + CHANGE;
         while Instant::now() < until {
-            let front: Front = after_input(self.read(json!({ "op": "foreground_app" }), call))?;
-            if front.bundle_id == SPRINGBOARD {
-                break;
+            // iOS takes no home press under a system alert, which puts SpringBoard in front as the home screen does.
+            if after_input(self.foreground_app(call))?.is_none() {
+                return Ok(());
             }
             after_input(call.wait(BOUNDS_GAP))?;
         }
-        Ok(())
+        Err(DriverFailure::engine(format!("{}: the app stayed in front", call.label())).with_hint("answer the system alert first, if one is up").delivered())
     }
 
     fn press_button(&mut self, button: HardwareButton, call: &Call) -> Outcome<()> {
@@ -810,12 +915,21 @@ impl MobileSession for Session {
             label: buttons[chosen].label.clone(),
             rect: buttons[chosen].rect,
         };
-        let shown = alert[0].label.clone();
         // An alert grows as it appears, and a tap on its first frame misses the button.
-        let point = self.aim(target.rect.center(), Some(&target), call)?;
+        let (point, screen) = self.place(&target, call)?;
         self.touch(point, call)?;
-        let gone = |screen: &RawSnapshot| tree::alert(&screen.nodes).is_none_or(|at| screen.nodes[at].label != shown).then_some(());
-        after_input(self.watch(CHANGE, call, gone)).map(drop)
+        let shown = alert_text(&screen);
+        let gone = |screen: &RawSnapshot| (alert_text(screen) != shown).then_some(());
+        if after_input(self.watch(CHANGE, call, gone))?.is_some() {
+            return Ok(());
+        }
+        // iOS drops a touch on a system alert that has just come up, so one that stayed as it was is tapped once more.
+        after_input(self.touch(point, call))?;
+        if after_input(self.watch(CHANGE, call, gone))?.is_some() {
+            return Ok(());
+        }
+        let label = target.label.unwrap_or_default();
+        Err(DriverFailure::engine(format!("{}: the alert stayed after a tap on \"{label}\"", call.label())).delivered())
     }
 
     fn is_locked(&mut self, call: &Call) -> Outcome<bool> {

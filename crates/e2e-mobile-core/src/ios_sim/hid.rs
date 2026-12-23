@@ -33,6 +33,8 @@ const EDGE_REACH: f64 = 6.0;
 
 unsafe extern "C" {
     fn xpc_mach_send_get_right(object: *const AnyObject) -> u32;
+    static mach_task_self_: u32;
+    fn mach_port_deallocate(task: u32, name: u32) -> i32;
     fn mach_msg(message: *mut u8, option: i32, send: u32, receive: u32, receive_name: u32, timeout: u32, notify: u32) -> i32;
 }
 
@@ -100,6 +102,30 @@ pub fn upright(point: Point, orientation: Orientation, size: ViewportSize) -> Po
         Orientation::PortraitUpsideDown => Point { x: size.width - x, y: size.height - y },
         Orientation::LandscapeLeft => Point { x: size.width - y, y: x },
         Orientation::LandscapeRight => Point { x: y, y: size.height - x },
+    }
+}
+
+/// A send right this process was handed, given back when it is dropped.
+pub struct SendRight(u32);
+
+impl SendRight {
+    pub fn new(port: u32) -> Self {
+        Self(port)
+    }
+
+    pub fn name(&self) -> u32 {
+        self.0
+    }
+
+    /// For an object that keeps the right as long as it lives.
+    pub fn into_name(self) -> u32 {
+        std::mem::ManuallyDrop::new(self).0
+    }
+}
+
+impl Drop for SendRight {
+    fn drop(&mut self) {
+        unsafe { mach_port_deallocate(mach_task_self_, self.0) };
     }
 }
 
@@ -534,6 +560,38 @@ fn input_port(device: &Device) -> Outcome<Option<(u32, Id)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_send_right_is_given_back_when_its_message_failed_too() {
+        unsafe extern "C" {
+            fn mach_port_allocate(task: u32, right: u32, name: *mut u32) -> i32;
+            fn mach_port_insert_right(task: u32, name: u32, port: u32, kind: u32) -> i32;
+            fn mach_port_get_refs(task: u32, name: u32, right: u32, refs: *mut u32) -> i32;
+            fn mach_port_mod_refs(task: u32, name: u32, right: u32, change: i32) -> i32;
+        }
+        const SEND: u32 = 0;
+        const RECEIVE: u32 = 1;
+        const MAKE_SEND: u32 = 20;
+        let mut name = 0;
+        let refs = |name| {
+            let mut refs = 0;
+            assert_eq!(unsafe { mach_port_get_refs(mach_task_self_, name, SEND, &raw mut refs) }, 0);
+            refs
+        };
+        unsafe {
+            assert_eq!(mach_port_allocate(mach_task_self_, RECEIVE, &raw mut name), 0);
+            for _ in 0..2 {
+                assert_eq!(mach_port_insert_right(mach_task_self_, name, name, MAKE_SEND), 0);
+            }
+        }
+        assert_eq!(refs(name), 2);
+        let failing = |port: SendRight| -> Outcome<()> { Err(DriverFailure::engine(format!("{} took no message", port.name()))) };
+        assert!(failing(SendRight::new(name)).is_err());
+        assert_eq!(refs(name), 1);
+        assert_eq!(SendRight::new(name).into_name(), name);
+        assert_eq!(refs(name), 1, "its new owner has it");
+        unsafe { mach_port_mod_refs(mach_task_self_, name, RECEIVE, -1) };
+    }
 
     const SCREEN: ViewportSize = ViewportSize { width: 390.0, height: 844.0 };
 
