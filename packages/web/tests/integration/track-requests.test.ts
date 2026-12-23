@@ -501,6 +501,20 @@ describe.each(BROWSERS)('context.trackRequests and route times on %s', (browserN
     expect(entry.durationMs).toBeGreaterThanOrEqual(0);
   });
 
+  it.skipIf(browserName === 'firefox')('fails a pending request that a navigation cancels', async () => {
+    await browser.shown.navigate('/');
+    const tracker = await browser.trackRequests('**/api/held');
+    await browser.shown.evaluate(() => {
+      void fetch('/api/held').catch(() => undefined);
+      return null;
+    });
+    await expect.poll(() => tracker.requests().map((entry) => entry.state)).toEqual(['pending']);
+
+    await browser.shown.navigate('/other');
+    const entry = await tracker.waitFor();
+    expect(entry).toMatchObject({ state: 'failed', error: 'net::ERR_ABORTED' });
+  });
+
   it('records requests from a cross-origin frame and a dedicated worker', async () => {
     await browser.shown.navigate('/');
     const tracker = await browser.trackRequests('**/api/orders*');

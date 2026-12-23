@@ -7,10 +7,13 @@ import type { Session } from './cdp/connection.ts';
 import { requestView } from './network.ts';
 
 const REDIRECT_BODY = 'Response body is unavailable for redirect responses';
+const NAVIGATION_ABORTED = 'net::ERR_ABORTED';
 
 interface Hop {
   readonly requestId: string;
   readonly session: Session;
+  readonly frameId: string | undefined;
+  readonly loaderId: string;
   readonly startTimestamp: number;
   readonly announcedMs: number;
   bodyBytes: number;
@@ -50,7 +53,15 @@ export class CdpRequestFeed {
       hops.delete(requestId);
       return hop;
     };
-    session.on('Network.requestWillBeSent', ({ requestId, request, redirectResponse, type, timestamp, wallTime, initiator }) => {
+    const abandon = (gone: (hop: Hop) => boolean, bodyFailure: string, failure: string): void => {
+      for (const [requestId, hop] of Array.from(hops)) {
+        if (!gone(hop)) continue;
+        hops.delete(requestId);
+        hop.end(bodyFailure);
+        hub.failed(hop, failure, Math.max(0, Date.now() - hop.announcedMs));
+      }
+    };
+    session.on('Network.requestWillBeSent', ({ requestId, request, redirectResponse, type, timestamp, wallTime, initiator, frameId, loaderId }) => {
       const previous = hops.get(requestId);
       if (previous !== undefined) {
         if (redirectResponse === undefined) return;
@@ -61,7 +72,7 @@ export class CdpRequestFeed {
       if (!hub.active || initiator.type === 'preflight' || /^data:/i.test(request.url) || isLeftOut()) return;
       let end!: Hop['end'];
       const ended = new Promise<Session | string>((resolve) => { end = resolve; });
-      const hop: Hop = { requestId, session, startTimestamp: timestamp, announcedMs: Date.now(), bodyBytes: 0, ended, end };
+      const hop: Hop = { requestId, session, frameId, loaderId, startTimestamp: timestamp, announcedMs: Date.now(), bodyBytes: 0, ended, end };
       hops.set(requestId, hop);
       hub.request(hop, { request: requestView(request), resourceType: (type ?? 'Other').toLowerCase(), startedAt: new Date(wallTime * 1000).toISOString() });
     });
@@ -81,13 +92,11 @@ export class CdpRequestFeed {
       hop.end(failure);
       hub.failed(hop, failure, elapsedMs(hop, timestamp));
     });
+    session.on('Page.frameNavigated', ({ frame }) => {
+      abandon((hop) => hop.frameId === frame.id && hop.loaderId !== frame.loaderId, NAVIGATION_ABORTED, NAVIGATION_ABORTED);
+    });
     session.onDetach(() => {
-      for (const [requestId, hop] of Array.from(hops)) {
-        if (hop.session !== session) continue;
-        hops.delete(requestId);
-        hop.end('the tab closed before the response body finished');
-        hub.failed(hop, 'the tab closed before the response arrived', Math.max(0, Date.now() - hop.announcedMs));
-      }
+      abandon((hop) => hop.session === session, 'the tab closed before the response body finished', 'the tab closed before the response arrived');
     });
   }
 
