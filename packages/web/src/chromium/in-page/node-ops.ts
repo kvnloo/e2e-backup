@@ -608,11 +608,13 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     const root = rootNodeOf(target);
     return (isDocument(root) || isShadowRoot(root)) && root.activeElement === target;
   };
+  const takesOwnInput = (el: Element): boolean => isInput(el) || isTextArea(el) || ['IFRAME', 'FRAME', 'WEBVIEW'].includes(tagOf(el)) || (shadowOf(el)?.activeElement ?? null) !== null;
   const focusInHost = (host: Element): boolean => {
     if (holdsFocus(host)) return true;
     const root = rootNodeOf(host);
     const active = isDocument(root) || isShadowRoot(root) ? root.activeElement : null;
-    return active !== null && isEditableEl(active) && editingHost(active) === host;
+    if (active === null || !isEditableEl(active) || takesOwnInput(active)) return false;
+    return editingHost(active) === host;
   };
   const unfocusableHost = (host: Element): boolean => getComputedStyle(host).display === 'contents';
   const keepsInput = (host: Element): boolean => {
