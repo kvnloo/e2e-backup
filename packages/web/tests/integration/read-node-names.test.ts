@@ -266,9 +266,14 @@ describe('names from content and precedence', () => {
         <option data-testid="svg-title"><svg width="9" height="9"><title>Spain flag</title></svg> Español</option>
         <option data-testid="titled"><i title="Italy flag"></i> Italiano</option>
         <option data-testid="span">Nederlands <span>NL</span></option>
+        <option data-testid="contents"><span style="display: contents"><img src="${PIXEL}" alt="Austria flag"></span> Österreich</option>
       </select></td></tr></table>
       <select size="5"><option data-testid="listbox"><img src="${PIXEL}" alt="Japan flag"> 日本語</option></select>
+      <style>.custom, .custom::picker(select) { appearance: base-select }</style>
+      <select class="custom" aria-label="Region"><option data-testid="drawn"><span style="display: contents"><img src="${PIXEL}" alt="Swiss flag"></span> Schweiz</option></select>
     `);
+    await page.locator('.custom').click();
+    await page.waitForFunction(() => document.querySelector('.custom')!.matches(':open'));
     const { tree } = await capture();
     const byTestId = new Map(flatten(tree).map((node) => [node.testId, node]));
     const cases: readonly [testId: string, role: 'option' | 'row', name: string][] = [
@@ -277,6 +282,8 @@ describe('names from content and precedence', () => {
       ['svg-title', 'option', 'Español'],
       ['titled', 'option', 'Italiano'],
       ['listbox', 'option', '日本語'],
+      ['contents', 'option', 'Österreich'],
+      ['drawn', 'option', 'Swiss flag Schweiz'],
       ['row', 'row', 'Language Deutsch'],
     ];
     for (const [testId, role, name] of cases) {
