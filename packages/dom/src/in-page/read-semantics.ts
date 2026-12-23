@@ -671,7 +671,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     for (let child = node.firstChild; child !== null; child = child.nextSibling) {
       const preceding = out === '' && !starts ? before : out.slice(-2);
       if (child.nodeType === 3 && run && shown) out += casedText((child as Text).data, style.textTransform, node, preceding);
-      else if (child instanceof Element) out += foreignTextOf(child, run, preceding);
+      else if (child instanceof Element && (!svg || localOf(node) !== 'switch' || rawGetClientRects.call(child).length > 0)) out += foreignTextOf(child, run, preceding);
     }
     return starts ? `\n${out}\n` : out;
   };
