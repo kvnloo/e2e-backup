@@ -1,0 +1,293 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MobileResource } from '../../src/bindings.ts';
+import { surfaceOf } from '../../src/handle.ts';
+import { held, Refusal } from '../helpers/fake-driver.ts';
+import { autoAdvanceTimers, deferred } from '../helpers/engine.ts';
+import { cleanup, disposeHarnesses, harness, IOS_TARGET, operation, type Harness } from '../helpers/harness.ts';
+import { SETTINGS_ID } from '../helpers/screens.ts';
+
+beforeEach(() => {
+  vi.stubEnv('CI', '');
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
+
+const driven = (resources: readonly MobileResource[] | undefined): (string | undefined)[] => (resources ?? []).map(({ binding }) => binding.deviceId);
+
+const E17 = { id: 'U-17E', name: 'iPhone 17e' };
+const P17 = { id: 'U-17P', name: 'iPhone 17 Pro' };
+
+const HELD_UDID = '6F1C7E2A-8D4B-4F3A-9C1E-2B7D5A9E0F13';
+
+function notices(): { readonly lines: string[]; readonly onEvent: (event: { readonly message: string }) => void } {
+  const lines: string[] = [];
+  return { lines, onEvent: ({ message }) => lines.push(message) };
+}
+
+function heldBySomeone(h: Harness, ...ids: readonly string[]): void {
+  h.fake.respond('openSession', ({ deviceId }) => {
+    if (ids.includes(deviceId)) throw held(deviceId);
+  });
+}
+
+describe('prepare', () => {
+  it('binds one device per slot from a configured pool, and checks each by opening a driver on it, never the app', async () => {
+    const h = harness({ device: ['iPhone 17e', 'iPhone 17 Pro', 'iPhone Air'] });
+    h.fake.list(E17, P17, 'iPhone Air');
+    const { lines, onEvent } = notices();
+    const { resources, reservedResources } = await h.prepare({ demand: 2, onEvent });
+    expect(resources).toEqual([
+      { binding: { deviceId: 'U-17E', device: 'iPhone 17e' }, session: `e2e-run_1-${IOS_TARGET}-0`, runId: 'run-1', targetName: 'ios', receiptDir: expect.any(String) },
+      { binding: { deviceId: 'U-17P', device: 'iPhone 17 Pro' }, session: `e2e-run_1-${IOS_TARGET}-1`, runId: 'run-1', targetName: 'ios', receiptDir: resources![0]!.receiptDir },
+    ]);
+    expect(JSON.parse(JSON.stringify(resources))).toEqual(resources);
+    expect(reservedResources).toEqual(['U-17E', 'U-17P']);
+    expect(h.fake.methods()).toEqual(['listDevices', 'bootDevice', 'openSession', 'close', 'bootDevice', 'openSession', 'close']);
+    expect(lines).toEqual([
+      'preparing iPhone 17e (U-17E) (1 of 2)',
+      expect.stringMatching(/^iPhone 17e \(U-17E\): boot \d+\.\ds, driver \d+\.\ds$/),
+      'preparing iPhone 17 Pro (U-17P) (2 of 2)',
+      expect.stringMatching(/^iPhone 17 Pro \(U-17P\): boot \d+\.\ds, driver \d+\.\ds$/),
+      'driving 2 ios device(s); not driving iPhone Air',
+    ]);
+  });
+
+  it('boots a device that is shut down, and binds the id it has once it runs', async () => {
+    const h = harness({ device: 'Pixel_9', platform: 'android' });
+    h.fake.list({ id: 'Pixel_9', name: 'Pixel 9', booted: false });
+    h.fake.respond('bootDevice', () => ({ id: 'emulator-5556', name: 'Pixel 9', booted: true }));
+    const { lines, onEvent } = notices();
+    const { resources } = await h.prepare({ onEvent });
+    expect(h.fake.of('bootDevice')).toEqual([['android', 'Pixel_9']]);
+    expect(driven(resources)).toEqual(['emulator-5556']);
+    expect(lines).toContain('booting Pixel 9 (Pixel_9)');
+  });
+
+  it('names each slot\'s session after the run, the target, and the slot, or after the `session` option', () => {
+    const { pool } = harness().runtime;
+    expect(pool.sessionFor('0193a5b2-7c4d-7e8f-9a0b-1c2d3e4f5a6b', 1, 'ios')).toBe(`e2e-0193a5b2_7c4d_7e8f_9a0b_1c2d3e4f5a6b-${IOS_TARGET}-1`);
+    expect(pool.sessionFor('run:1/a', 0, 'ios')).toBe(`e2e-run_1_a-${IOS_TARGET}-0`);
+    expect(pool.sessionFor('run-1', 0, 'ios')).not.toBe(pool.sessionFor('run-1', 0, 'android'));
+    expect(harness({ session: 'qa' }).runtime.pool.sessionFor('run-1', 0, 'ios')).toBe(`qa-run_1-${IOS_TARGET}-0`);
+  });
+
+  it('prepares only the requested device for a dedicated launch and excludes it from later targets', async () => {
+    vi.stubEnv('E2E_DEVICE', 'iPhone 17e');
+    const h = harness();
+    h.fake.list(E17, P17);
+    const overrides = { device: 'iPhone 17 Pro' };
+    const { resources, reservedResources } = await h.prepare({ overrides });
+    expect(reservedResources).toEqual(['U-17P']);
+    await h.start({ resource: resources![0]! });
+    await h.open({ overrides });
+    expect(h.surface.boundDevice).toMatchObject({ deviceId: 'U-17P' });
+    await expect(h.prepare({ targetName: 'other', overrides, reservedResources: reservedResources! })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(h.fake.of('bootDevice')).toEqual([['ios', 'U-17P']]);
+  });
+
+  it('binds the one device E2E_DEVICE names over a configured pool or the booted devices', async () => {
+    vi.stubEnv('E2E_DEVICE', 'iPhone 17 Pro');
+    for (const configured of [['iPhone 17e', 'iPad Pro 11-inch'], undefined]) {
+      const h = harness({ device: configured });
+      h.fake.list(E17, P17);
+      expect(driven((await h.prepare({ demand: 2 })).resources)).toEqual(['U-17P']);
+      await disposeHarnesses();
+    }
+    vi.stubEnv('E2E_DEVICE', ' ');
+    const blank = harness({ device: 'iPhone 17e' });
+    blank.fake.list(E17, P17);
+    expect(driven((await blank.prepare()).resources)).toEqual(['U-17E']);
+  });
+
+  it('leaves the app to the worker\'s first fresh launch, which carries the launch arguments and permissions', async () => {
+    const h = harness({ launchArguments: ['-e2e', 'YES'], permissions: { camera: 'grant' } });
+    const { resources } = await h.prepare();
+    expect(h.fake.methods()).not.toContain('openApp');
+    await h.start({ resource: resources![0]! });
+    await h.open();
+    const before = h.fake.calls.length;
+    await h.handle.openApp!({ restart: true }, operation());
+    expect(h.fake.sent(before)).toEqual([
+      ['setPermission', { bundleId: SETTINGS_ID, permission: 'camera', state: 'grant' }],
+      ['openApp', { bundleId: SETTINGS_ID, relaunch: true, arguments: ['-e2e', 'YES'], environment: {} }],
+    ]);
+  });
+
+  it('discovers every booted device of the platform when no device is named, and binds as many as there are', async () => {
+    const h = harness({ device: undefined });
+    h.fake.list({ name: 'iPhone 17 Pro Max', booted: false }, E17, P17, { name: 'iPhone 15', kind: 'device', booted: false });
+    const { resources } = await h.prepare({ demand: 4 });
+    expect(h.fake.of('listDevices')).toEqual(['ios']);
+    expect(driven(resources)).toEqual(['U-17E', 'U-17P']);
+  });
+
+  it('with nothing booted boots the phone on the newest OS, before a tablet or a TV', async () => {
+    const h = harness({ device: undefined });
+    h.fake.list(
+      { name: 'Apple TV 4K', kind: 'tv', osVersion: '27.0', booted: false },
+      { name: 'iPad Air', osVersion: '27.0', booted: false },
+      { name: 'iPhone 16', osVersion: '9.3', booted: false },
+      { name: 'iPhone 17', osVersion: '26.2', booted: false },
+    );
+    expect(driven((await h.prepare({ demand: 2 })).resources)).toEqual(['iPhone 17']);
+  });
+
+  it('says what the driver knows when no device is here, or none has the configured name', async () => {
+    const none = harness({ device: undefined });
+    none.fake.respond('listDevices', () => ({ devices: [], warnings: ['adb was not found'] }));
+    await expect(none.prepare()).rejects.toMatchObject({ category: 'configuration', code: 'TEST_SETUP_FAILED', message: expect.stringMatching(/^no ios device is here to drive.*adb was not found$/) });
+
+    const typo = harness({ device: 'iPhone 71' });
+    typo.fake.list(E17);
+    await expect(typo.prepare()).rejects.toMatchObject({
+      code: 'INVALID_CONFIG',
+      message: 'mobile: no device is named "iPhone 71"; the ios devices here are iPhone 17e (U-17E)',
+    });
+  });
+
+  it('locally drives the first booted devices and logs the ones it leaves alone', async () => {
+    for (const ci of ['', '0', 'false', 'False']) {
+      vi.stubEnv('CI', ci);
+      const h = harness({ device: undefined });
+      h.fake.list(E17, P17);
+      const { lines, onEvent } = notices();
+      expect(driven((await h.prepare({ onEvent })).resources), `CI=${JSON.stringify(ci)}`).toEqual(['U-17E']);
+      expect(lines.at(-1), `CI=${JSON.stringify(ci)}`).toBe('driving 1 ios device(s); not driving iPhone 17 Pro (U-17P)');
+      await disposeHarnesses();
+    }
+  });
+
+  describe('in CI', () => {
+    const inCi = (): Harness => {
+      vi.stubEnv('CI', 'true');
+      const h = harness({ device: undefined });
+      h.fake.list(E17, P17);
+      return h;
+    };
+
+    it('fails with INVALID_CONFIG when more free booted devices match than slots', async () => {
+      const h = inCi();
+      await expect(h.prepare()).rejects.toMatchObject({
+        code: 'INVALID_CONFIG',
+        message:
+          '2 free booted ios device(s) match, but this run only needs 1 worker slot(s) (iPhone 17e (U-17E), iPhone 17 Pro (U-17P)); in CI, set `device` on the target or pass `--device` (`E2E_DEVICE`) to choose one (fewer runnable work units reduce slots below `workers`)',
+      });
+      expect(h.fake.methods()).not.toContain('bootDevice');
+    });
+
+    it('takes the one that is free, reserved for this run, or named, and all when every slot needs one', async () => {
+      const oneFree = inCi();
+      heldBySomeone(oneFree, 'U-17E');
+      expect(driven((await oneFree.prepare()).resources)).toEqual(['U-17P']);
+      expect(driven((await inCi().prepare({ demand: 2 })).resources)).toEqual(['U-17E', 'U-17P']);
+      expect(driven((await inCi().prepare({ reservedResources: ['U-17E'] })).resources)).toEqual(['U-17P']);
+      const reserved = inCi();
+      await expect(reserved.prepare({ reservedResources: ['U-17E', 'U-17P'] })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+      expect(reserved.fake.methods()).not.toContain('bootDevice');
+      vi.stubEnv('E2E_DEVICE', 'iPhone 17 Pro');
+      expect(driven((await inCi().prepare()).resources)).toEqual(['U-17P']);
+    });
+  });
+
+  it('reads a configured entry as a device id first, then as a name, case and separators aside, one device per entry', async () => {
+    const h = harness({ device: ['r58m12abcde', 'Pixel_8', 'pixel 8', 'Pixel 9'], platform: 'android' });
+    h.fake.list({ id: 'R58M12ABCDE', name: 'Pixel 8' }, { id: '1A2B3C4D', name: 'Pixel 8' }, { id: '5E6F7A8B', name: 'Pixel 8', booted: false }, { id: 'emulator-5554', name: 'Pixel_9' });
+    expect(driven((await h.prepare({ demand: 4 })).resources)).toEqual(['R58M12ABCDE', '1A2B3C4D', '5E6F7A8B', 'emulator-5554']);
+  });
+
+  it('lists no devices for a target that names its device by simulator UDID or emulator serial', async () => {
+    for (const [device, platform] of [['emulator-5556', 'android'], [HELD_UDID, 'ios']] as const) {
+      const h = harness({ device, platform });
+      expect(driven((await h.prepare()).resources)).toEqual([device]);
+      expect(h.fake.methods()).not.toContain('listDevices');
+    }
+  });
+
+  it.each(['listDevices', 'bootDevice', 'openSession'] as const)('ends the run when %s fails, without trying another device', async (method) => {
+    const h = harness({ device: undefined });
+    h.fake.list(E17, P17);
+    h.fake.respond(method, () => {
+      throw new Refusal('ENGINE_FAILURE', 'simctl failed');
+    });
+    await expect(h.prepare()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('simctl failed') });
+    expect(h.fake.of(method)).toHaveLength(1);
+  });
+});
+
+describe('a device another session holds', () => {
+  it('is passed over for the next free one, and the run gets fewer workers when there is none', async () => {
+    const h = harness({ device: ['A', 'B', 'C'] });
+    h.fake.list('A', 'B', 'C');
+    heldBySomeone(h, 'B');
+    const { lines, onEvent } = notices();
+    expect(driven((await h.prepare({ demand: 2, onEvent })).resources)).toEqual(['A', 'C']);
+    expect(lines).toContain('another session drives B; trying the next free device');
+    expect(driven((await h.prepare({ demand: 3 })).resources)).toEqual(['A', 'C']);
+  });
+
+  it('fails prepare with its refusal when no other device is left', async () => {
+    const h = harness({ device: undefined });
+    h.fake.list('A', 'B');
+    heldBySomeone(h, 'A', 'B');
+    await expect(h.prepare()).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      retryable: false,
+      message: expect.stringMatching(/another session drives the device B; no other ios device in the pool is free: boot another one, close the session that holds it, or name a free one/),
+    });
+    await expect(h.prepare({ overrides: { device: 'A' } })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('another session drives the device A') });
+  });
+
+  it('is waited for by the worker it was prepared for, since a worker that just ended may still hold it', async () => {
+    autoAdvanceTimers();
+    const h = harness();
+    let refusals = 2;
+    h.fake.respond('openSession', ({ deviceId }) => {
+      if (refusals-- > 0) throw held(deviceId);
+    });
+    await h.start();
+    expect(h.fake.of('openSession')).toHaveLength(3);
+
+    const taken = harness();
+    taken.fake.respond('openSession', ({ deviceId }) => {
+      throw held(deviceId);
+    });
+    const startedAt = Date.now();
+    await expect(taken.start()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('another session drives the device') });
+    expect(Date.now() - startedAt).toBeLessThan(6_000);
+  });
+
+  it('is passed over by a second context, which says so on its own handle', async () => {
+    const h = harness({ device: ['A', 'B', 'C'] });
+    h.fake.list('A', 'B', 'C');
+    heldBySomeone(h, 'B');
+    const { lines, onEvent } = notices();
+    await h.start({ resource: { binding: { deviceId: 'A' }, session: 'e2e-run-1-0', runId: 'run-1', targetName: 'ios' }, onEvent });
+    await h.open();
+    const second = await h.open();
+    const message = 'another session drives B; trying the next free device';
+    expect(h.events).toContainEqual({ type: 'notice', message });
+    expect(lines).not.toContain(message);
+    expect(surfaceOf(second)!.boundDevice).toMatchObject({ deviceId: 'C', session: expect.stringMatching(/^e2e-run-1-0-ctx-[0-9a-f]{8}$/) });
+    await second.dispose(cleanup());
+  });
+});
+
+describe('a cancelled open', () => {
+  it.each(['start', 'prepare'] as const)('closes the device session that opens after %s was cancelled', async (phase) => {
+    const h = harness({ device: 'iPhone 17' });
+    const opened = deferred();
+    h.fake.respond('openSession', () => opened.promise);
+    const cancel = new AbortController();
+    const pending = phase === 'start' ? h.start({ signal: cancel.signal }) : h.prepare({ signal: cancel.signal });
+    const refused = expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+    await vi.waitFor(() => expect(h.fake.methods()).toContain('openSession'));
+    cancel.abort();
+    await refused;
+    expect(h.fake.methods()).not.toContain('close');
+    opened.resolve();
+    await vi.waitFor(() => expect(h.fake.of('close')).toHaveLength(1));
+  });
+});

@@ -1,0 +1,147 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { nativeDriver, type DriverCall, type NativeMobileDriver } from '../../src/driver.ts';
+import { buildEngine, mobileRuntime } from '../../src/engine.ts';
+import type { MobileOptions } from '../../src/options.ts';
+import type { MobileHandle } from '../../src/handle.ts';
+import type { DriverFailure } from '../../src/wire.ts';
+import { deviceInfo } from '../helpers/fake-driver.ts';
+import { contextOn, operation, PROJECT_ROOT, stepFactory } from '../helpers/harness.ts';
+import { deferred, testIdQuery } from '../helpers/engine.ts';
+import { ANDROID_ID_SNAPSHOT, screenOf, SETTINGS_ID, SETTINGS_SNAPSHOT, type ScreenFixture } from '../helpers/screens.ts';
+
+const CANCELLED: DriverFailure = { code: 'CANCELLED', message: 'the call was cancelled', delivered: false, retryable: false };
+
+interface Addon {
+  readonly native: NativeMobileDriver;
+  readonly calls: { readonly method: string; readonly args: readonly unknown[] }[];
+  readonly cancelled: [sessionId: string | null, requestId: string][];
+  hang(method: string): Promise<void>;
+}
+
+function addon(platform: MobileOptions['platform'] = 'ios', screen: ScreenFixture = SETTINGS_SNAPSHOT): Addon {
+  const calls: Addon['calls'] = [];
+  const cancelled: Addon['cancelled'] = [];
+  const hung = new Map<string, () => void>();
+  const pending = new Map<string, () => void>();
+  const device = deviceInfo(platform);
+  const values: Readonly<Record<string, unknown>> = {
+    listDevices: { devices: [device], warnings: [] },
+    bootDevice: device,
+    openSession: { sessionId: 'native-1', device, unit: platform === 'ios' ? 'pt' : 'dp', scale: 3 },
+    openApp: { bundleId: SETTINGS_ID },
+    snapshot: screenOf(screen, platform),
+    settle: { settled: true, waitedMs: 0, frames: 2 },
+  };
+  const native = new Proxy({}, {
+    get: (_target, name) => {
+      if (name === 'cancel') {
+        return (sessionId: string | null, requestId: string) => {
+          cancelled.push([sessionId, requestId]);
+          pending.get(requestId)?.();
+        };
+      }
+      return async (...args: unknown[]) => {
+        const method = String(name);
+        calls.push({ method, args });
+        const started = hung.get(method);
+        if (started === undefined) return { ok: true, value: values[method] ?? null };
+        const { requestId } = args.at(-1) as { requestId: string };
+        return new Promise((resolve) => {
+          pending.set(requestId, () => resolve({ ok: false, error: CANCELLED }));
+          started();
+        });
+      };
+    },
+  }) as NativeMobileDriver;
+  return {
+    native,
+    calls,
+    cancelled,
+    hang: (method) => {
+      const started = deferred();
+      hung.set(method, () => started.resolve());
+      return started.promise;
+    },
+  };
+}
+
+const call = (signal: AbortSignal, timeoutMs = 5_000): DriverCall => ({ signal, timeoutMs });
+
+const ending: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  await Promise.all(ending.splice(0).map((end) => end()));
+});
+
+async function opened(fake: Addon, platform: MobileOptions['platform'] = 'ios'): Promise<MobileHandle> {
+  const runtime = mobileRuntime({ platform, transition: 0, settle: false, app: { bundleId: SETTINGS_ID } }, nativeDriver(() => fake.native));
+  const worker = await buildEngine(runtime).start!({
+    projectRoot: PROJECT_ROOT,
+    resource: { binding: { deviceId: deviceInfo(platform).id }, session: 'cancel', runId: 'run', targetName: platform },
+    headed: false,
+    signal: new AbortController().signal,
+    onEvent: () => undefined,
+  });
+  ending.push(() => worker.dispose({ signal: AbortSignal.timeout(1_000) }));
+  const handle = await worker.launch({ signal: new AbortController().signal });
+  await handle.openApp!({ restart: true }, operation());
+  return handle;
+}
+
+it('cancels the native request an aborted call started, on its own session, and sends nothing for one aborted already', async () => {
+  const fake = addon();
+  const driver = nativeDriver(() => fake.native);
+  const session = await driver.openSession({ platform: 'ios', deviceId: 'A' }, call(new AbortController().signal));
+  if (!session.ok) throw new Error(session.error.message);
+  const started = fake.hang('tap');
+  const controller = new AbortController();
+  const tapping = session.value.tap!({ point: { x: 1, y: 2 } }, call(controller.signal, 1_500.4));
+  await started;
+  controller.abort();
+  expect(await tapping).toEqual({ ok: false, error: CANCELLED });
+  const [sessionId, params, options] = fake.calls.at(-1)!.args as [string, unknown, { requestId: string; timeoutMs: number }];
+  expect([sessionId, params, options.timeoutMs]).toEqual(['native-1', { point: { x: 1, y: 2 } }, 1_501]);
+  expect(fake.cancelled).toEqual([['native-1', options.requestId]]);
+
+  const before = fake.calls.length;
+  expect(await session.value.tap!({ point: { x: 1, y: 2 } }, call(controller.signal))).toMatchObject({ ok: false, error: { code: 'CANCELLED', delivered: false } });
+  expect(fake.calls).toHaveLength(before);
+});
+
+it('closes a session that opens after its call was cancelled', async () => {
+  const fake = addon();
+  const controller = new AbortController();
+  const native = { ...fake.native, cancel: () => undefined, closeSession: vi.fn(async () => ({ ok: true, value: null })), openSession: async () => {
+    controller.abort();
+    return { ok: true, value: { sessionId: 'late', device: deviceInfo('ios'), unit: 'pt', scale: 3 } };
+  } } as unknown as NativeMobileDriver;
+  const answer = await nativeDriver(() => native).openSession({ platform: 'ios', deviceId: 'A' }, call(controller.signal));
+  expect(answer).toMatchObject({ ok: false, error: { code: 'CANCELLED' } });
+  expect(native.closeSession).toHaveBeenCalledWith('late', expect.anything());
+});
+
+it.each(['caller abort', 'input deadline', 'keyboard dismiss abort'] as const)('cancels input pending in the native driver after %s', async (reason) => {
+  const fake = addon();
+  const handle = await opened(fake);
+  const controller = new AbortController();
+  const given = operation(controller.signal, reason === 'input deadline' ? 100 : 30_000);
+  const method = reason === 'keyboard dismiss abort' ? 'dismissKeyboard' : 'tap';
+  const started = fake.hang(method);
+  const [target] = await handle.locate!(testIdQuery('ABOUT'), given);
+  const sending = method === 'tap' ? handle.perform!(target!.ref, { kind: 'tap' }, given) : handle.keyboard!.dismiss!(given);
+  const rejected = expect(sending).rejects.toMatchObject({ code: reason === 'input deadline' ? 'ACTION_MAY_HAVE_COMMITTED' : 'CANCELLED' });
+  await started;
+  if (reason !== 'input deadline') controller.abort();
+  await rejected;
+  const sent = fake.calls.filter((made) => made.method === method);
+  expect(sent).toHaveLength(1);
+  expect(fake.cancelled).toEqual([['native-1', (sent[0]!.args.at(-1) as { requestId: string }).requestId]]);
+});
+
+it('cancels a hardware button press still pending when the input budget runs out', async () => {
+  const fake = addon('android', ANDROID_ID_SNAPSHOT);
+  const handle = await opened(fake, 'android');
+  void fake.hang('pressButton');
+  await expect(contextOn(handle, stepFactory(new AbortController().signal, 100)).pressButton('power')).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+  expect(fake.cancelled).toHaveLength(1);
+});

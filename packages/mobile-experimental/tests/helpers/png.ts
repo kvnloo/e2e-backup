@@ -1,0 +1,44 @@
+import { crc32, deflateSync } from 'node:zlib';
+import { decodeSync, encodeSync, type PngEncodeOptions } from '@swc/anyfiles-image';
+
+export interface DecodedPng {
+  readonly width: number;
+  readonly height: number;
+  readonly channels: number;
+  readonly pixels: Uint8Array;
+}
+
+export function decodePng(bytes: Uint8Array): DecodedPng {
+  const { width, height, data, info } = decodeSync(bytes, { formats: ['png'] });
+  if (info.format !== 'png' || (info.colorType !== 'rgb' && info.colorType !== 'rgba')) throw new Error('expected an RGB or RGBA PNG');
+  return { width, height, channels: 4, pixels: data };
+}
+
+function chunk(type: string, data: Uint8Array = new Uint8Array()): Buffer {
+  const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+  const out = Buffer.alloc(body.length + 8);
+  out.writeUInt32BE(data.length, 0);
+  body.copy(out, 4);
+  out.writeUInt32BE(crc32(body), body.length + 4);
+  return out;
+}
+
+export function rawPng(width: number, height: number, depth: number, colorType: number, rows: readonly (readonly number[])[]): Uint8Array {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = depth;
+  header[9] = colorType;
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(Buffer.concat(rows.map((row) => Buffer.from([0, ...row]))))),
+    chunk('IEND'),
+  ]);
+}
+
+export function encodePng(image: DecodedPng, filter: PngEncodeOptions['filter'] = 'adaptive'): Uint8Array {
+  if (image.channels === 4) return new Uint8Array(encodeSync({ width: image.width, height: image.height, data: image.pixels }, { format: 'png', filter }));
+  const stride = image.width * 3;
+  return rawPng(image.width, image.height, 8, 2, Array.from({ length: image.height }, (_, row) => [...image.pixels.subarray(row * stride, (row + 1) * stride)]));
+}

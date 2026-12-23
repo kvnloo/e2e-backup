@@ -21,10 +21,10 @@ const ADDONS: Readonly<Record<string, AddonSpec>> = {
     types: 'src/native.ts',
     typeImports: ["import type { Envelope, Launched, Pressed, RawMenuItem, RawMenuLevelItem, RawWindow, Reopened, RunningCopy } from './driver.ts';", "import type { RawSnapshot } from './nodes.ts';"],
   },
-  mobile: {
+  'mobile-experimental': {
     crate: 'e2e-mobile-napi',
-    package: 'mobile',
-    file: 'mobile',
+    package: 'mobile-experimental',
+    file: 'mobile-experimental',
     targets: { 'aarch64-apple-darwin': 'darwin-arm64', 'x86_64-apple-darwin': 'darwin-x64', 'x86_64-unknown-linux-gnu': 'linux-x64-gnu', 'x86_64-pc-windows-msvc': 'win32-x64' },
     types: 'src/native.ts',
     typeImports: [

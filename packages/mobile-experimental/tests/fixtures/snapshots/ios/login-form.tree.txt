@@ -1,0 +1,10 @@
+screen
+  application "e2e Benchmark"
+    navigation #Login Form
+      button "Benchmark Examples" #BackButton
+      text "Login Form"
+    text "Use tester@tester.army / benchmark123"
+      text "Use tester@tester.army / benchmark123"
+    textbox #email-input placeholder="Email"
+    textbox [secure] #password-input placeholder="Password"
+    other "Log in" #login-button

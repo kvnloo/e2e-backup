@@ -1,0 +1,14 @@
+screen
+  application "e2e Benchmark"
+    navigation #Debounced Search
+      button "Benchmark Examples" #BackButton
+      text "Debounced Search"
+    text "Search for and select \"Benchmark Target\""
+      text "Search for and select \"Benchmark Target\""
+    textbox #search-input placeholder="Search…"
+    other #search-results
+      scroll-view
+        other "Vertical scroll bar, 1 page" value="0%"
+        other "Horizontal scroll bar, 1 page" value="0%"
+        other "Vertical scroll bar, 1 page" value="0%"
+        other "Horizontal scroll bar, 1 page" value="0%"

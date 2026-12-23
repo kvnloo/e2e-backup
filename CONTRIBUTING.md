@@ -162,6 +162,7 @@ This project is a pnpm monorepo. `packages/` holds what publishes to npm,
 - `packages/e2e`: the published `e2e` package (SDK, runner, CLI), built on `@e2e-dev/core`
 - `packages/web`: the published `@e2e-dev/web` browser engine
 - `packages/mobile`: the published `@e2e-dev/mobile` mobile engine
+- `packages/mobile-experimental`: `@e2e-dev/mobile-experimental`, the mobile engine on a native Rust driver from `crates/`
 - `packages/decision`: the decision-model executor and test filter on the public `StepExecutor` and `TestFilter` contracts
 - `packages/acp`: the `@e2e-dev/acp` executor that runs agent steps on a coding agent over ACP
 - `apps/testbed`: private dogfood suite that consumes the built packages

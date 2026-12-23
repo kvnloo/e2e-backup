@@ -1,0 +1,39 @@
+screen
+  group
+    group
+      group
+        group #dev.e2e.benchmark:id/action_bar_root
+          group #android:id/content
+            group
+              group
+                group
+                  group
+                    group
+                      group
+                        button "Navigate up"
+                        text "Control Inventory"
+                    group
+                      group
+                        group #inventory-scroll
+                          group
+                            heading "Inventory heading" text="Plain controls, every state exposed" #inventory-header content-desc="Inventory heading"
+                            text "scheme: light" #color-scheme
+                            text "orientation: portrait" #orientation
+                            text "411x914" #window-size
+                            tablist #section-tabs
+                            tab "Fields" [selected] #tab-fields
+                              text "Fields"
+                            tab "Toggles" #tab-toggles
+                              text "Toggles"
+                            tab "Gestures" #tab-gestures
+                              text "Gestures"
+                            tab "Device" #tab-device
+                              text "Device"
+                            textbox "Name field" text="Ada Lovelace" value="Ada Lovelace" #name-input content-desc="Name field" placeholder="Type your name"
+                            text "name: Ada Lovelace" #name-echo
+                            textbox "Passphrase field" text="Passphrase" [secure] #passphrase-input content-desc="Passphrase field" placeholder="Passphrase"
+                            text "passphrase length: 0" #passphrase-length
+                            textbox "Key echo field" text="Key echo" #key-input content-desc="Key echo field" placeholder="Key echo"
+                            text "key: none" #key-status
+                            button "Show focus fields" #show-focus-fields
+                              text "Show focus fields"

@@ -1,0 +1,24 @@
+{
+  "viewport": {"width": 402, "height": 874},
+  "scale": 3,
+  "unit": "pt",
+  "orientation": "portrait",
+  "appName": "dev.e2e.benchmark",
+  "appBundleId": "dev.e2e.benchmark",
+  "keyboard": {"state": "absent"},
+  "truncated": false,
+  "warnings": [],
+  "captureMs": 0,
+  "nodes": [
+    {"index": 0, "depth": 0, "role": "Application", "subrole": "UIApplication", "label": "e2e Benchmark", "rect": {"x": 0, "y": 0, "width": 402, "height": 874}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": false, "invisible": false, "onKeyboard": false},
+    {"index": 1, "depth": 1, "role": "StaticText", "subrole": "RCTParagraphComponentView", "label": "Home", "rect": {"x": 177.3333282470703, "y": 71, "width": 47.333343505859375, "height": 20.333335876464844}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 2, "depth": 2, "role": "StaticText", "subrole": "RCTAccessibilityElement", "label": "Home", "rect": {"x": 177.3333282470703, "y": 71, "width": 47.333343505859375, "height": 20.333335876464844}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 3, "depth": 1, "role": "StaticText", "subrole": "RCTParagraphComponentView", "label": "Home", "identifier": "home-tab-content", "rect": {"x": 173.3333282470703, "y": 422.00000762939453, "width": 55, "height": 24}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 4, "depth": 2, "role": "StaticText", "subrole": "RCTAccessibilityElement", "label": "Home", "rect": {"x": 173.3333282470703, "y": 422.00000762939453, "width": 55, "height": 24}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 5, "depth": 1, "role": "StaticText", "subrole": "RCTParagraphComponentView", "label": "Go to the Actions tab and press the button there.", "rect": {"x": 52.66666793823242, "y": 454.00000762939453, "width": 296.66668701171875, "height": 15.666656494140625}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 6, "depth": 2, "role": "StaticText", "subrole": "RCTAccessibilityElement", "label": "Go to the Actions tab and press the button there.", "rect": {"x": 52.66666793823242, "y": 454.00000762939453, "width": 296.66668701171875, "height": 15.666656494140625}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 7, "depth": 1, "role": "Button", "subrole": "RCTViewComponentView", "label": "Home, tab, 1 of 3", "identifier": "tab-home", "rect": {"x": 0, "y": 791.3333333432674, "width": 134, "height": 48.66668701171875}, "enabled": true, "selected": true, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 8, "depth": 1, "role": "Button", "subrole": "RCTViewComponentView", "label": "Feed, tab, 2 of 3", "identifier": "tab-feed", "rect": {"x": 134, "y": 791.3333333432674, "width": 134, "height": 48.66668701171875}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 9, "depth": 1, "role": "Button", "subrole": "RCTViewComponentView", "label": "Actions, tab, 3 of 3", "identifier": "tab-actions", "rect": {"x": 268, "y": 791.3333333432674, "width": 134, "height": 48.66668701171875}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false}
+  ]
+}

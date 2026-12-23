@@ -1,0 +1,260 @@
+import { createHash } from 'node:crypto';
+import type { LocatorExpression, SemanticNode, ViewportSize } from '@e2e-dev/core/engine';
+import { keyboardShownIn } from './keyboard.ts';
+import { isWithin, keyboardBand, mayTakeText, projectSnapshot, rectOf, type ProjectedNode, type ProjectedSnapshot } from './nodes.ts';
+import { obj } from './objects.ts';
+import { above } from './scroll-to.ts';
+import { centreOf, contains, sameRect } from './support.ts';
+import type { NodeTarget, Point, RawSnapshot, Rect } from './wire.ts';
+
+export interface Capture {
+  readonly raw: RawSnapshot;
+  readonly startedAt: number;
+  readonly durationMs: number;
+  readonly action: number;
+  readonly focusRead?: 'transition' | 'settled' | undefined;
+}
+
+export interface ScreenRead {
+  readonly startedAt: number;
+  readonly durationMs: number;
+  readonly action: number;
+  readonly complete: boolean;
+  readonly layout: string;
+  readonly keyboardVisible: boolean;
+  readonly keyboardTop: number | undefined;
+}
+
+export interface Screen extends ProjectedSnapshot {
+  readonly capture: Capture;
+  readonly read: ScreenRead;
+}
+
+export function readScreen(capture: Capture, mintId: () => string): Screen {
+  const { raw, startedAt, durationMs, action } = capture;
+  const { keyboard, viewport } = raw;
+  const drawn = keyboardBand(raw.nodes, viewport);
+  const frame = keyboard.state === 'visible' && keyboard.frame.height > 0 ? keyboard.frame : undefined;
+  const projection = projectSnapshot(raw.nodes, { mintId, viewport, keyboard: keyboard.state === 'unknown' ? drawn : frame });
+  return {
+    ...projection,
+    capture,
+    read: {
+      startedAt,
+      durationMs,
+      action,
+      complete: !raw.truncated,
+      layout: layoutOf(projection.index),
+      keyboardVisible: keyboardShownIn(raw) === true,
+      keyboardTop: keyboardTop(viewport, frame, drawn),
+    },
+  };
+}
+
+function keyboardTop({ height }: ViewportSize, ...bands: readonly (Rect | undefined)[]): number | undefined {
+  const tops = bands.flatMap((band) => band?.y ?? []);
+  return tops.length === 0 ? undefined : Math.min(height, ...tops);
+}
+
+export function aboveKeyboard(rect: Rect, { keyboardTop: top, keyboardVisible }: ScreenRead): Rect | undefined {
+  return top === undefined && keyboardVisible ? undefined : above(rect, top);
+}
+
+function layoutOf(index: readonly ProjectedNode[]): string {
+  const rects = index
+    .flatMap(({ onKeyboard, node: { role, testId, rect } }) => {
+      if (onKeyboard) return [];
+
+      if (role === 'text') {
+        if (testId === undefined) return [];
+
+        return rect === undefined ? [`text ${testId}`] : [`text ${testId} ${Math.round(rect.x)},${Math.round(rect.y)}`];
+      }
+
+      return rect === undefined
+        ? []
+        : [`${role ?? ''} ${testId ?? ''} ${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.width)},${Math.round(rect.height)}`];
+    })
+    .toSorted()
+    .join('\n');
+  return createHash('sha1').update(rects).digest('base64');
+}
+
+export interface Aim {
+  readonly point: Point;
+  readonly target: NodeTarget;
+  readonly blocked: 'covered' | 'off screen' | undefined;
+}
+
+export interface NodeBinding {
+  readonly id: string;
+  readonly node: SemanticNode;
+  readonly aim: Aim | undefined;
+  readonly controlAim: Aim | undefined;
+  readonly viewport: ViewportSize;
+  readonly takesText: boolean;
+  readonly ordinal: number;
+  readonly lookalikes: number;
+  readonly read: ScreenRead;
+  readonly locatedBy: LocatorExpression | undefined;
+}
+
+export function bindNode(entry: ProjectedNode, screen: Screen, locatedBy?: LocatorExpression): NodeBinding {
+  const { children: _children, ...node } = entry.node;
+  const place = lookalikesIn(screen.index).places.get(entry);
+  const aim = aimAt(entry, screen);
+  const control = controlOf(entry, screen.index);
+  return {
+    id: entry.id,
+    node,
+    aim,
+    controlAim: control === entry ? aim : aimAt(control, screen),
+    viewport: screen.viewport,
+    takesText: mayTakeText(entry.node),
+    ordinal: place?.ordinal ?? -1,
+    lookalikes: place?.group.length ?? 0,
+    read: screen.read,
+    locatedBy,
+  };
+}
+
+function aimAt(entry: ProjectedNode, { index, viewport }: Screen): Aim | undefined {
+  const { raw } = entry;
+  const rect = rectOf(raw);
+  if (rect === undefined) return undefined;
+  const point = centreOf(rect);
+  const { role, identifier, label } = raw;
+  return { point, target: obj({ role, identifier, label, rect: { ...rect } }), blocked: blockedAt(point, entry, index, viewport) };
+}
+
+function blockedAt(point: Point, entry: ProjectedNode, index: readonly ProjectedNode[], viewport: ViewportSize): Aim['blocked'] {
+  if (!contains({ x: 0, y: 0, ...viewport }, point)) return 'off screen';
+  const { raw } = entry;
+  if (raw.hittable || !raw.enabled || raw.invisible) return undefined;
+  const position = lookalikesIn(index).places.get(entry)?.position ?? index.length;
+  for (let at = position + 1; at < index.length; at += 1) {
+    const inside = (index[at] as ProjectedNode).raw;
+    if (inside.depth <= raw.depth) break;
+    if (inside.hittable && contains(inside.rect, point)) return undefined;
+  }
+  return 'covered';
+}
+
+function depthBelow(entry: ProjectedNode, ancestor: ProjectedNode): number {
+  let hops = 0;
+  for (let current = entry.parent; current !== undefined; current = current.parent) {
+    hops += 1;
+    if (current === ancestor) return hops;
+  }
+  return hops;
+}
+
+function controlOf(entry: ProjectedNode, index: readonly ProjectedNode[]): ProjectedNode {
+  const { role } = entry.node;
+  if (role !== 'switch' && role !== 'checkbox') return entry;
+  let control = entry;
+  let depth = 0;
+  for (const candidate of index) {
+    if (candidate.node.role !== role || candidate.node.rect === undefined || !isWithin(candidate, entry)) continue;
+    const candidateDepth = depthBelow(candidate, entry);
+    if (candidateDepth > depth) {
+      control = candidate;
+      depth = candidateDepth;
+    }
+  }
+  return control;
+}
+
+export function sameInputPolicy(before: SemanticNode, after: SemanticNode): boolean {
+  return before.inputPurpose === after.inputPurpose &&
+    before.states?.disabled === after.states?.disabled &&
+    before.states?.secure === after.states?.secure &&
+    before.states?.hidden === after.states?.hidden;
+}
+
+interface Lookalikes {
+  readonly groups: ReadonlyMap<string, readonly ProjectedNode[]>;
+  readonly places: ReadonlyMap<ProjectedNode, { readonly position: number; readonly ordinal: number; readonly group: readonly ProjectedNode[] }>;
+}
+
+function lookalikeKey({ role, testId, name, text }: SemanticNode): string {
+  return JSON.stringify([role, testId, name, text]);
+}
+
+const lookalikesByIndex = new WeakMap<readonly ProjectedNode[], Lookalikes>();
+
+function lookalikesIn(index: readonly ProjectedNode[]): Lookalikes {
+  const known = lookalikesByIndex.get(index);
+  if (known !== undefined) return known;
+
+  const groups = new Map<string, ProjectedNode[]>();
+  const places = new Map<ProjectedNode, { position: number; ordinal: number; group: readonly ProjectedNode[] }>();
+  for (const [position, entry] of index.entries()) {
+    const key = lookalikeKey(entry.node);
+    const group = groups.get(key) ?? [];
+    places.set(entry, { position, ordinal: group.length, group });
+    group.push(entry);
+    groups.set(key, group);
+  }
+
+  const grouped = { groups, places };
+  lookalikesByIndex.set(index, grouped);
+  return grouped;
+}
+
+function alike({ node }: NodeBinding, index: readonly ProjectedNode[]): readonly ProjectedNode[] {
+  return lookalikesIn(index).groups.get(lookalikeKey(node)) ?? [];
+}
+
+function named({ node }: NodeBinding, index: readonly ProjectedNode[]): ProjectedNode[] {
+  return index.filter((candidate) => candidate.node.role === node.role && candidate.node.testId === node.testId);
+}
+
+export function standsAlone(entry: NodeBinding, before: readonly ProjectedNode[]): boolean {
+  return (entry.node.testId !== undefined && named(entry, before).length === 1) || alike(entry, before).length === 1;
+}
+
+export function findTapped(entry: NodeBinding, index: readonly ProjectedNode[], before: readonly ProjectedNode[]): ProjectedNode | undefined {
+  const { testId, rect } = entry.node;
+  if (testId !== undefined && named(entry, before).length === 1) {
+    const now = named(entry, index);
+    return now.length === 1 ? now[0] : undefined;
+  }
+  const here = alike(entry, index);
+  if (alike(entry, before).length !== 1 || here.length !== 1) return undefined;
+  return sameRect(here[0]?.node.rect, rect) ? here[0] : undefined;
+}
+
+export function refind(entry: NodeBinding, index: readonly ProjectedNode[]): ProjectedNode | undefined {
+  const candidates = alike(entry, index);
+  if (candidates.length <= 1 || entry.node.rect === undefined) return candidates[0];
+  const was = centreOf(entry.node.rect);
+  let best = candidates[0];
+  let bestDistance = Number.POSITIVE_INFINITY;
+  const ordered = candidates.length === entry.lookalikes;
+  for (const [position, candidate] of candidates.entries()) {
+    if (candidate.node.rect === undefined) continue;
+    const at = centreOf(candidate.node.rect);
+    const distance = Math.hypot(at.x - was.x, at.y - was.y);
+    if (distance < bestDistance || (distance === bestDistance && ordered && position === entry.ordinal)) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+export function samePlace(entry: NodeBinding, index: readonly ProjectedNode[]): ProjectedNode | undefined {
+  const found = refind(entry, index);
+  return found !== undefined && sameRect(found.node.rect, entry.node.rect) ? found : undefined;
+}
+
+export function secureBounds({ index }: Screen): readonly Rect[] | undefined {
+  const bounds: Rect[] = [];
+  for (const { node } of index) {
+    if (node.states?.secure !== true) continue;
+    if (node.rect === undefined) return undefined;
+    bounds.push(node.rect);
+  }
+  return bounds;
+}

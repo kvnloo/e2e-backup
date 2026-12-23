@@ -1,0 +1,9 @@
+screen
+  application "e2e Benchmark"
+    navigation #Error Recovery
+      button "Benchmark Examples" #BackButton
+      text "Error Recovery"
+    other #error-banner
+    text "Network error: could not load drafts"
+      text "Network error: could not load drafts"
+    other "Retry" #retry-button

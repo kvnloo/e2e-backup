@@ -103,6 +103,19 @@ pnpm --filter @e2e-dev/mobile-benchmark test             # tests/ on both target
 AI_GATEWAY_API_KEY=... pnpm --filter @e2e-dev/mobile-benchmark test:agent
 ```
 
+`e2e.experimental.config.ts` runs the same `tests/` on
+`@e2e-dev/mobile-experimental`, to compare it with `@e2e-dev/mobile`. Build its
+native driver first (needs [rustup](https://rustup.rs)):
+
+```bash
+pnpm --filter @e2e-dev/mobile-experimental run build:native
+cd apps/mobile-benchmark
+node node_modules/e2e/dist/cli/bin.js run --config e2e.experimental.config.ts --target ios-simulator
+```
+
+The `unstable_raw` test in `tests/device-fixture.e2e.ts` fails there: it reads
+`client`, which the experimental engine replaces with `driver`.
+
 The configs pin the app by bundle id (`dev.e2e.benchmark`) and expect it
 installed. To install a build first, point `E2E_MOBILE_BENCHMARK_IOS_APP` at
 a simulator `.app` or `E2E_MOBILE_BENCHMARK_ANDROID_APP` at an `.apk`; the

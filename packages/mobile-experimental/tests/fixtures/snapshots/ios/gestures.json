@@ -1,0 +1,23 @@
+{
+  "viewport": {"width": 402, "height": 874},
+  "scale": 3,
+  "unit": "pt",
+  "orientation": "portrait",
+  "appName": "dev.e2e.benchmark",
+  "appBundleId": "dev.e2e.benchmark",
+  "keyboard": {"state": "absent"},
+  "truncated": false,
+  "warnings": [],
+  "captureMs": 0,
+  "nodes": [
+    {"index": 0, "depth": 0, "role": "Application", "subrole": "UIApplication", "label": "e2e Benchmark", "rect": {"x": 0, "y": 0, "width": 402, "height": 874}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": false, "invisible": false, "onKeyboard": false},
+    {"index": 1, "depth": 1, "role": "NavigationBar", "subrole": "UINavigationBar", "identifier": "Gestures", "rect": {"x": 0, "y": 62, "width": 402, "height": 54}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 2, "depth": 2, "role": "Button", "subrole": "UIAccessibilityBackButtonElement", "label": "Benchmark Examples", "identifier": "BackButton", "rect": {"x": 16.00000000000001, "y": 62, "width": 219.66666666666666, "height": 44}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 3, "depth": 2, "role": "StaticText", "subrole": "UILabel", "label": "Gestures", "rect": {"x": 247.66666666666663, "y": 73.66666666666666, "width": 72.33333333333331, "height": 20.66666666666667}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 4, "depth": 1, "role": "StaticText", "subrole": "RCTParagraphComponentView", "label": "Step 1 of 3", "rect": {"x": 168.3333282470703, "y": 435.6666564941406, "width": 65, "height": 15.66668701171875}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 5, "depth": 2, "role": "StaticText", "subrole": "RCTAccessibilityElement", "label": "Step 1 of 3", "rect": {"x": 168.3333282470703, "y": 435.6666564941406, "width": 65, "height": 15.66668701171875}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 6, "depth": 1, "role": "StaticText", "subrole": "RCTParagraphComponentView", "label": "Long-press the button below (hold ~1 second)", "rect": {"x": 33.33333206176758, "y": 467.3333435058594, "width": 335.33331298828125, "height": 19.33331298828125}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 7, "depth": 2, "role": "StaticText", "subrole": "RCTAccessibilityElement", "label": "Long-press the button below (hold ~1 second)", "rect": {"x": 33.33333206176758, "y": 467.3333435058594, "width": 335.33331298828125, "height": 19.33331298828125}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 8, "depth": 1, "role": "Other", "subrole": "RCTViewComponentView", "label": "Hold me", "identifier": "long-press-target", "rect": {"x": 137.6666717529297, "y": 503, "width": 126.99998474121094, "height": 51.333343505859375}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false}
+  ]
+}

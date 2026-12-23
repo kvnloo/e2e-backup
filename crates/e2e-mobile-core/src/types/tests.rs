@@ -37,14 +37,14 @@ fn wire_ts() -> String {
 
 #[test]
 fn wire_ts_is_what_these_types_say() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/mobile/src/wire.ts");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/mobile-experimental/src/wire.ts");
     let current = wire_ts();
     if std::env::var_os("WRITE_WIRE").is_some() {
         std::fs::write(&path, &current).expect("wire.ts is written");
     }
     // A Windows checkout may carry CRLF.
     let committed = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
-    assert!(committed == current, "packages/mobile/src/wire.ts is stale: run `WRITE_WIRE=1 cargo test -p e2e-mobile-core wire_ts`");
+    assert!(committed == current, "packages/mobile-experimental/src/wire.ts is stale: run `WRITE_WIRE=1 cargo test -p e2e-mobile-core wire_ts`");
 }
 
 #[test]

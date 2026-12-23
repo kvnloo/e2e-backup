@@ -1,0 +1,19 @@
+{
+  "viewport": {"width": 402, "height": 874},
+  "scale": 3,
+  "unit": "pt",
+  "orientation": "portrait",
+  "appName": "dev.e2e.benchmark",
+  "appBundleId": "dev.e2e.benchmark",
+  "keyboard": {"state": "absent"},
+  "truncated": false,
+  "warnings": [],
+  "captureMs": 0,
+  "nodes": [
+    {"index": 0, "depth": 0, "role": "Application", "subrole": "UIApplication", "label": "e2e Benchmark", "rect": {"x": 0, "y": 0, "width": 402, "height": 874}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": false, "invisible": false, "onKeyboard": false},
+    {"index": 1, "depth": 1, "role": "NavigationBar", "subrole": "UINavigationBar", "identifier": "Modal Flow", "rect": {"x": 0, "y": 62, "width": 402, "height": 54}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 2, "depth": 2, "role": "Button", "subrole": "UIAccessibilityBackButtonElement", "label": "Benchmark Examples", "identifier": "BackButton", "rect": {"x": 16.00000000000001, "y": 62, "width": 219.66666666666666, "height": 44}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 3, "depth": 2, "role": "StaticText", "subrole": "UILabel", "label": "Modal Flow", "rect": {"x": 247.66666666666669, "y": 73.66666666666666, "width": 90, "height": 20.66666666666667}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false},
+    {"index": 4, "depth": 1, "role": "Other", "subrole": "RCTViewComponentView", "label": "Open modal", "identifier": "open-modal-button", "rect": {"x": 131.3333282470703, "y": 473.3333435058594, "width": 139.3333282470703, "height": 43.33331298828125}, "enabled": true, "selected": false, "focused": false, "secure": false, "hintShowing": false, "heading": false, "scrollable": false, "hiddenAbove": false, "hiddenBelow": false, "hittable": true, "invisible": false, "onKeyboard": false}
+  ]
+}

@@ -337,6 +337,9 @@ importers:
       '@e2e-dev/mobile':
         specifier: workspace:*
         version: link:../../packages/mobile
+      '@e2e-dev/mobile-experimental':
+        specifier: workspace:*
+        version: link:../../packages/mobile-experimental
       '@expo/fingerprint':
         specifier: 0.20.17
         version: 0.20.17(supports-color@8.1.1)
@@ -1109,13 +1112,44 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(jsdom@26.1.0(supports-color@8.1.1))(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
-  packages/mobile/npm/darwin-arm64: {}
+  packages/mobile-experimental:
+    dependencies:
+      '@swc/anyfiles-image':
+        specifier: 0.4.0
+        version: 0.4.0
+      tar:
+        specifier: 8.1.12
+        version: 8.1.12
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@e2e-dev/core':
+        specifier: workspace:*
+        version: link:../core
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12
+      ai:
+        specifier: 7.1.11
+        version: 7.1.11(zod@4.6.7)
+      e2e:
+        specifier: workspace:*
+        version: link:../e2e
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(jsdom@26.1.0(supports-color@8.1.1))(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
-  packages/mobile/npm/darwin-x64: {}
+  packages/mobile-experimental/npm/darwin-arm64: {}
 
-  packages/mobile/npm/linux-x64-gnu: {}
+  packages/mobile-experimental/npm/darwin-x64: {}
 
-  packages/mobile/npm/win32-x64: {}
+  packages/mobile-experimental/npm/linux-x64-gnu: {}
+
+  packages/mobile-experimental/npm/win32-x64: {}
 
   packages/moli:
     devDependencies:

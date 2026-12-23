@@ -1,0 +1,53 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { expect, it } from 'vitest';
+import { buildEngine, mobileRuntime } from '../../src/engine.ts';
+import { mobileTools } from '../../src/tools.ts';
+import { createFakeDriver } from '../helpers/fake-driver.ts';
+import { SETTINGS_ID } from '../helpers/screens.ts';
+
+const builtRunnerModule = new URL('../../../e2e/dist/run/runner.js', import.meta.url).href;
+const { run } = (await import(builtRunnerModule)) as {
+  run: (options: object) => Promise<{ status: string }>;
+};
+
+it('offers pixel verbs after a secret fill', async () => {
+  const root = fileURLToPath(new URL('../../../e2e/tests/tmp-projects/', import.meta.url));
+  mkdirSync(root, { recursive: true });
+  const project = mkdtempSync(path.join(root, 'tool-pixels-'));
+  writeFileSync(path.join(project, 'test.e2e.ts'), `import { test, credentials } from 'e2e';
+    test('keep pixels', async ({ app, screen, agent }) => {
+      await app.open();
+      await screen.getByRole('textbox', { name: 'Password' }).fill(credentials.user('audit').password);
+      await agent.act('inspect the pixels');
+    });`);
+  const engine = buildEngine(mobileRuntime({ app: { bundleId: SETTINGS_ID }, platform: 'ios' }, createFakeDriver().driver));
+  let offered: string[] = [];
+  const model = {
+    specificationVersion: 'v4' as const, provider: 'test', modelId: 'scripted', supportedUrls: {},
+    doStream: async () => { throw new Error('unused'); },
+    doGenerate: async (options: { tools?: readonly { name: string }[] }) => {
+      offered = (options.tools ?? []).map((tool) => tool.name);
+      return {
+        content: [{ type: 'tool-call', toolCallId: 'call-1', toolName: 'complete_step',
+          input: JSON.stringify({ status: 'passed', summary: 'inspected' }) }],
+        finishReason: { unified: 'tool-calls', raw: 'tool-calls' },
+        usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } }, warnings: [],
+      };
+    },
+  };
+  try {
+    const outcome = await run({ cwd: project, quiet: true, env: {}, rawConfig: {
+      tests: '*.e2e.ts', targets: [{ name: 'ios', engine }], cache: 'off',
+      credentials: { audit: { username: 'audit', password: () => 'synthetic-device-secret' } },
+      agents: { default: { tools: mobileTools(engine), model } },
+    } });
+    expect(outcome.status).toBe('passed');
+    expect(offered).toContain('open_app');
+    expect(offered).toContain('screenshot');
+    expect(offered).toContain('tap_at');
+  } finally {
+    rmSync(project, { recursive: true, force: true });
+  }
+});
