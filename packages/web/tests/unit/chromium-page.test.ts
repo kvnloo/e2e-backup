@@ -1242,6 +1242,26 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it.each(['tap', 'doubleTap'] as const)('presses once on a %s when a window capture pointerdown handler disables the button for the press', async (kind) => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = '<button>Place order</button>';
+        globalThis.orders = 0;
+        window.addEventListener('pointerdown', (event) => {
+          const button = event.target.closest('button');
+          if (!button || button.disabled) return;
+          globalThis.orders += 1;
+          button.disabled = true;
+          setTimeout(() => { button.disabled = false; }, 200);
+        }, true)`);
+      const [button] = await nodesOn(own, role('button', 'Place order'));
+      await performOnNode(own, registry, button!.ref, { kind }, call(3_000));
+      expect(await own.evaluateMainWorld<number>(own.mainFrame, 'globalThis.orders')).toBe(1);
+    } finally {
+      await own.close();
+    }
+  });
+
   it.each(['tap', 'doubleTap'] as const)('does not repeat a %s whose first press landed in a frame the button uncovered', async (kind) => {
     const own = await tab('/uncovers-frame');
     try {
