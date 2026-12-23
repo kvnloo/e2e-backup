@@ -23,6 +23,8 @@ const PAGE = `
   <fwd-outer data-testid="forwarded">Forwarded</fwd-outer>
   <up-case data-testid="cased">shout</up-case>
   <veil-box data-testid="veiled">Veiled</veil-box>
+  <div data-testid="fare">$<div hidden="until-found">Coupon</div>120 <x-icon></x-icon></div>
+  <h2 data-testid="replies">Replies<div style="visibility: hidden; position: absolute">Mark all read</div>: 3 <x-icon></x-icon></h2>
   <p data-testid="plain" style="text-transform: capitalize">ab<x-empty></x-empty>cd  ef<br>gh <svg><text>Label</text></svg></p>
   <p data-testid="chart"><svg><text style="text-transform: uppercase"><title>Seat</title><desc>Row</desc>Shown<tspan style="display: none">Hidden</tspan><tspan style="text-transform: lowercase"> Mon</tspan></text></svg> <shipping-cost></shipping-cost></p>
   <script>
@@ -93,7 +95,7 @@ describe('text an open shadow root renders', () => {
     expect(await texts(byTestId('menu'))).toEqual(['Menu']);
   });
 
-  it('leaves out what innerText leaves out around a host, and cases what it keeps: a folded details body, skipped content, text a slot hides or restyles, and SVG runs without their title or desc', async () => {
+  it('leaves out what innerText leaves out around a host, and cases what it keeps: a folded details body, skipped content, text a slot hides or restyles, line breaks of a hidden block, and SVG runs without their title or desc', async () => {
     expect(await texts(byTestId('folded'))).toEqual(['More']);
     expect(await texts(byTestId('inside'))).toEqual(['']);
     expect(await texts(byTestId('bare'))).toEqual(['']);
@@ -101,6 +103,8 @@ describe('text an open shadow root renders', () => {
     expect(await texts(byTestId('forwarded'))).toEqual(['']);
     expect(await texts(byTestId('cased'))).toEqual(['SHOUT']);
     expect(await texts(byTestId('veiled'))).toEqual(['']);
+    expect(await texts(byTestId('fare'))).toEqual(['$120 *']);
+    expect(await texts(byTestId('replies'))).toEqual(['Replies: 3 *']);
     expect(await texts(byTestId('chart'))).toEqual(['SHOWN mon $4.00']);
   });
 

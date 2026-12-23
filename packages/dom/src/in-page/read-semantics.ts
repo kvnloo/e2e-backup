@@ -751,7 +751,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       }
       const inner = walkedTextOf(node);
       shadow ||= inner.shadow;
-      const block = !isInlineLevel(style);
+      const block = !isInlineLevel(style) && style.visibility === 'visible' && !skipsContents(node, style);
       if (block || (!inner.shadow && edgeBreakOf(node, false))) text += '\n';
       add(inner.text);
       if (block || (!inner.shadow && edgeBreakOf(node, true))) text += '\n';
