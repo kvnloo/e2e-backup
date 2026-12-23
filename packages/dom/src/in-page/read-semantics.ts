@@ -1151,7 +1151,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (walk.visited.has(el)) return '';
     walk.visited.add(el);
     const contentsRoot = style?.display === 'contents' && (getAttr(el, 'aria-hidden') ?? '').toLowerCase() !== 'true';
-    if (!walk.hiddenAllowed && (isFoldedAway(el) || (!contentsRoot && isNameHidden(el, style)))) return '';
+    if (!walk.hiddenAllowed && (isFoldedAway(el) || (contentsRoot ? shadowRootOf(el) === null && isHiddenForAria(el) : isNameHidden(el, style)))) return '';
     const referenced = referencedNamesOf(el, walk);
     if (referenced !== null) return referenced.join(' ');
     const embedded = walk.accessible ? embeddedControlNameOf(el, walk) : null;

@@ -247,6 +247,21 @@ describe('Chromium CDP selector and role-query parity', () => {
     await expectSameAsPlaywright('role=button[name="Save"]', ['pres-svg']);
   });
 
+  it('leaves the title of an empty display: contents element slotted into a button out of its name, but keeps the shadow text of a display: contents host', async () => {
+    await setBoth('<book-trip><span title="Discount" style="display:contents"></span></book-trip><pay-now><b>Pay</b></pay-now><button data-testid="save"><save-label style="display:contents"></save-label></button>', () => {
+      document.querySelector('book-trip')!.attachShadow({ mode: 'open' }).innerHTML = '<button data-testid="book">Book <slot></slot></button>';
+      document.querySelector('pay-now')!.attachShadow({ mode: 'open' }).innerHTML = '<button data-testid="pay"><span style="display:contents"><slot></slot></span></button>';
+      document.querySelector('save-label')!.attachShadow({ mode: 'open' }).innerHTML = 'Save';
+    });
+    expect(await pwPage.getByRole('button', { name: 'Book', exact: true }).count()).toBe(1);
+    await expectSameAsPlaywright('role=button[name="Book"]', ['book']);
+    await expectSameAsPlaywright('role=button[name="Pay"]', ['pay']);
+    expect(await rawIds('role=button[name="Save"]')).toEqual(['save']);
+    const named = async (name: string) => (await handle.locate(byRole('button', name), op)).map((node) => [node.testId, node.name]);
+    expect(await named('Book')).toEqual([['book', 'Book']]);
+    expect(await named('Save')).toEqual([['save', 'Save']]);
+  });
+
   it('leaves out raw role= cells of a presentational row or row group, but not of a table nested in one', async () => {
     await setBoth(`
       <table>

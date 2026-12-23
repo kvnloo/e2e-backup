@@ -3217,7 +3217,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
         const assigned = el instanceof HTMLSlotElement ? el.assignedNodes() : [];
         for (const child of assigned.length > 0 ? assigned : Array.from(rawChildNodesOf(el))) {
           if (nodeTypeOf(child) === 1 && !isAriaHidden(child as Element)) return false;
-          if (nodeTypeOf(child) === 3 && style.visibility === 'visible') {
+          if (nodeTypeOf(child) === 3) {
             const range = ownerDocOf(el).createRange();
             range.selectNode(child);
             const box = range.getBoundingClientRect();
@@ -3321,7 +3321,10 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     const visibilityHidesFromName = (element: Element, style: CSSStyleDeclaration): boolean =>
       style.display !== 'contents' && style.visibility !== 'visible' && !(element instanceof HTMLOptionElement && elClosest(element, 'select') !== null);
     const hiddenFromName = (element: Element, style: CSSStyleDeclaration): boolean =>
-      getAttr(element, 'aria-hidden')?.toLowerCase() === 'true' || style.display === 'none' || visibilityHidesFromName(element, style);
+      getAttr(element, 'aria-hidden')?.toLowerCase() === 'true'
+      || style.display === 'none'
+      || visibilityHidesFromName(element, style)
+      || (style.display === 'contents' && !(element instanceof HTMLSlotElement) && shadowOf(element) === null && isAriaHidden(element));
     const rawAccTextOf = (el: Element, visited: Set<Element>, inReference = false, hiddenAllowed = false, embedded = false, fromContent = false, inDescription?: boolean): string => {
       if (skipForText(el) || visited.has(el)) return '';
       visited.add(el);
