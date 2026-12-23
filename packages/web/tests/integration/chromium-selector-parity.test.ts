@@ -425,6 +425,39 @@ describe('Chromium CDP selector and role-query parity', () => {
     await expectSameAsPlaywright('role=textbox[name="Voucher"s][description="Format Code Three capitals"s]', ['voucher']);
   });
 
+  it('aligns raw role= names and descriptions for CSS generated content, a hidden aria-owns target, and labelled or embedded reference targets', async () => {
+    await setBoth(`
+      <style>
+        #dismiss { content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'/%3E") / "Dismiss"; }
+        .published::before { content: "Draft "; display: none; }
+        .draft::before { content: "Draft"; display: block; }
+        .next::before { content: "\\2192" / "Next"; }
+      </style>
+      <button id="dismiss" data-testid="dismiss"></button>
+      <button class="published" data-testid="published">Invoice PDF</button>
+      <button class="draft" data-testid="draft">Invoice report</button>
+      <button class="next" data-testid="next"> invoice</button>
+      <div role="tablist"><button role="tab" aria-owns="badge" data-testid="tab">Events</button></div>
+      <div hidden><span id="badge">10</span></div>
+      <label for="tax-info">How tax is calculated</label><button id="tax-info">Tax breakdown</button>
+      <input aria-label="Tax rate" aria-describedby="tax-info" data-testid="tax">
+      <span id="title">Manage</span>
+      <select aria-label="Project" id="project"><option>Sales</option><option selected>Development</option></select>
+      <dialog open aria-labelledby="title project" data-testid="dialog">Settings</dialog>
+      <input value="Platform" id="platform"><span id="verb">Publish</span>
+      <span role="tooltip" id="tip" aria-labelledby="verb platform">Publish Platform</span>
+      <button aria-describedby="tip" data-testid="save">Save</button>
+    `);
+    await expectSameAsPlaywright('role=button[name="Dismiss"s]', ['dismiss']);
+    await expectSameAsPlaywright('role=button[name="Invoice PDF"s]', ['published']);
+    await expectSameAsPlaywright('role=button[name="Draft Invoice report"s]', ['draft']);
+    await expectSameAsPlaywright('role=button[name="Next invoice"s]', ['next']);
+    await expectSameAsPlaywright('role=tab[name="Events"s]', ['tab']);
+    await expectSameAsPlaywright('role=textbox[name="Tax rate"s][description="How tax is calculated"s]', ['tax']);
+    await expectSameAsPlaywright('role=dialog[name="Manage Development"s]', ['dialog']);
+    await expectSameAsPlaywright('role=button[description="Publish Platform"s]', ['save']);
+  });
+
   it('reads a located status, alert, or list item by its accessible name, which its text does not give, though the tree shows the text', async () => {
     await setBoth(`
       <output data-testid="saved">Changes saved.</output>

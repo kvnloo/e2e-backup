@@ -3258,11 +3258,33 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       }
       return !elCheckVisible(el);
     };
+    const cssContentTextOf = (el: Element, style: CSSStyleDeclaration, pseudo: boolean): string | null => {
+      if (style.display === 'none' || style.visibility === 'hidden') return null;
+      const value = style.content;
+      if (value === '' || value === 'none' || value === 'normal') return null;
+      const tokens: string[] = [];
+      const token = /\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[-\w]+\((?:[^()"']|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*\)|\/|[-\w]+)/gy;
+      let match: RegExpExecArray | null;
+      let end = 0;
+      while ((match = token.exec(value)) !== null) {
+        tokens.push(match[1]!);
+        end = token.lastIndex;
+      }
+      if (value.slice(end).trim() !== '' || (!pseudo && !tokens.includes('/'))) return null;
+      let text = '';
+      for (const part of tokens.slice(tokens.lastIndexOf('/') + 1)) {
+        const attribute = /^attr\(\s*([-\w]+)\s*\)$/.exec(part);
+        if (attribute !== null) text += getAttr(el, attribute[1]!) ?? '';
+        else if (part.startsWith('"') || part.startsWith("'")) text += unquote(part, true);
+        else return null;
+      }
+      return text;
+    };
     const pseudoContentOf = (el: Element, pseudo: '::before' | '::after'): string => {
-      const raw = getComputedStyle(el, pseudo).content;
-      if (!raw || raw === 'none' || raw === 'normal') return '';
-      if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))) return unquote(raw);
-      return '';
+      const style = getComputedStyle(el, pseudo);
+      const text = cssContentTextOf(el, style, true);
+      if (text === null) return '';
+      return style.display === 'inline' ? text : ` ${text} `;
     };
     const RANGE_ROLES = new Set(['progressbar', 'scrollbar', 'slider', 'spinbutton', 'meter']);
     const embeddedControlValueOf = (el: Element, visited: Set<Element>, inReference: boolean, hiddenAllowed: boolean): string | null => {
@@ -3352,6 +3374,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       style.display !== 'contents' && style.visibility !== 'visible' && !(element instanceof HTMLOptionElement && elClosest(element, 'select') !== null);
     const hiddenFromName = (element: Element, style: CSSStyleDeclaration): boolean =>
       getAttr(element, 'aria-hidden')?.toLowerCase() === 'true' || style.display === 'none' || visibilityHidesFromName(element, style);
+    const embeddedInLabelledBy = (el: Element): boolean => !labelledByTargetsOf(el).includes(el);
     const rawAccTextOf = (el: Element, visited: Set<Element>, inReference = false, hiddenAllowed = false, embedded = false, fromContent = false, inDescription?: boolean): string => {
       if (skipForText(el) || visited.has(el)) return '';
       visited.add(el);
@@ -3359,7 +3382,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
         const refTargets = labelledByTargetsOf(el);
         if (refTargets.length > 0) {
           const refParts = refTargets
-            .map((node) => rawAccTextOf(node, visited, true, hiddenAllowed || isAriaHidden(node), false, false).trim())
+            .map((node) => rawAccTextOf(node, visited, true, hiddenAllowed || isAriaHidden(node), embeddedInLabelledBy(node), false).trim())
             .filter(Boolean);
           if (refParts.length > 0) return refParts.join(' ');
         }
@@ -3390,7 +3413,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       }
       const output = outputTextOf(el, presentational, visited);
       if (output !== null) return output;
-      if (embedded) {
+      if (embedded || inDescription === true) {
         const native = nativeControlTextOf(el, visited);
         if (native !== null) return native;
       }
@@ -3403,7 +3426,10 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       const parts: string[] = [];
       const before = pseudoContentOf(el, '::before');
       if (before !== '') parts.push(before);
+      const ownContent = cssContentTextOf(el, getComputedStyle(el), false);
+      if (ownContent !== null) parts.push(ownContent);
       const childNodesOf = (node: Element): ChildNode[] => {
+        if (ownContent !== null) return [];
         if (node instanceof HTMLSlotElement) {
           const assigned = node.assignedNodes();
           if (assigned.length > 0) return assigned as ChildNode[];
@@ -3439,7 +3465,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
           if (refTargets.length > 0) {
             const named = refTargets
               .filter((node) => !visited.has(node))
-              .map((node) => normalizeText(rawAccTextOf(node, visited, true, hiddenAllowed || isAriaHidden(node), false, false)))
+              .map((node) => normalizeText(rawAccTextOf(node, visited, true, hiddenAllowed || isAriaHidden(node), embeddedInLabelledBy(node), false)))
               .filter(Boolean)
               .join(' ');
             if (named !== '') childLabel = named;
@@ -3499,14 +3525,14 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
           appendDescendant(childEl, childStyle);
         }
       }
-      const owns = getAttr(el, 'aria-owns');
+      const owns = ownContent === null ? getAttr(el, 'aria-owns') : null;
       if (owns !== null && owns.trim() !== '') {
         const root = rootNodeOf(el) as Document | ShadowRoot;
         for (const id of owns.trim().split(/\s+/)) {
           const owned = 'getElementById' in root ? root.getElementById(id) : ownerDocOf(el).getElementById(id);
           if (owned === null || visited.has(owned)) continue;
           const ownedStyle = getComputedStyle(owned);
-          if (!hiddenAllowed && hiddenFromName(owned, ownedStyle)) continue;
+          if (!hiddenAllowed && (hiddenFromName(owned, ownedStyle) || isAriaHidden(owned))) continue;
           appendDescendant(owned, ownedStyle);
         }
       }
@@ -3569,7 +3595,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       if (labelledByTargets.length > 0) {
         const visited = new Set<Element>();
         const parts = labelledByTargets
-          .map((node) => normalizeText(rawAccTextOf(node, visited, true, includeHidden || isAriaHidden(node), false)))
+          .map((node) => normalizeText(rawAccTextOf(node, visited, true, includeHidden || isAriaHidden(node), embeddedInLabelledBy(node))))
           .filter(Boolean);
         if (parts.length > 0) return parts.join(' ');
       }
