@@ -31,6 +31,7 @@ export function clockControl(call?: ClockCall): void | Promise<void> {
   const NativeDate = Date;
   const nativeDateNow = NativeDate.now;
   const nativePerfNow = performance.now.bind(performance);
+  const { mark: nativeMark, measure: nativeMeasure } = performance;
   const realNow = (): number => Math.ceil(nativePerfNow());
   const builtins = {
     setTimeout: window.setTimeout.bind(window),
@@ -221,6 +222,20 @@ export function clockControl(call?: ClockCall): void | Promise<void> {
   Object.defineProperties(performance, {
     now: { value: elapsed, writable: true, configurable: true },
     timeOrigin: { get: () => timeOrigin ?? 0, configurable: true },
+    mark: {
+      value: (name: string, options?: PerformanceMarkOptions) => nativeMark.call(performance, name, { ...options, startTime: options?.startTime ?? elapsed() }),
+      writable: true,
+      configurable: true,
+    },
+    measure: {
+      value: (name: string, start?: string | PerformanceMeasureOptions, end?: string) => {
+        const options: PerformanceMeasureOptions = typeof start === 'object' ? { ...start } : { ...(start === undefined ? {} : { start }), ...(end === undefined ? {} : { end }) };
+        if (options.end === undefined && options.duration === undefined) options.end = elapsed();
+        return nativeMeasure.call(performance, name, options);
+      },
+      writable: true,
+      configurable: true,
+    },
   });
   if (typeof Event === 'function') {
     const eventTimeStamp = Symbol('e2eEventTimeStamp');
