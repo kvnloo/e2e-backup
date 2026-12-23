@@ -346,8 +346,9 @@ async function fill(label: Step, value: string): Promise<void> {
     return;
   }
   if (outcome.kind === 'lostFocus') throw lostFocus();
-  if (outcome.kind === 'replaced') throw replacedOnFocus(budget, first);
-  if (inSubframe) {
+  if (outcome.kind === 'replaced') {
+    await selectFocusedText(budget, page);
+  } else if (inSubframe) {
     const ancestor = await page.checkFrameAncestors(step.frameId);
     if (!ancestor.ok) throw notActionable(`the element cannot take the action: ${ancestor.reason}`);
   }
@@ -359,6 +360,16 @@ async function fill(label: Step, value: string): Promise<void> {
   }
   if (value === '') await budget.send(() => page.keyboard.press('Delete', gesture(budget)));
   else await budget.send(() => page.keyboard.insertText(value));
+}
+
+async function selectFocusedText(budget: CallBudget, page: CdpPage): Promise<void> {
+  const objectGroup = newObjectGroup();
+  const focused = await requireEditableFocus(page, objectGroup, true);
+  try {
+    if (!(await sendOp(budget, { page, frameId: focused.frameId, objectId: focused.objectId }, 'selectAll'))) throw lostFocus();
+  } finally {
+    page.releaseGroup(focused.frameId, objectGroup);
+  }
 }
 
 const CHECKED_BINDING = '__e2e_checked';
