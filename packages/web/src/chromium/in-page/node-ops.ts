@@ -1522,6 +1522,20 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         };
         const [block, inline] = aligns(rect);
         scroll(target, block, rect, inline, 'nearest');
+        const root = ownerDocOf(target).scrollingElement;
+        for (let at = flatParent(target); at !== null && at !== root; at = flatParent(at)) {
+          if (!(at instanceof HTMLElement) || at.offsetWidth === 0 || at.offsetHeight === 0) continue;
+          const style = getComputedStyle(at);
+          const outer = elRect(at);
+          const shown = elRect(target);
+          const scaleX = outer.width / at.offsetWidth;
+          const scaleY = outer.height / at.offsetHeight;
+          const offset = (overflow: string, range: number, low: number, high: number, start: number, size: number): number =>
+            /hidden|auto|scroll|overlay/.test(overflow) && range > 0 && (high <= start || low >= start + size) ? (low + high - size) / 2 - start : 0;
+          const dx = offset(style.overflowX, at.scrollWidth - at.clientWidth, shown.left, shown.right, outer.left + at.clientLeft * scaleX, at.clientWidth * scaleX);
+          const dy = offset(style.overflowY, at.scrollHeight - at.clientHeight, shown.top, shown.bottom, outer.top + at.clientTop * scaleY, at.clientHeight * scaleY);
+          if (dx !== 0 || dy !== 0) at.scrollBy({ left: dx / scaleX, top: dy / scaleY, behavior: 'instant' });
+        }
         const [outerBlock, outerInline] = aligns(elRect(target));
         scroll(target, outerBlock, rect, outerInline);
       }
