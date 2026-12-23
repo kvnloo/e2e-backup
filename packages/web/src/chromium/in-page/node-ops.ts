@@ -779,6 +779,17 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     if (own !== null && ownPointReachable(element, own)) return null;
     return labelFallback(element)?.label ?? null;
   };
+  const clippingAncestors = (target: Element): ReadonlyArray<readonly [Element, CSSStyleDeclaration]> => {
+    const found: Array<readonly [Element, CSSStyleDeclaration]> = [];
+    let position = getComputedStyle(target).position;
+    for (let parent = inTopLayer(target) ? null : flatParent(target); parent !== null && position !== 'fixed'; parent = inTopLayer(parent) ? null : flatParent(parent)) {
+      const style = getComputedStyle(parent);
+      if (style.display === 'contents' || (position === 'absolute' && style.position === 'static')) continue;
+      position = style.position;
+      found.push([parent, style]);
+    }
+    return found;
+  };
   const clippedRect = (
     target: Element,
     box: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number },
@@ -827,13 +838,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         bottom = Math.min(bottom, end);
       }
     };
-    let position = getComputedStyle(target).position;
-    for (let parent = inTopLayer(target) ? null : flatParent(target); parent !== null && position !== 'fixed'; parent = inTopLayer(parent) ? null : flatParent(parent)) {
-      const style = getComputedStyle(parent);
-      if (style.display === 'contents' || (position === 'absolute' && style.position === 'static')) continue;
-      position = style.position;
-      clip(parent, style);
-    }
+    for (const [parent, style] of clippingAncestors(target)) clip(parent, style);
     return { left, top, right, bottom };
   };
   const intersection = (
@@ -1525,9 +1530,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         const [block, inline] = aligns(rect);
         scroll(target, block, rect, inline, 'nearest');
         const root = ownerDocOf(target).scrollingElement;
-        for (let at = flatParent(target); at !== null && at !== root; at = flatParent(at)) {
+        for (const [at, style] of clippingAncestors(target)) {
+          if (at === root) break;
           if (!(at instanceof HTMLElement) || at.offsetWidth === 0 || at.offsetHeight === 0) continue;
-          const style = getComputedStyle(at);
           const outer = elRect(at);
           const shown = elRect(target);
           const scaleX = outer.width / at.offsetWidth;

@@ -1405,6 +1405,20 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it.each([
+    ['a fixed row menu', `<div id="pop" style="position:fixed;top:300px;left:20px"><button>Archive</button></div>`, ''],
+    ['a modal dialog', `<dialog id="pop"><button>Archive</button></dialog>`, `document.querySelector('#pop').showModal();`],
+  ])('taps %s inside a scrolling list on a smooth-scrolling page without scrolling the list', async (_name, pop, open) => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = '<style>html{scroll-behavior:smooth} body{margin:0;height:2000px} #list{height:120px;overflow:auto}</style><output>none</output><div id="list"><div style="height:600px">Row ${pop}</div></div>'; ${open} const pop = document.querySelector('#pop'); document.querySelector('#list').onscroll = () => { pop.hidden = true; }; pop.onclick = (event) => { document.querySelector('output').textContent = event.target.textContent; }`);
+      await performOnNode(own, registry, (await onlyNode(own, '#pop button')).ref, { kind: 'tap' }, call(2_000));
+      expect(await own.evaluateMainWorld<[string, number, number]>(own.mainFrame, `[document.querySelector('output').textContent, scrollY, document.querySelector('#list').scrollTop]`)).toEqual(['Archive', 0, 0]);
+    } finally {
+      await own.close();
+    }
+  });
+
   it('presses the exact centre of a box at fractional coordinates, in the page and in a frame', async () => {
     const own = await tab('/seek-bar');
     try {
