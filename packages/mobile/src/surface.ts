@@ -220,6 +220,9 @@ function pointCaptureBlock(raw: RawSnapshot, shown: boolean | KeyboardUnknown): 
 }
 
 const KEYBOARD_COVER = "The soft keyboard covers the tap point. Use screen.keyboard.dismiss(), the app's Done button, or scroll the target above the keyboard";
+
+class KeyboardCoverError extends EngineError {}
+
 type TapBlock = 'covered' | 'hidden' | 'unmeasured';
 
 function tapBlock(entry: ProjectedNode, snapshot: ProjectedScreen): TapBlock | undefined {
@@ -1907,7 +1910,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   private retriesCover(cause: unknown, operation: EngineCall, input: InputBudget, nextTryMs: number): boolean {
-    if (operation.origin !== 'test' || !isCoveredRefusal(cause) || input.hasSent) return false;
+    if (operation.origin !== 'test' || input.hasSent) return false;
+    if (!(cause instanceof KeyboardCoverError) && !isCoveredRefusal(cause)) return false;
     return input.remainingMs() > COVER_POLL_MS + nextTryMs;
   }
 
@@ -2458,7 +2462,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       await this.tapSnapshot(operation, input);
       throw new EngineError('NODE_STALE', `keyboard refreshed after locating node ${target.id}; re-resolve`, { retryable: true });
     }
-    if (blocked === 'covered') throw notActionable(KEYBOARD_COVER);
+    if (blocked === 'covered') throw new KeyboardCoverError('NOT_ACTIONABLE', KEYBOARD_COVER, { retryable: false });
     if (blocked === 'hidden') throw notActionable('The target is hidden. Scroll it into view before tapping.');
     return this.actionTarget(target, control);
   }
