@@ -159,6 +159,8 @@ const PAGES: Readonly<Record<string, string>> = {
     document.body.append(document.adoptNode(parsed.getElementById('host')));
   </script></body></html>`,
   '/disables-on-hover': `<!doctype html><body><button onclick="globalThis.taps += 1" onpointerenter="this.disabled = true">Save</button><script>globalThis.taps = 0;</script></body>`,
+  '/disables-on-pointermove': `<!doctype html><body><button onclick="globalThis.taps += 1" onpointermove="event.stopPropagation(); this.disabled = true" onmousemove="event.stopPropagation()">Save</button><script>globalThis.taps = 0;</script></body>`,
+  '/disables-on-mousemove': `<!doctype html><body onmousemove="document.querySelector('button').disabled = true"><button onclick="globalThis.taps += 1">Save</button><script>globalThis.taps = 0;</script></body>`,
   '/flees-pointer': `<!doctype html><body><button onclick="globalThis.taps += 1" onpointerenter="this.style.marginLeft = this.style.marginLeft === '' ? '300px' : ''">Save</button><button onclick="globalThis.taps += 1">Other</button><script>globalThis.taps = 0;</script></body>`,
   '/uncovers-frame': `<!doctype html><body style="margin:0"><style>iframe, button { position: absolute; left: 0; top: 0; width: 200px; height: 60px; border: 0 }</style>
     <iframe srcdoc="<body style='margin:0'><button style='width:200px;height:60px' onmousedown='parent.taps += 1; frameElement.remove()'>Delete</button></body>"></iframe>
@@ -968,7 +970,7 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
-  it.each(['/disables-on-hover', '/flees-pointer'])('presses nothing on a button that keeps refusing the pointer as it enters (%s)', async (route) => {
+  it.each(['/disables-on-hover', '/disables-on-pointermove', '/disables-on-mousemove', '/flees-pointer'])('presses nothing on a button that keeps refusing the pointer as it enters (%s)', async (route) => {
     const own = await tab(route);
     try {
       const [button] = await nodesOn(own, role('button', 'Save'));
@@ -980,17 +982,21 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
-  it.each(['tap', 'doubleTap'] as const)('presses once on a %s when a window capture pointerdown handler disables the button for the press', async (kind) => {
+  it.each([
+    ['tap', ''],
+    ['doubleTap', ''],
+    ['tap', 'button:disabled { pointer-events: none }'],
+  ] as const)('presses once on a %s when a window capture pointerdown handler disables the button for the press (style %j)', async (kind, style) => {
     const own = await tab('/plain');
     try {
-      await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = '<button>Place order</button>';
+      await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = '<style>${style}</style><button>Place order</button>';
         globalThis.orders = 0;
         window.addEventListener('pointerdown', (event) => {
           const button = event.target.closest('button');
           if (!button || button.disabled) return;
           globalThis.orders += 1;
           button.disabled = true;
-          setTimeout(() => { button.disabled = false; }, 200);
+          setTimeout(() => { button.disabled = false; }, 1_000);
         }, true)`);
       const [button] = await nodesOn(own, role('button', 'Place order'));
       await performOnNode(own, registry, button!.ref, { kind }, call(3_000));
