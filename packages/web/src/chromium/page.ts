@@ -1170,12 +1170,15 @@ export class CdpPage {
         if (cause instanceof ProtocolError && /Could not compute box model/i.test(cause.message)) return null;
         throw cause;
       });
+      const owner = await this.resolveBackendNode(frame.parentId, backendNodeId, objectGroup);
+      const zoom = await this.callOn<number>(frame.parentId, owner, 'function () { return this.currentCSSZoom ?? 1; }');
       const view = await this.callOn<{ width: number; height: number }>(frameId, objectId, 'function () { const view = this.ownerDocument.defaultView; return { width: view.innerWidth, height: view.innerHeight }; }');
-      if (drawn === null || view.width <= 0 || view.height <= 0 || !drawnUpright(drawn.model.content)) return [];
+      if (!(zoom > 0) || view.width <= 0 || view.height <= 0) return [];
+      if (drawn === null || !drawnUpright(drawn.model.content)) return [];
       const [left = Number.NaN, top = Number.NaN, right = Number.NaN, , , bottom = Number.NaN] = drawn.model.content;
       const scaleX = (right - left) / view.width;
       const scaleY = (bottom - top) / view.height;
-      return quads.map((quad) => quad.map((value, index) => index % 2 === 0 ? (value - left) / scaleX : (value - top) / scaleY));
+      return quads.map((quad) => quad.map((value, index) => index % 2 === 0 ? (value * zoom - left) / scaleX : (value * zoom - top) / scaleY));
     } finally {
       this.releaseGroup(frameId, objectGroup);
     }

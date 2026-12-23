@@ -1928,11 +1928,11 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
-  it.each(['rotate(20deg)', 'scale(2, 1)'])('taps a rotated element inside an iframe drawn with %s', async (transform) => {
+  it.each(['transform:rotate(20deg)', 'transform:scale(2, 1)', 'zoom:1.5'])('taps a rotated element inside an iframe drawn with %s', async (style) => {
     const own = await tab('/turned-button-frame');
     try {
       await expect.poll(() => own.frames().filter((each) => each.mainWorldId !== undefined).length).toBe(2);
-      await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#f').style.transform = '${transform}'`);
+      await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#f').style.cssText += ';${style}'`);
       const [button] = await nodesOn(own, frameNode('#f', selectorNode('#b')));
       await performOnNode(own, registry, button!.ref, { kind: 'tap' }, call());
       const inner = own.frames().find((each) => each.frameId !== own.mainFrame)!;
