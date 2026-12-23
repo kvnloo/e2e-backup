@@ -4,7 +4,7 @@
 //! `AXPAttributeUserTestingSnapshot`, makes the bridge take XCTest's own snapshot, so one request answers the whole tree
 //! and nothing has to be installed or started on the simulator.
 
-use super::device::{Device, TICK, process_name};
+use super::device::{Device, TICK};
 use super::objc::*;
 use super::tree::{Element, element_kind, kind};
 use crate::call::Call;
@@ -141,7 +141,8 @@ impl Accessibility {
             }
             if started.elapsed() > BRIDGE_PATIENCE && !self.restarted {
                 self.restarted = true;
-                self.restart_bridge(call)?;
+                // A bridge that was asked before SpringBoard was up answers nothing until the simulator reboots.
+                self.device.restart_service("com.apple.CoreSimulator.bridge", "CoreSimulatorBridge", call)?;
             }
             call.wait(Duration::from_millis(50)).map_err(|failure| match failure.code {
                 DriverErrorCode::Timeout => {
@@ -153,21 +154,10 @@ impl Accessibility {
         }
     }
 
-    /// A bridge that was asked before SpringBoard was up answers nothing until the simulator reboots. The system starts a new
-    /// one at the next request.
-    fn restart_bridge(&self, call: &Call) -> Outcome<()> {
-        let Some(pid) = self.device.service_pid("com.apple.CoreSimulator.bridge", call)? else { return Ok(()) };
-        if process_name(pid).is_some_and(|name| name == "CoreSimulatorBridge") {
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-            call.wait(Duration::from_millis(300))?;
-        }
-        Ok(())
-    }
-
-    /// Whether a process answers accessibility requests, which an app does from about its first frame on.
-    pub fn answers(&self, pid: i32, call: &Call) -> Outcome<bool> {
+    /// The app of a process, in front or not. `None` until it answers, which an app does from about its first frame on.
+    pub fn application(&self, pid: i32, call: &Call) -> Outcome<Option<App>> {
         let element = self.request(request::APPLICATION, 0, None, &dict(&[("pid", &NSNumber::new_i32(pid))]), call)?;
-        Ok(element.map(app).transpose()?.is_some_and(|app| app.pid == pid))
+        Ok(element.map(app).transpose()?.filter(|app| app.pid == pid))
     }
 
     /// The whole tree of the app, web pages included. `None` when the app did not answer, as when its main thread is busy.
@@ -295,7 +285,7 @@ impl Accessibility {
             let automation = child.objectForKey(&self.keys.attributes);
             let automation =
                 automation.as_deref().and_then(as_dict).and_then(|attributes| attributes.objectForKey(&NSNumber::new_i64(attribute::AUTOMATION_TYPE)));
-            if automation.is_some_and(|automation| element_kind(whole(&automation) as u16, 0) == kind::REMOTE)
+            if automation.is_some_and(|automation| element_kind(whole(&automation) as u16, 0, "") == kind::REMOTE)
                 && let Some(references) = references.filter(|references| at < references.len())
                 && let Some(reference) = as_dict(&references.objectAtIndex(at)).and_then(|reference| reference.objectForKey(&self.keys.element))
             {
@@ -345,12 +335,13 @@ fn element(attributes: &Dict, depth: u32) -> Element {
     let get = |attribute: i64| attributes.objectForKey(&NSNumber::new_i64(attribute));
     let read = |attribute| get(attribute).map(|value| text(&value)).unwrap_or_default();
     let traits = get(attribute::TRAITS).map_or(0, |value| whole(&value) as u64);
+    let class = read(attribute::BASE_TYPE);
     Element {
         depth,
-        kind: element_kind(get(attribute::AUTOMATION_TYPE).map_or(0, |value| whole(&value) as u16), traits),
+        kind: element_kind(get(attribute::AUTOMATION_TYPE).map_or(0, |value| whole(&value) as u16), traits, &class),
         traits,
         frame: get(attribute::FRAME).map(|value| rect(&value)).unwrap_or_default(),
-        class: read(attribute::BASE_TYPE),
+        class,
         label: read(attribute::LABEL),
         identifier: read(attribute::IDENTIFIER),
         value: read(attribute::VALUE),

@@ -211,7 +211,7 @@ impl Element {
 /// Maps UIKit's automation type to an `XCUIElementType`, as XCTest does: the tables are the ones of XCTAutomationSupport
 /// (`XCTElementTypeFromAXAutomationType` and `XCTElementTypeFromClassAndTraits`) on iOS 27. The second covers what UIKit
 /// leaves without a type, such as the fields of a web page.
-pub fn element_kind(automation: u16, traits: u64) -> u16 {
+pub fn element_kind(automation: u16, traits: u64, class: &str) -> u16 {
     use trait_bit::*;
     const BY_TRAIT: [(u32, u16); 11] = [
         (ALERT, kind::ALERT),
@@ -230,11 +230,21 @@ pub fn element_kind(automation: u16, traits: u64) -> u16 {
     match automation {
         // An alert is typed as a sheet whatever its style.
         3..=8 if has(ALERT) => kind::ALERT,
+        // A checkbox of a web page, which has no UIKit class. A toggle button of UIKit stays a button.
+        kind::BUTTON if has(TOGGLE_BUTTON) && class == "NSObject" => SWITCH,
         0 if has(TEXT_ENTRY) && has(SECURE) => SECURE_TEXT_FIELD,
         0 => BY_TRAIT.iter().find(|(bit, _)| has(*bit)).map_or(OTHER, |(_, kind)| *kind),
         1..=8 => [APPLICATION, WINDOW, SHEET, 6, 3, kind::ALERT, 8, REMOTE][usize::from(automation) - 1],
         kind => kind,
     }
+}
+
+/// Whether SpringBoard shows the sheet that Face ID or Touch ID runs in, with nothing on it to press. The app under it is
+/// what there is to read then. Once a try fails, the sheet has buttons.
+pub fn only_authenticates(springboard: &[Element]) -> bool {
+    let Some(at) = springboard.iter().position(|element| element.identifier == "authentication_ui") else { return false };
+    let depth = springboard[at].depth;
+    !springboard[at + 1..].iter().take_while(|element| element.depth > depth).any(|element| matches!(element.kind, kind::BUTTON | kind::ALERT))
 }
 
 /// The role words React Native starts a value with, for a role UIKit has no trait for: `checkbox, checked`.
@@ -288,6 +298,33 @@ fn ends(elements: &[Element]) -> Vec<usize> {
     ends
 }
 
+/// Which elements the user can see some of, or hold one that they can. A list keeps rows far beyond its edges, and a
+/// screen the ones behind it. One with no size says nothing itself, so it goes with what holds it.
+fn on_screen(elements: &[Element], screen: Rect) -> Vec<bool> {
+    let mut shown = vec![false; elements.len()];
+    // Per open ancestor: its position, and what it clips its content to.
+    let mut open: Vec<(usize, Rect)> = Vec::new();
+    for (at, element) in elements.iter().enumerate() {
+        while open.pop_if(|(last, _)| elements[*last].depth >= element.depth).is_some() {}
+        let clip = open.last().map_or(screen, |(_, clip)| *clip);
+        let seen = overlap(&clip, &element.frame);
+        if !seen.is_empty() {
+            shown[at] = true;
+            open.iter().for_each(|(ancestor, _)| shown[*ancestor] = true);
+        }
+        open.push((at, if element.is_scroller() && !element.frame.is_empty() { seen } else { clip }));
+    }
+    let mut parents: Vec<usize> = Vec::new();
+    for (at, element) in elements.iter().enumerate() {
+        while parents.pop_if(|last| elements[*last].depth >= element.depth).is_some() {}
+        if element.frame.is_empty() {
+            shown[at] |= parents.last().is_none_or(|parent| shown[*parent]);
+        }
+        parents.push(at);
+    }
+    shown
+}
+
 /// Something in front of other elements.
 struct Cover {
     at: usize,
@@ -305,13 +342,14 @@ pub struct Tree {
     pub truncated: bool,
 }
 
-/// Reads the elements of one app as the nodes of a snapshot.
+/// Reads the elements of one app as the nodes of a snapshot, which has those that are on the screen.
 pub fn read(elements: &[Element], viewport: ViewportSize, params: &SnapshotParams) -> Tree {
     let ends = ends(elements);
     let screen = screen_of(viewport);
-    let on_keyboard = keyboard_parts(elements, &ends);
+    let on_keyboard = keyboard_parts(elements, &ends, &screen);
     let keyboard = keyboard(elements, &on_keyboard, &screen);
     let covers = covers(elements, &ends, viewport, &keyboard);
+    let on_screen = on_screen(elements, screen);
 
     let mut nodes: Vec<RawNode> = Vec::with_capacity(elements.len());
     let mut truncated = false;
@@ -322,8 +360,8 @@ pub fn read(elements: &[Element], viewport: ViewportSize, params: &SnapshotParam
         let clip = open.last().map_or(screen, |(.., clip)| *clip);
         let depth = open.iter().filter(|(_, kept, _)| *kept).count() as u32;
         let too_deep = params.max_depth.is_some_and(|max| depth > max);
-        truncated |= too_deep;
-        let kept = !too_deep && element.class != SCROLL_INDICATOR && (!params.interactive_only || is_interactive(element));
+        truncated |= too_deep && on_screen[at];
+        let kept = !too_deep && on_screen[at] && element.class != SCROLL_INDICATOR && (!params.interactive_only || is_interactive(element));
         let clips = element.is_scroller() && !element.frame.is_empty();
         open.push((element.depth, kept, if clips { overlap(&clip, &element.frame) } else { clip }));
         if !kept {
@@ -375,13 +413,15 @@ fn is_interactive(element: &Element) -> bool {
     named || element.is_focused() || !TEXT_AND_LAYOUT.contains(&element.kind)
 }
 
-/// Which elements belong to the software keyboard: all that its window holds.
-fn keyboard_parts(elements: &[Element], ends: &[usize]) -> Vec<bool> {
+/// Which elements belong to the software keyboard: all that its window holds, but for the views as large as the screen
+/// that hold the keyboard in their place.
+fn keyboard_parts(elements: &[Element], ends: &[usize], screen: &Rect) -> Vec<bool> {
     let mut parts = vec![false; elements.len()];
     for (at, element) in elements.iter().enumerate() {
         let window = element.kind == WINDOW && element.class == KEYBOARD_WINDOW;
         if window && elements[at..ends[at]].iter().any(|element| element.kind == KEYBOARD) {
-            parts[at + 1..ends[at]].fill(true);
+            let holds = |part: &Element| part.frame.width >= screen.width && part.frame.height >= screen.height;
+            (at + 1..ends[at]).for_each(|at| parts[at] = !holds(&elements[at]));
         } else if element.kind == KEYBOARD {
             parts[at..ends[at]].fill(true);
         }
@@ -574,14 +614,16 @@ mod tests {
 
     #[test]
     fn a_type_comes_from_uikit_or_from_the_traits() {
-        assert_eq!(name(element_kind(1, 0)), "Application");
-        assert_eq!(name(element_kind(9, 0)), "Button");
-        assert_eq!(name(element_kind(3, 1 << 56)), "Alert");
-        assert_eq!(name(element_kind(0, 1 << 18)), "TextField");
-        assert_eq!(name(element_kind(0, 1 << 18 | 1 << 24)), "SecureTextField");
-        assert_eq!(name(element_kind(0, 1 << 6)), "StaticText");
-        assert_eq!(name(element_kind(0, 0)), "Other");
-        assert_eq!(name(element_kind(8, 0)), "Other", "content of another process has no name of its own");
+        assert_eq!(name(element_kind(1, 0, "")), "Application");
+        assert_eq!(name(element_kind(9, 0, "")), "Button");
+        assert_eq!(name(element_kind(3, 1 << 56, "")), "Alert");
+        assert_eq!(name(element_kind(0, 1 << 18, "")), "TextField");
+        assert_eq!(name(element_kind(0, 1 << 18 | 1 << 24, "")), "SecureTextField");
+        assert_eq!(name(element_kind(0, 1 << 6, "")), "StaticText");
+        assert_eq!(name(element_kind(9, 1 | 1 << 53, "NSObject")), "Switch");
+        assert_eq!(name(element_kind(9, 1 | 1 << 53, "UIButton")), "Button");
+        assert_eq!(name(element_kind(0, 0, "")), "Other");
+        assert_eq!(name(element_kind(8, 0, "")), "Other", "content of another process has no name of its own");
         assert_eq!(NAMES[usize::from(WEB_VIEW)], "WebView");
         assert_eq!(NAMES[usize::from(SEARCH_FIELD)], "SearchField");
     }
@@ -636,6 +678,35 @@ mod tests {
     }
 
     #[test]
+    fn a_sheet_that_only_authenticates_has_nothing_to_press() {
+        let all = [0.0, 0.0, 390.0, 844.0];
+        let mut elements =
+            vec![el(0, APPLICATION, "", all), Element { identifier: "authentication_ui".into(), ..el(1, OTHER, "", all) }, el(2, STATIC_TEXT, "Face ID", all)];
+        assert!(only_authenticates(&elements));
+        elements.push(el(2, BUTTON, "Try Face ID Again", all));
+        assert!(!only_authenticates(&elements));
+        assert!(!only_authenticates(&elements[..1]));
+    }
+
+    #[test]
+    fn what_is_off_the_screen_is_left_out() {
+        let mut elements = app();
+        elements.push(el(2, SCROLL_VIEW, "list", [0.0, 100.0, 390.0, 500.0]));
+        elements.push(el(3, OTHER, "content", [0.0, -900.0, 390.0, 9000.0]));
+        elements.push(el(4, BUTTON, "scrolled past", [0.0, 40.0, 390.0, 56.0]));
+        elements.push(el(4, BUTTON, "cut by the edge", [0.0, 580.0, 390.0, 56.0]));
+        elements.push(el(4, BUTTON, "rendered ahead", [0.0, 640.0, 390.0, 56.0]));
+        elements.push(el(5, OTHER, "of no size, ahead", [0.0; 4]));
+        elements.push(el(2, OTHER, "of no size, here", [0.0; 4]));
+        elements.push(el(2, OTHER, "moved out", [0.0, 900.0, 390.0, 50.0]));
+        elements.push(el(3, BUTTON, "hangs over", [0.0, 800.0, 390.0, 150.0]));
+        let tree = read(&elements, SCREEN, &ALL);
+        let labels: Vec<_> = tree.nodes.iter().filter_map(|node| node.label.as_deref()).collect();
+        assert_eq!(labels, ["App", "list", "content", "cut by the edge", "of no size, here", "moved out", "hangs over"]);
+        assert!(!tree.truncated && node(&tree, "list").hidden_above && node(&tree, "list").hidden_below);
+    }
+
+    #[test]
     fn an_alert_takes_every_touch_until_it_is_answered() {
         let mut elements = app();
         elements.push(el(2, BUTTON, "behind", [0.0, 700.0, 390.0, 40.0]));
@@ -664,6 +735,7 @@ mod tests {
         assert_eq!(shown.keyboard, KeyboardInfo::Visible { frame: Rect { x: 0.0, y: 559.0, width: 390.0, height: 285.0 } });
         assert!(!node(&shown, "submit").hittable && node(&shown, "a").hittable);
         assert!(node(&shown, "Dictate").on_keyboard && !node(&shown, "submit").on_keyboard);
+        assert!(!node(&shown, "holder").on_keyboard, "a list above the keys can still be swiped");
         let gone = with(888.0);
         assert_eq!(gone.keyboard, KeyboardInfo::Absent);
         assert!(node(&gone, "submit").hittable);

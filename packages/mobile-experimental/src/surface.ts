@@ -1129,6 +1129,7 @@ export class NativeMobileSurface {
       }
     }
     if (aim.blocked === 'off screen') throw notActionable(`node ${entry.id} is off screen; scroll it into view first. Nothing was sent.`);
+    if (aim.blocked === 'under the keyboard') throw coveredRefusal(`node ${entry.id} is under the soft keyboard; dismiss it first with screen.keyboard.dismiss(). Nothing was sent.`);
     if (aim.blocked === 'covered') throw coveredRefusal(`node ${entry.id} is covered where a tap would land, or scrolled out of view. Nothing was sent.`);
     return aim;
   }
@@ -1473,6 +1474,7 @@ export class NativeMobileSurface {
     const swipe = { from: { x, y }, to: { x: x + dx, y: y + dy }, durationMs: EDGE_DRAG_MS };
     await dragToEdge({
       holdMs: EDGE_DRAG_MS,
+      dragLength: Math.max(Math.abs(dx), Math.abs(dy)),
       drag: async (count) => {
         for (let sent = 0; sent < count; sent += 1) {
           if (operation.signal.aborted) throw cancelled('scrollTo cancelled');
@@ -1481,6 +1483,7 @@ export class NativeMobileSurface {
       },
       read: async () => signature(await this.readScreen(operation, input)),
       remainingMs: () => input.remainingMs(),
+      wait: (ms) => sleep(ms, operation.signal),
     }, signature(first));
   }
 

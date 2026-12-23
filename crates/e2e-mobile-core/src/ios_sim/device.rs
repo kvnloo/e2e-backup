@@ -385,6 +385,17 @@ impl Device {
         Ok(row.and_then(|row| row.first()?.parse().ok()))
     }
 
+    /// Ends one of the simulator's services, by its label and the name of its process. The system starts it again when it
+    /// is needed.
+    pub fn restart_service(&self, label: &str, process: &str, call: &Call) -> Outcome<()> {
+        let Some(pid) = self.service_pid(label, call)? else { return Ok(()) };
+        if process_name(pid).is_some_and(|name| name == process) {
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            call.wait(Duration::from_millis(300))?;
+        }
+        Ok(())
+    }
+
     /// Empties the app's containers, which must not be running. The files of its preferences go through `defaults`,
     /// since the simulator's preferences daemon would write its copy back.
     pub fn clear_data(&self, app: &App, call: &Call) -> Outcome<()> {
@@ -428,8 +439,10 @@ impl Device {
         attempt!("setting the location", self.object(), setLocationWithLatitude: to.latitude, andLongitude: to.longitude)
     }
 
-    pub fn clear_location(&self) -> Outcome<()> {
-        attempt_plain!("clearing the location", self.object(), clearSimulatedLocationWithError)
+    /// The location service keeps the last place it was given, and answers it to apps for good, until it starts again.
+    pub fn clear_location(&self, call: &Call) -> Outcome<()> {
+        attempt_plain!("clearing the location", self.object(), clearSimulatedLocationWithError)?;
+        self.restart_service("com.apple.locationd", "locationd", call)
     }
 
     /// Sets one of `privacy_services`.

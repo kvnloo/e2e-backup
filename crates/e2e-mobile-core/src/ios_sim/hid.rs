@@ -72,6 +72,26 @@ pub enum Edge {
     Right = 0x0404_0000,
 }
 
+/// How a finger that moved lifts.
+#[derive(Clone, Copy)]
+pub enum Ending {
+    /// At full speed, so that a list coasts on.
+    Flung,
+    /// After it stood still for this long.
+    Rested(Duration),
+    /// From a slow stop, so that a list stays where it was dragged. Standing still is not enough: UIKit goes by the last
+    /// move it saw, and adds speed to every flick that follows another.
+    Slowed,
+}
+
+/// How far along a finger is that keeps one speed for the first half of the time and then slows down to a stop.
+fn slowed(share: f64) -> f64 {
+    const EVEN: f64 = 0.5;
+    let speed = 2.0 / (1.0 + EVEN);
+    let left = 1.0 - share;
+    if share <= EVEN { speed * share } else { 1.0 - speed * left * left / (2.0 * (1.0 - EVEN)) }
+}
+
 /// The edge a swipe comes in from. Both points are of the screen held upright.
 fn edge_of(from: Point, to: Point, size: ViewportSize) -> Edge {
     let (dx, dy) = (to.x - from.x, to.y - from.y);
@@ -411,9 +431,8 @@ impl Hid {
         finger.lift()
     }
 
-    /// Moves a finger from one point to another. It rests for `hold` before it moves, and for `rest` before it lifts, which
-    /// takes the momentum out of a drag.
-    pub fn drag(&self, from: Point, to: Point, hold: Duration, over: Duration, rest: Duration, call: &Call) -> Outcome<()> {
+    /// Moves a finger from one point to another. It rests for `hold` before it moves.
+    pub fn drag(&self, from: Point, to: Point, hold: Duration, over: Duration, ending: Ending, call: &Call) -> Outcome<()> {
         call.check()?;
         let edge = edge_of(from, to, self.size);
         let mut finger = self.finger_down(from, edge)?;
@@ -426,12 +445,13 @@ impl Hid {
             next += MOVE;
             call.wait(next.saturating_duration_since(Instant::now()))?;
             let share = if over.is_zero() { 1.0 } else { (started.elapsed().as_secs_f64() / over.as_secs_f64()).min(1.0) };
-            finger.go(Point { x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share })?;
+            let way = if matches!(ending, Ending::Slowed) { slowed(share) } else { share };
+            finger.go(Point { x: from.x + (to.x - from.x) * way, y: from.y + (to.y - from.y) * way })?;
             if share >= 1.0 {
                 break;
             }
         }
-        if !rest.is_zero() {
+        if let Ending::Rested(rest) = ending {
             call.wait(rest)?;
             finger.go(to)?;
         }
@@ -664,6 +684,14 @@ mod tests {
         assert_eq!(turned(Orientation::PortraitUpsideDown), at(290.0, 814.0));
         assert_eq!(turned(Orientation::LandscapeLeft), at(360.0, 100.0));
         assert_eq!(turned(Orientation::LandscapeRight), at(30.0, 744.0));
+    }
+
+    #[test]
+    fn a_slowed_finger_goes_all_the_way_and_stops() {
+        assert_eq!((slowed(0.0), slowed(1.0)), (0.0, 1.0));
+        let steps: Vec<f64> = (0..50).map(|at| slowed(f64::from(at + 1) / 50.0) - slowed(f64::from(at) / 50.0)).collect();
+        assert!(steps.iter().all(|step| *step > 0.0));
+        assert!(steps[49] < steps[0] / 20.0, "{steps:?}");
     }
 
     #[test]

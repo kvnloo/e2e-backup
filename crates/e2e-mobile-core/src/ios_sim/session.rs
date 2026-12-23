@@ -2,7 +2,7 @@
 
 use super::ax::{Accessibility, App};
 use super::device::{Build, Device, Family, LinkPrompt, LocaleSetting, Simulators, bundle_info, bundle_of_process, is_running, privacy_services, process_name};
-use super::hid::{self, Hid, us_key};
+use super::hid::{self, Ending, Hid, us_key};
 use super::pasteboard::Pasteboard;
 use super::screen::Screen;
 use super::tree::{self, Element};
@@ -160,7 +160,8 @@ impl State {
             // Two frames, since a clock or a caret draws one now and then.
             state.until(Duration::from_secs(1), call, |state, _| Ok(state.screen.frames() > before + 1))
         };
-        let touches = reacts(self, &|state| state.hid.drag(from, to, Duration::ZERO, Duration::from_millis(200), Duration::from_millis(200), call))?;
+        let touches =
+            reacts(self, &|state| state.hid.drag(from, to, Duration::ZERO, Duration::from_millis(200), Ending::Rested(Duration::from_millis(200)), call))?;
         let buttons = touches && reacts(self, &|state| state.hid.click(hid::VOLUME_DOWN, call).and_then(|()| state.hid.click(hid::VOLUME_UP, call)))?;
         if !buttons {
             return Err(hid::taken_over(&self.device));
@@ -204,6 +205,19 @@ impl State {
                 elements => Ok(elements),
             });
             match elements {
+                Ok(Some(elements)) if is_home(app.pid) && tree::only_authenticates(&elements.list) => {
+                    match self.app.as_ref().map(|(pid, _)| *pid).filter(|pid| is_running(*pid)) {
+                        Some(pid) => {
+                            if let Some(app) = self.accessibility.application(pid, call)?
+                                && let Some(elements) = self.accessibility.elements(&app, max_children, call)?
+                            {
+                                return Ok((app, elements));
+                            }
+                            call.wait(POLL)?;
+                        }
+                        None => return Ok((app, elements)),
+                    }
+                }
                 Ok(Some(elements)) => return Ok((app, elements)),
                 Ok(None) => {}
                 Err(failure) if failure.code == DriverErrorCode::Timeout => {
@@ -348,14 +362,16 @@ impl State {
     fn swipe(&mut self, params: &SwipeParams, call: &Call) -> Outcome<()> {
         let from = self.aim(params.from, None, call)?;
         let to = self.aim_within(params.to, from.orientation)?;
-        self.hid.drag(from.upright, to, Duration::ZERO, ms(params.duration_ms), Duration::ZERO, call)
+        let over = ms(params.duration_ms);
+        let ending = if over < STEP { Ending::Flung } else { Ending::Slowed };
+        self.hid.drag(from.upright, to, Duration::ZERO, over, ending, call)
     }
 
     fn drag(&mut self, params: &DragParams, call: &Call) -> Outcome<()> {
         const REST: Duration = Duration::from_millis(100);
         let from = self.aim(params.from, params.target.as_ref(), call)?;
         let to = self.aim_within(params.to, from.orientation)?;
-        self.hid.drag(from.upright, to, ms(params.hold_ms), ms(params.duration_ms), REST, call)
+        self.hid.drag(from.upright, to, ms(params.hold_ms), ms(params.duration_ms), Ending::Rested(REST), call)
     }
 
     /// Where a finger that is down ends up. It may go no further than the edge of the screen.
@@ -547,7 +563,7 @@ impl State {
             return self.hid.press(hid::upright(button.frame.center(), orientation, self.size), TAP, call);
         }
         let at = |x: f64| hid::upright(Point { x, y: height / 2.0 }, orientation, self.size);
-        self.hid.drag(at(1.0), at(width * 0.8), Duration::ZERO, Duration::from_millis(200), Duration::ZERO, call)
+        self.hid.drag(at(1.0), at(width * 0.8), Duration::ZERO, Duration::from_millis(200), Ending::Flung, call)
     }
 
     fn home(&mut self, call: &Call) -> Outcome<()> {
@@ -645,7 +661,7 @@ impl State {
             let orientation = self.screen.orientation();
             let ViewportSize { width, height } = self.viewport(orientation);
             let at = |y: f64| hid::upright(Point { x: width / 2.0, y }, orientation, self.size);
-            self.hid.drag(at(height - 1.0), at(height * 0.35), Duration::ZERO, Duration::from_millis(150), Duration::ZERO, call)?;
+            self.hid.drag(at(height - 1.0), at(height * 0.35), Duration::ZERO, Duration::from_millis(150), Ending::Flung, call)?;
             if self.until(Duration::from_secs(2), call, |state, _| Ok(!state.is_locked()?))? {
                 return Ok(());
             }
@@ -690,7 +706,7 @@ impl State {
                 return Err(DriverFailure::engine(format!("{bundle_id} quit while it started")).with_hint("look for its crash report in Console"));
             }
             if let Some(front) = self.accessibility.frontmost(call)? {
-                if front.pid == pid && self.accessibility.answers(pid, call)? {
+                if front.pid == pid && self.accessibility.application(pid, call)?.is_some() {
                     return Ok(());
                 }
                 // The app may ask for a permission before its first frame.
@@ -743,11 +759,11 @@ impl State {
         if !is_home(front.pid) {
             return Ok(self.describe(front.pid));
         }
-        // A system alert belongs to SpringBoard, and the app behind it is still the one that is open.
-        match self.app.clone() {
-            Some((pid, info)) if is_running(pid) && self.shows_alert(&front, call)? => Ok(Some(info)),
-            _ => Ok(None),
-        }
+        // A system alert and the sheet of Face ID belong to SpringBoard, and the app behind is still the one that is open.
+        let Some((_, info)) = self.app.clone().filter(|(pid, _)| is_running(*pid)) else { return Ok(None) };
+        let elements = self.accessibility.elements(&front, None, call)?;
+        let covers = |list: &[Element]| list.iter().any(|element| element.kind == tree::kind::ALERT) || tree::only_authenticates(list);
+        Ok(elements.is_some_and(|elements| covers(&elements.list)).then_some(info))
     }
 
     fn install_app(&mut self, params: &AppInstallParams, call: &Call) -> Outcome<InstalledAppInfo> {
@@ -883,6 +899,10 @@ fn compare(text: &str, field: &Element) -> Typed {
 fn focused(elements: &[Element]) -> Option<&Element> {
     elements.iter().find(|element| element.is_field() && element.is_focused())
 }
+
+/// From this long on a swipe is a step through a list, not a fling. A list that coasts goes further than the step, and a
+/// row can go past between two of them.
+const STEP: Duration = Duration::from_millis(800);
 
 fn ms(duration: u32) -> Duration {
     Duration::from_millis(duration.into())
@@ -1103,12 +1123,7 @@ impl MobileSession for Session {
     }
 
     fn press_button(&mut self, button: HardwareButton, call: &Call) -> Outcome<()> {
-        let usage = match button {
-            HardwareButton::VolumeUp => hid::VOLUME_UP,
-            HardwareButton::VolumeDown => hid::VOLUME_DOWN,
-            HardwareButton::Power => hid::LOCK,
-        };
-        act!(self, call, |state, call| state.hid.click(usage, call))
+        read!(self, call, |_state, _call| Err(refused_button(button)))
     }
 
     fn press_remote(&mut self, key: RemoteKey, call: &Call) -> Outcome<()> {
@@ -1146,7 +1161,10 @@ impl MobileSession for Session {
     }
 
     fn clear_location(&mut self, call: &Call) -> Outcome<()> {
-        set!(self, call, |state| state.device.clear_location())
+        act!(self, call, |state, call| {
+            let touched = state.touched.clone();
+            change(&touched, call, || state.device.clear_location(call))
+        })
     }
 
     fn set_appearance(&mut self, appearance: Appearance, call: &Call) -> Outcome<()> {
@@ -1213,6 +1231,16 @@ impl MobileSession for Session {
 
 fn shares_network() -> DriverFailure {
     DriverFailure::unsupported("an iOS simulator shares this Mac's network, which it cannot turn off")
+}
+
+/// The simulator does take these buttons, but nothing on its screen answers a volume button, so a test could not tell that
+/// one worked. The lock has a verb of its own.
+fn refused_button(button: HardwareButton) -> DriverFailure {
+    let refused = DriverFailure::unsupported("an iOS simulator has no hardware buttons to press");
+    match button {
+        HardwareButton::Power => refused.with_hint("lock it with context.lock()"),
+        HardwareButton::VolumeUp | HardwareButton::VolumeDown => refused,
+    }
 }
 
 #[cfg(test)]

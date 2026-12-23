@@ -6,13 +6,19 @@ const RESTLESS_ROLES: ReadonlySet<string> = new Set(['progressbar', 'status']);
 
 const MAX_EDGE_DRAGS = 3;
 
+const MOST_BOUNCE = 0.55;
+const BOUNCE_CAP_MS = 1_500;
+const BOUNCE_POLL_MS = 100;
+
 export const EDGE_DIRECTION: Readonly<Record<ScrollEdge, ScrollDirection>> = { top: 'up', bottom: 'down', left: 'left', right: 'right' };
 
 export interface EdgeDevice {
   readonly holdMs: number;
+  readonly dragLength: number;
   drag(count: number): Promise<void>;
   read(): Promise<string | undefined>;
   remainingMs(): number;
+  wait(ms: number): Promise<void>;
 }
 
 export async function dragToEdge(device: EdgeDevice, before: string | undefined): Promise<void> {
@@ -33,11 +39,42 @@ export async function dragToEdge(device: EdgeDevice, before: string | undefined)
     drags += count;
     const readStarted = Date.now();
     dragMs = Math.max(device.holdMs, (readStarted - dragStarted) / count);
-    const after = await device.read();
+    let after = await device.read();
     readMs = Date.now() - readStarted;
+    if (bounces(last, after, device.dragLength * MOST_BOUNCE)) after = await readStill(device, after, readMs);
     if (after !== undefined && after === last) return;
     last = after;
   }
+}
+
+async function readStill(device: EdgeDevice, first: string | undefined, readMs: number): Promise<string | undefined> {
+  const until = Date.now() + BOUNCE_CAP_MS;
+  let last = first;
+  while (Date.now() < until && device.remainingMs() > BOUNCE_POLL_MS + readMs) {
+    await device.wait(BOUNCE_POLL_MS);
+    const next = await device.read();
+    if (next === last) return next;
+    last = next;
+  }
+  return last;
+}
+
+function bounces(before: string | undefined, after: string | undefined, furthest: number): boolean {
+  if (before === undefined || after === undefined || before === after) return false;
+  const places = new Map(before.split('\n').map(contentAndPlace));
+  const moves: number[] = [];
+  for (const [content, [x, y]] of after.split('\n').map(contentAndPlace)) {
+    const from = places.get(content);
+    const moved = from === undefined ? 0 : Math.max(Math.abs(x - from[0]), Math.abs(y - from[1]));
+    if (moved > 0) moves.push(moved);
+  }
+  return moves.filter((moved) => moved <= furthest).length * 2 > moves.length;
+}
+
+function contentAndPlace(line: string): [content: string, place: readonly [x: number, y: number]] {
+  const at = line.lastIndexOf('\u0000');
+  const [x = 0, y = 0] = line.slice(at + 1).split(',').map(Number);
+  return [line.slice(0, at), [x, y]];
 }
 
 export function regionSignature(index: readonly ProjectedNode[], region: Rect): string {

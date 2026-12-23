@@ -121,6 +121,21 @@ describe('scrollTo on the device surface', () => {
     expect(swipes).toEqual(swipes.map(() => ({ from: { x: 195, y: 633 }, to: { x: 195, y: 211 }, durationMs: 300 })));
   });
 
+  it('waits out the bounce at the edge, so reads that catch it at different heights still end the scroll', async () => {
+    const h = await opened();
+    const { root } = await h.handle.observe!({}, operation());
+    let drags = 0;
+    let bounce: number[] = [];
+    h.fake.respond('swipe', () => {
+      drags += 1;
+      bounce = [120 + drags * 7, 40];
+      return null;
+    });
+    h.fake.respond('snapshot', () => scrolled(600 + (bounce.shift() ?? 0)));
+    await h.handle.perform!(root.ref, { kind: 'scrollTo', edge: 'bottom' }, operation(5_000));
+    expect(drags).toBe(1);
+  });
+
   it('never reads a truncated capture as unchanged, so a capped tree does not end the scroll', async () => {
     const h = await opened();
     const { root } = await h.handle.observe!({}, operation());

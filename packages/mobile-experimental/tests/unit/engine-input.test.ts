@@ -2167,6 +2167,22 @@ describe('a covered target', () => {
     expect(new Set(h.fake.methods(before))).toEqual(new Set(['snapshot']));
   });
 
+  it('names the keyboard when it is what covers the target', async () => {
+    const h = harness({ transition: 0 });
+    await openHandle(h);
+    h.fake.respond('snapshot', () => ({
+      ...SETTINGS_SNAPSHOT,
+      nodes: covering('About'),
+      keyboard: { state: 'visible', frame: { x: 0, y: 0, width: 5_000, height: 5_000 } },
+    }));
+    const about = await located(h, ABOUT);
+
+    await expect(h.handle.perform!(about.ref, { kind: 'tap' }, test())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/under the soft keyboard; dismiss it first with screen\.keyboard\.dismiss\(\)\. Nothing was sent\.$/),
+    });
+  });
+
   it('fails with the cover when the budget runs out during a retry\'s capture', async () => {
     const h = harness({ transition: 0 });
     await openHandle(h);

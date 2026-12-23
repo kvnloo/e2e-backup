@@ -5,7 +5,7 @@ import { isWithin, keyboardBand, mayTakeText, projectSnapshot, rectOf, type Proj
 import { obj } from './objects.ts';
 import { above } from './scroll-to.ts';
 import { centreOf, contains, sameRect } from './support.ts';
-import type { NodeTarget, Point, RawSnapshot, Rect } from './wire.ts';
+import type { KeyboardInfo, NodeTarget, Point, RawSnapshot, Rect } from './wire.ts';
 
 export interface Capture {
   readonly raw: RawSnapshot;
@@ -83,7 +83,7 @@ function layoutOf(index: readonly ProjectedNode[]): string {
 export interface Aim {
   readonly point: Point;
   readonly target: NodeTarget;
-  readonly blocked: 'covered' | 'off screen' | undefined;
+  readonly blocked: 'covered' | 'off screen' | 'under the keyboard' | undefined;
 }
 
 export interface NodeBinding {
@@ -118,16 +118,16 @@ export function bindNode(entry: ProjectedNode, screen: Screen, locatedBy?: Locat
   };
 }
 
-function aimAt(entry: ProjectedNode, { index, viewport }: Screen): Aim | undefined {
+function aimAt(entry: ProjectedNode, { index, viewport, capture }: Screen): Aim | undefined {
   const { raw } = entry;
   const rect = rectOf(raw);
   if (rect === undefined) return undefined;
   const point = centreOf(rect);
   const { role, identifier, label } = raw;
-  return { point, target: obj({ role, identifier, label, rect: { ...rect } }), blocked: blockedAt(point, entry, index, viewport) };
+  return { point, target: obj({ role, identifier, label, rect: { ...rect } }), blocked: blockedAt(point, entry, index, viewport, capture.raw.keyboard) };
 }
 
-function blockedAt(point: Point, entry: ProjectedNode, index: readonly ProjectedNode[], viewport: ViewportSize): Aim['blocked'] {
+function blockedAt(point: Point, entry: ProjectedNode, index: readonly ProjectedNode[], viewport: ViewportSize, keyboard: KeyboardInfo): Aim['blocked'] {
   if (!contains({ x: 0, y: 0, ...viewport }, point)) return 'off screen';
   const { raw } = entry;
   if (raw.hittable || !raw.enabled || raw.invisible) return undefined;
@@ -137,7 +137,7 @@ function blockedAt(point: Point, entry: ProjectedNode, index: readonly Projected
     if (inside.depth <= raw.depth) break;
     if (inside.hittable && contains(inside.rect, point)) return undefined;
   }
-  return 'covered';
+  return !entry.onKeyboard && keyboard.state === 'visible' && contains(keyboard.frame, point) ? 'under the keyboard' : 'covered';
 }
 
 function depthBelow(entry: ProjectedNode, ancestor: ProjectedNode): number {
