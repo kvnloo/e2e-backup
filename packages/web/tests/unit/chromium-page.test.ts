@@ -644,9 +644,12 @@ describe('CdpPage regressions on real Chromium', () => {
   });
 
   it('runs the change handler of a select and a file input and the focus handler of an editor with user activation, as a person\'s input does', async () => {
+    const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'e2e-upload-')), 'photo.png');
+    writeFileSync(file, 'x');
     const choices: readonly (readonly [string, Parameters<typeof performOnNode>[3]])[] = [
       ['#mode', { kind: 'selectOption', value: 'Fullscreen' }],
       ['#file', { kind: 'setInputFilePayloads', files: [{ name: 'clip.webm', mimeType: 'video/webm', buffer: new TextEncoder().encode('x') }] }],
+      ['#file', { kind: 'setInputFiles', paths: [file] }],
       ['#file', { kind: 'setInputFilePayloads', files: [] }],
       ['#draft', { kind: 'focus' }],
       ['#draft', { kind: 'press', key: 'End' }],

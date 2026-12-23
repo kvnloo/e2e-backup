@@ -689,6 +689,7 @@ async function attach(budget: CallBudget, input: { page: CdpPage; frameId: strin
   }
   const frame = input.page.frame(input.frameId);
   if (frame === undefined) throw new EngineError('NODE_STALE', 'the frame the file input is in went away', { retryable: true });
+  await budget.send(() => frame.session.send('Runtime.callFunctionOn', { objectId: input.objectId, functionDeclaration: 'function () {}', userGesture: true }));
   if (upload.directory) {
     const armed = frame.session.send('Runtime.callFunctionOn', {
       objectId: input.objectId,
