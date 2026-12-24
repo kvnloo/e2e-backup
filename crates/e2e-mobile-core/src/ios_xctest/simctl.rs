@@ -228,7 +228,7 @@ impl Host for Simctl {
             }
             self.act(&["uninstall", &self.udid, bundle_id], call)?;
             // The app is gone now, so a cancel must not keep it from coming back.
-            let restore = Call::new(call.label(), std::time::Duration::from_secs(60), Default::default());
+            let restore = call.cleanup(std::time::Duration::from_secs(60));
             self.act(&["install", &self.udid, &app.to_string_lossy()], &restore).map_err(DriverFailure::delivered)
         })();
         let _ = std::fs::remove_dir_all(&copy);

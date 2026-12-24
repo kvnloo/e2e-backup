@@ -3,9 +3,9 @@
 use super::secrets::kind_in;
 use super::session::ApksimSession;
 use super::tree::{Field, Limits, Views};
+use crate::android::CLEANUP;
 use crate::android::input::{DOUBLE_TAP_MS, FOCUS, REST_BEFORE_DROP_MS, Screen};
 use crate::android::protocol::bits;
-use crate::android::{cleaning, within};
 use crate::call::Call;
 use crate::types::*;
 use crate::typing::{Kept, kept};
@@ -86,13 +86,6 @@ fn is_whole(shown: &str, text: &str) -> bool {
 }
 
 impl ApksimSession {
-    fn aim(&mut self, point: Point, target: Option<&NodeTarget>, call: &Call) -> Outcome<Point> {
-        match target {
-            Some(target) => self.aim_at(target, call),
-            None => Ok(self.geometry.pixels(point)),
-        }
-    }
-
     fn finger(&mut self, phase: &str, at: Point, call: &Call) -> Outcome<()> {
         self.control.act(&format!("input {phase} {} {}", at.x as i32, at.y as i32), call).map(drop)
     }
@@ -123,7 +116,7 @@ impl ApksimSession {
         }
         let done = pressed.and_then(|()| path(self)).and_then(|end| self.finger("up", end, call));
         done.map_err(|failure| {
-            let _ = self.finger("cancel", at, &cleaning(call));
+            let _ = self.finger("cancel", at, &call.cleanup(CLEANUP));
             failure.delivered()
         })
     }
@@ -176,9 +169,8 @@ impl ApksimSession {
     /// Waits until the tap gave a field the focus, and the keyboard its side of it. The one that had the focus before keeps it
     /// for some frames.
     fn wait_for_focus(&mut self, was: Option<Field>, at: Point, starts: u64, call: &Call) -> Outcome<Focused> {
-        let asked = Instant::now();
         let (x, y) = (at.x as i32, at.y as i32);
-        loop {
+        let took = call.until(FOCUS, POLL, || {
             let views = self.look(Limits::default(), call)?;
             let ime = self.ime(call)?;
             if let Some(focused) = focused(&views).filter(|_| ime.kind != 0) {
@@ -186,14 +178,12 @@ impl ApksimSession {
                 let is_under = (bounds.left..bounds.right).contains(&x) && (bounds.top..bounds.bottom).contains(&y);
                 let is_same = was.as_ref().is_some_and(|was| was == &focused.field || (was.key.is_some() && was.key == focused.field.key));
                 if (is_same && is_under) || (!is_same && ime.starts > starts) {
-                    return Ok(focused);
+                    return Ok(Some(focused));
                 }
             }
-            if asked.elapsed() >= FOCUS {
-                return Err(DriverFailure::new(DriverErrorCode::ElementNotActionable, format!("{}: no text field took the focus", call.label())));
-            }
-            call.wait(POLL)?;
-        }
+            Ok(None)
+        })?;
+        took.ok_or_else(|| DriverFailure::new(DriverErrorCode::ElementNotActionable, format!("{}: no text field took the focus", call.label())))
     }
 
     fn replace_text(&mut self, params: &FillParams, was: Option<Field>, at: Point, starts: u64, call: &Call) -> Outcome<()> {
@@ -272,7 +262,7 @@ impl ApksimSession {
         let kind = self.send_text(&params.text, params.key_delay_ms, call)?;
         let (Some(before), Some(kind)) = (before, kind) else { return Ok(()) };
         // The field that shows more than it did is the one whose type came back.
-        let after = self.shown(SHOWS, &within(call, SHOWS), |text| text != before.text);
+        let after = self.shown(SHOWS, &call.capped(SHOWS), |text| text != before.text);
         call.check().map_err(DriverFailure::delivered)?;
         if let Ok(Some((after, true))) = after
             && after.field.key == before.field.key

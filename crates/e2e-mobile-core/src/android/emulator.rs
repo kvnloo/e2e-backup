@@ -2,7 +2,7 @@
 
 use super::adb::{Server, quiet, sdk_tool};
 use super::console::{Console, port_of};
-use super::{describe, within};
+use super::describe;
 use crate::call::Call;
 use crate::types::*;
 use std::fs::File;
@@ -129,7 +129,7 @@ fn reap(mut child: Child) -> std::io::Result<JoinHandle<()>> {
 
 fn end(child: &mut Child, port: u16, call: &Call) {
     // On Windows the child only launches the emulator, which the console ends.
-    let ending = Call::new(call.label(), Duration::from_secs(2), crate::CancelToken::default());
+    let ending = call.cleanup(Duration::from_secs(2));
     let _ = Console::open(port, &ending).and_then(|mut console| console.kill(&ending));
     let _ = child.kill();
     let _ = child.wait();
@@ -138,7 +138,7 @@ fn end(child: &mut Child, port: u16, call: &Call) {
 /// Waits until Android on the device has started, which is well after ADB first lists it.
 pub fn wait_until_booted(server: &Server, serial: &str, mut started: Option<(&mut Child, &Path)>, call: &Call) -> Outcome<DeviceInfo> {
     loop {
-        let looking = within(call, LOOK);
+        let looking = call.capped(LOOK);
         let listed = server.track_devices(&looking, |devices| Ok(devices.iter().find(|device| device.serial == serial && device.is_ready()).cloned()));
         let listed = match listed {
             Ok(listed) => Some(listed),
@@ -147,7 +147,7 @@ pub fn wait_until_booted(server: &Server, serial: &str, mut started: Option<(&mu
         };
         if let Some(listed) = &listed {
             // A device that just appeared drops its first connections.
-            let limited = within(call, Duration::from_secs(5));
+            let limited = call.capped(Duration::from_secs(5));
             let ready = server.device(serial, &limited).and_then(|device| {
                 let booted = device.shell("getprop sys.boot_completed", &limited)?.text() == "1";
                 Ok(booted && device.ask(&["package", "path", "android"], &limited)?.starts_with("package:"))

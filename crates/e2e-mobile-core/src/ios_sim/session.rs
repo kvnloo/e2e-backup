@@ -9,7 +9,7 @@ use super::screen::Screen;
 use super::tree::{self, Element};
 use super::video::{Recording, Touches};
 use super::worker::{Worker, change};
-use crate::call::{Call, CancelToken};
+use crate::call::Call;
 use crate::driver::{Claim, MobileSession, OpenedSession};
 use crate::settle::{self, BoundsTracker, Placement, Seen};
 use crate::types::*;
@@ -747,7 +747,7 @@ impl State {
 
     /// Whether the app that just started has no answer to a request for its elements, however long it gets.
     fn never_answers(&self, pid: i32, call: &Call) -> Outcome<bool> {
-        let patience = Call::new(call.label(), call.remaining().min(FIRST_ANSWER), call.token().clone());
+        let patience = call.capped(FIRST_ANSWER);
         loop {
             let Some(app) = self.accessibility.frontmost(&patience).or_else(|failure| timed_out(failure, call))?.filter(|app| app.pid == pid) else {
                 return Ok(false);
@@ -857,7 +857,7 @@ impl State {
         // A write that fails halfway has still changed something, which only this can put back.
         self.first_locale.get_or_insert_with(|| (previous.clone(), before.clone()));
         if let Err(failure) = change(&self.touched, call, || self.device.set_locale(&setting, call)) {
-            let after = Call::new(call.label(), Duration::from_secs(5), CancelToken::default());
+            let after = call.cleanup(Duration::from_secs(5));
             let _ = self.device.set_locale(&before, &after);
             return Err(failure);
         }
@@ -971,7 +971,7 @@ impl Keyboard for State {
             })
         });
         // Also after a cancel, for which the call has no time left.
-        let after = Call::new(call.label(), Duration::from_secs(2), CancelToken::default());
+        let after = call.cleanup(Duration::from_secs(2));
         let restored = self.write_clipboard(clipboard.as_deref().unwrap_or_default(), &after);
         pasted.and(restored)
     }
@@ -1307,6 +1307,7 @@ fn refused_button(button: HardwareButton) -> DriverFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CancelToken;
 
     #[test]
     fn shift_needs_a_hardware_keyboard_before_ios_27() {

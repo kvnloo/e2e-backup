@@ -3,119 +3,13 @@
 //! The runner reports what accessibility says and decides nothing. What a tap reaches, what the keyboard covers, and
 //! what React Native means by a value are worked out here.
 
-use crate::types::{Checked, CoordinateUnit, KeyboardInfo, Mixed, Orientation, Point, RawNode, RawSnapshot, Rect, ViewportSize};
+use crate::ios_tree::{ElementType, Spoken, spoken, subtree_ends, toggled};
+use crate::types::{CoordinateUnit, KeyboardInfo, Orientation, Point, RawNode, RawSnapshot, Rect, ViewportSize};
 use serde::Deserialize;
 use serde::de::{Deserializer, Error, IgnoredAny, SeqAccess, Visitor};
 use std::ops::Range;
 
 pub const SPRINGBOARD: &str = "com.apple.springboard";
-
-/// The names of `XCUIElement.ElementType`, by raw value.
-const TYPES: [&str; 83] = [
-    "Any",
-    "Other",
-    "Application",
-    "Group",
-    "Window",
-    "Sheet",
-    "Drawer",
-    "Alert",
-    "Dialog",
-    "Button",
-    "RadioButton",
-    "RadioGroup",
-    "CheckBox",
-    "DisclosureTriangle",
-    "PopUpButton",
-    "ComboBox",
-    "MenuButton",
-    "ToolbarButton",
-    "Popover",
-    "Keyboard",
-    "Key",
-    "NavigationBar",
-    "TabBar",
-    "TabGroup",
-    "Toolbar",
-    "StatusBar",
-    "Table",
-    "TableRow",
-    "TableColumn",
-    "Outline",
-    "OutlineRow",
-    "Browser",
-    "CollectionView",
-    "Slider",
-    "PageIndicator",
-    "ProgressIndicator",
-    "ActivityIndicator",
-    "SegmentedControl",
-    "Picker",
-    "PickerWheel",
-    "Switch",
-    "Toggle",
-    "Link",
-    "Image",
-    "Icon",
-    "SearchField",
-    "ScrollView",
-    "ScrollBar",
-    "StaticText",
-    "TextField",
-    "SecureTextField",
-    "DatePicker",
-    "TextView",
-    "Menu",
-    "MenuItem",
-    "MenuBar",
-    "MenuBarItem",
-    "Map",
-    "WebView",
-    "IncrementArrow",
-    "DecrementArrow",
-    "Timeline",
-    "RatingIndicator",
-    "ValueIndicator",
-    "SplitGroup",
-    "Splitter",
-    "RelevanceIndicator",
-    "ColorWell",
-    "HelpTag",
-    "Matte",
-    "DockItem",
-    "Ruler",
-    "RulerMarker",
-    "Grid",
-    "LevelIndicator",
-    "Cell",
-    "LayoutArea",
-    "LayoutItem",
-    "Handle",
-    "Stepper",
-    "Tab",
-    "TouchBar",
-    "StatusItem",
-];
-
-/// The roles React Native spells into the value of a view that UIKit has no trait for.
-const REACT_NATIVE_ROLES: [&str; 16] = [
-    "alert",
-    "checkbox",
-    "combo box",
-    "menu",
-    "menu bar",
-    "menu item",
-    "progress bar",
-    "radio button",
-    "radio group",
-    "scroll bar",
-    "spin button",
-    "switch",
-    "tab",
-    "tab list",
-    "timer",
-    "tool bar",
-];
 
 /// What the runner answers to `snapshot`.
 #[derive(Debug, Deserialize)]
@@ -172,28 +66,6 @@ impl<'de> Deserialize<'de> for Row {
     }
 }
 
-/// What React Native put at the start of a value: `radio button, checked`.
-#[derive(Debug, Default, PartialEq)]
-struct Spoken {
-    role: Option<&'static str>,
-    checked: Option<Checked>,
-}
-
-fn spoken(value: &str) -> Spoken {
-    let mut words = value.split(", ").peekable();
-    let role = words.peek().and_then(|word| REACT_NATIVE_ROLES.into_iter().find(|role| role.eq_ignore_ascii_case(word)));
-    if role.is_some() {
-        words.next();
-    }
-    let checked = words.next().and_then(|word| match word {
-        "checked" => Some(Checked::State(true)),
-        "unchecked" => Some(Checked::State(false)),
-        "mixed" => Some(Checked::Mixed(Mixed::Mixed)),
-        _ => None,
-    });
-    Spoken { role, checked }
-}
-
 pub fn takes_text(role: &str) -> bool {
     matches!(role, "TextField" | "SecureTextField" | "SearchField" | "TextView")
 }
@@ -203,7 +75,7 @@ fn scrolls(role: &str) -> bool {
 }
 
 fn node(index: usize, row: Row) -> RawNode {
-    let role = TYPES.get(row.kind as usize).copied().unwrap_or("Other");
+    let role = ElementType::from_raw(row.kind).name();
     let [identifier, label, value, placeholder] = row.texts;
     let mut node = RawNode::new(index as u32, row.depth, role);
     node.rect = row.rect;
@@ -214,14 +86,7 @@ fn node(index: usize, row: Row) -> RawNode {
     node.scrollable = scrolls(role);
     node.secure = role == "SecureTextField";
     match role {
-        "Switch" | "Toggle" | "CheckBox" | "RadioButton" => {
-            node.checked = match value.as_deref() {
-                Some("0") => Some(Checked::State(false)),
-                Some("1") => Some(Checked::State(true)),
-                Some("2") => Some(Checked::Mixed(Mixed::Mixed)),
-                _ => None,
-            }
-        }
+        "Switch" | "Toggle" | "CheckBox" | "RadioButton" => node.checked = value.as_deref().and_then(toggled),
         role if takes_text(role) => node.hint_showing = placeholder.is_some() && (value == placeholder || value.is_none()),
         "StaticText" => {}
         _ => {
@@ -237,37 +102,18 @@ fn node(index: usize, row: Row) -> RawNode {
     node
 }
 
-/// Where the subtree of `nodes[at]` ends.
-pub fn end_of(nodes: &[RawNode], at: usize) -> usize {
-    nodes[at + 1..].iter().position(|node| node.depth <= nodes[at].depth).map_or(nodes.len(), |count| at + 1 + count)
-}
-
-fn overlap(a: &Rect, b: &Rect) -> Rect {
-    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
-    let (right, bottom) = ((a.x + a.width).min(b.x + b.width), (a.y + a.height).min(b.y + b.height));
-    Rect { x, y, width: (right - x).max(0.0), height: (bottom - y).max(0.0) }
-}
-
-fn union(a: &Rect, b: &Rect) -> Rect {
-    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-    let (right, bottom) = ((a.x + a.width).max(b.x + b.width), (a.y + a.height).max(b.y + b.height));
-    Rect { x, y, width: right - x, height: bottom - y }
-}
-
-pub fn holds(rect: &Rect, point: Point) -> bool {
-    (rect.x..rect.x + rect.width).contains(&point.x) && (rect.y..rect.y + rect.height).contains(&point.y)
-}
-
 /// Whether a web view shows a page, and not its scroll bars alone.
 pub fn has_web_content(nodes: &[RawNode]) -> bool {
-    let page = |at: usize| nodes[at + 1..end_of(nodes, at)].iter().any(|node| node.label.is_some() && scroll_bar(node).is_none());
+    let ends = subtree_ends(nodes);
+    let page = |at: usize| nodes[at + 1..ends[at]].iter().any(|node| node.label.is_some() && scroll_bar(node).is_none());
     (0..nodes.len()).any(|at| nodes[at].role == "WebView" && page(at))
 }
 
 /// Whether an element at a place belongs to an alert or a sheet.
 pub fn is_presented(nodes: &[RawNode], rect: Rect) -> bool {
+    let ends = subtree_ends(nodes);
     let presented = |at: usize| matches!(nodes[at].role.as_str(), "Alert" | "Sheet") && !nodes[at].rect.is_empty();
-    (0..nodes.len()).filter(|at| presented(*at)).any(|at| nodes[at..end_of(nodes, at)].iter().any(|node| node.rect == rect))
+    (0..nodes.len()).filter(|at| presented(*at)).any(|at| nodes[at..ends[at]].iter().any(|node| node.rect == rect))
 }
 
 /// The first alert on the screen.
@@ -279,9 +125,9 @@ impl Capture {
     /// How many characters the password field that has the focus holds, or else the one at a point: it shows a dot for each.
     /// The count alone leaves here, and never the value.
     pub fn secret_length(&self, point: Point) -> Option<usize> {
-        let secret = |row: &&Row| TYPES.get(row.kind as usize) == Some(&"SecureTextField");
+        let secret = |row: &&Row| ElementType::from_raw(row.kind) == ElementType::SecureTextField;
         let fields = || self.nodes.iter().filter(secret);
-        let field = fields().rfind(|row| row.flags & 4 != 0).or_else(|| fields().rfind(|row| holds(&row.rect, point)))?;
+        let field = fields().rfind(|row| row.flags & 4 != 0).or_else(|| fields().rfind(|row| row.rect.contains(point)))?;
         let [.., value, placeholder] = &field.texts;
         Some(value.as_ref().filter(|value| Some(*value) != placeholder.as_ref()).map_or(0, |value| value.chars().count()))
     }
@@ -306,9 +152,10 @@ impl Capture {
             crate::facing::face_user(frames, orientation, ViewportSize { width: short, height: long });
         }
         let mut nodes: Vec<RawNode> = self.nodes.into_iter().enumerate().map(|(index, row)| node(index, row)).collect();
-        let keyboard = mark_keyboard(&mut nodes, viewport, self.truncated);
-        mark_hidden(&mut nodes);
-        mark_hittable(&mut nodes, viewport, keyboard);
+        let ends = subtree_ends(&nodes);
+        let keyboard = mark_keyboard(&mut nodes, &ends, viewport, self.truncated);
+        mark_hidden(&mut nodes, &ends);
+        mark_hittable(&mut nodes, &ends, viewport, keyboard);
         mark_invisible(&mut nodes, viewport);
         RawSnapshot {
             app_name: nodes.first().and_then(|root| root.label.clone()),
@@ -327,8 +174,8 @@ impl Capture {
 }
 
 /// Finds the keyboard, its suggestion bar included, and marks its nodes.
-fn mark_keyboard(nodes: &mut [RawNode], viewport: ViewportSize, truncated: bool) -> KeyboardInfo {
-    let screen = Rect { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
+fn mark_keyboard(nodes: &mut [RawNode], ends: &[usize], viewport: ViewportSize, truncated: bool) -> KeyboardInfo {
+    let screen = viewport.rect();
     let mut frame: Option<Rect> = None;
     let mut keys = false;
     let mut at = 0;
@@ -338,20 +185,20 @@ fn mark_keyboard(nodes: &mut [RawNode], viewport: ViewportSize, truncated: bool)
             at += 1;
             continue;
         }
-        let end = end_of(nodes, at);
-        let shown = overlap(&nodes[at].rect, &screen);
+        let end = ends[at];
+        let shown = nodes[at].rect.clip(&screen);
         if !shown.is_empty() {
             keys |= keyboard;
-            frame = Some(frame.map_or(shown, |frame| union(&frame, &shown)));
+            frame = Some(frame.map_or(shown, |frame| frame.union(&shown)));
         }
         nodes[at..end].iter_mut().for_each(|node| node.on_keyboard = true);
         if let Some(frame) = frame.as_mut().filter(|_| keyboard && !shown.is_empty()) {
             // The keys that switch the keyboard and dictate are under it, and beside it in its window.
-            let window = nodes[..at].iter().rposition(|node| node.role == "Window").map_or(at..at, |window| window..end_of(nodes, window));
+            let window = nodes[..at].iter().rposition(|node| node.role == "Window").map_or(at..at, |window| window..ends[window]);
             for node in &mut nodes[window] {
-                if node.rect.center().y >= shown.y + shown.height && !overlap(&node.rect, &screen).is_empty() {
+                if node.rect.center().y >= shown.y + shown.height && node.rect.overlaps(&screen) {
                     node.on_keyboard = true;
-                    *frame = union(frame, &overlap(&node.rect, &screen));
+                    *frame = frame.union(&node.rect.clip(&screen));
                 }
             }
         }
@@ -367,7 +214,7 @@ fn mark_keyboard(nodes: &mut [RawNode], viewport: ViewportSize, truncated: bool)
 }
 
 /// Says which vertical scrollers have content above or below, from where their children are and from the scroll bar.
-fn mark_hidden(nodes: &mut [RawNode]) {
+fn mark_hidden(nodes: &mut [RawNode], ends: &[usize]) {
     for at in 0..nodes.len() {
         if !nodes[at].scrollable || nodes[at].rect.is_empty() {
             continue;
@@ -375,7 +222,7 @@ fn mark_hidden(nodes: &mut [RawNode]) {
         let frame = nodes[at].rect;
         let (top, bottom) = (frame.y, frame.y + frame.height);
         let (mut above, mut below) = (false, false);
-        for child in &nodes[at + 1..end_of(nodes, at)] {
+        for child in &nodes[at + 1..ends[at]] {
             let rect = child.rect;
             if rect.is_empty() || child.on_keyboard {
                 continue;
@@ -414,9 +261,9 @@ fn scroll_bar(node: &RawNode) -> Option<ScrollBar> {
 }
 
 /// Marks what a tap at its own center reaches.
-fn mark_hittable(nodes: &mut [RawNode], viewport: ViewportSize, keyboard: KeyboardInfo) {
-    let alert = alert(nodes).map(|at| at..end_of(nodes, at));
-    let bars: Vec<Bar> = (0..nodes.len()).filter_map(|at| Bar::at(nodes, at, viewport)).collect();
+fn mark_hittable(nodes: &mut [RawNode], ends: &[usize], viewport: ViewportSize, keyboard: KeyboardInfo) {
+    let alert = alert(nodes).map(|at| at..ends[at]);
+    let bars: Vec<Bar> = (0..nodes.len()).filter_map(|at| Bar::at(nodes, ends, at, viewport)).collect();
     // The scrollers around the current node, with their depth.
     let mut around: Vec<(u32, Rect)> = Vec::new();
     for (at, node) in nodes.iter_mut().enumerate() {
@@ -424,10 +271,10 @@ fn mark_hittable(nodes: &mut [RawNode], viewport: ViewportSize, keyboard: Keyboa
             around.pop();
         }
         let center = node.rect.center();
-        let under_keyboard = matches!(keyboard, KeyboardInfo::Visible { frame } if !node.on_keyboard && holds(&frame, center));
+        let under_keyboard = matches!(keyboard, KeyboardInfo::Visible { frame } if !node.on_keyboard && frame.contains(center));
         let behind_alert = alert.as_ref().is_some_and(|alert| !alert.contains(&at));
         let under_bar = !around.is_empty() && bars.iter().any(|bar| bar.covers(at, center));
-        let shown = !node.rect.is_empty() && viewport.contains(center) && around.iter().all(|(_, frame)| holds(frame, center));
+        let shown = !node.rect.is_empty() && viewport.contains(center) && around.iter().all(|(_, frame)| frame.contains(center));
         node.hittable = node.enabled && shown && !under_keyboard && !behind_alert && !under_bar;
         if node.scrollable && !node.rect.is_empty() {
             around.push((node.depth, node.rect));
@@ -437,7 +284,7 @@ fn mark_hittable(nodes: &mut [RawNode], viewport: ViewportSize, keyboard: Keyboa
 
 /// Marks what is wholly scrolled away or off the screen, since iOS does not say so. What still shows a child is not.
 fn mark_invisible(nodes: &mut [RawNode], viewport: ViewportSize) {
-    let screen = Rect { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
+    let screen = viewport.rect();
     // The scrollers around the current node, with their depth and the part of them that shows.
     let mut around: Vec<(u32, Rect)> = Vec::new();
     let mut parents: Vec<usize> = Vec::new();
@@ -449,7 +296,7 @@ fn mark_invisible(nodes: &mut [RawNode], viewport: ViewportSize) {
         while parents.last().is_some_and(|parent| nodes[*parent].depth >= depth) {
             parents.pop();
         }
-        let part = overlap(&nodes[at].rect, around.last().map_or(&screen, |(_, part)| part));
+        let part = nodes[at].rect.clip(around.last().map_or(&screen, |(_, part)| part));
         let empty = nodes[at].rect.is_empty();
         nodes[at].invisible = !empty && part.is_empty();
         if !empty && !part.is_empty() {
@@ -475,7 +322,7 @@ struct Bar {
 }
 
 impl Bar {
-    fn at(nodes: &[RawNode], at: usize, viewport: ViewportSize) -> Option<Self> {
+    fn at(nodes: &[RawNode], ends: &[usize], at: usize, viewport: ViewportSize) -> Option<Self> {
         let bar = &nodes[at];
         // A toolbar can span the screen and hold nothing but its buttons.
         if !matches!(bar.role.as_str(), "NavigationBar" | "TabBar" | "Toolbar") || bar.rect.height >= viewport.height / 4.0 {
@@ -494,17 +341,17 @@ impl Bar {
             owner = Some(position);
         }
         let owner = owner?;
-        Some(Self { nodes: at..end_of(nodes, at), over: owner..end_of(nodes, owner), rect: bar.rect })
+        Some(Self { nodes: at..ends[at], over: owner..ends[owner], rect: bar.rect })
     }
 
     fn covers(&self, at: usize, center: Point) -> bool {
-        self.over.contains(&at) && !self.nodes.contains(&at) && holds(&self.rect, center)
+        self.over.contains(&at) && !self.nodes.contains(&at) && self.rect.contains(center)
     }
 }
 
 /// Puts a system alert, which SpringBoard draws, over the app it covers. Without an app, the alert is the whole tree.
 pub fn over(app: Option<RawSnapshot>, mut system: RawSnapshot, alert: usize) -> RawSnapshot {
-    let end = end_of(&system.nodes, alert);
+    let end = subtree_ends(&system.nodes)[alert];
     let shift = system.nodes[alert].depth.saturating_sub(1);
     let mut shown: Vec<RawNode> = system.nodes.drain(alert..end).collect();
     for node in &mut shown {
@@ -565,6 +412,7 @@ fn number(nodes: &mut [RawNode]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::{Checked, Mixed};
     use serde_json::{Value, json};
 
     fn snapshot(orientation: u8, rows: Value) -> RawSnapshot {

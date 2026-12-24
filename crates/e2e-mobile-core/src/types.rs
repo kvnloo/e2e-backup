@@ -102,13 +102,16 @@ pub struct DeviceSessionConfig {
     /// 5037 when omitted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub adb_port: Option<u16>,
-    /// The Apple team that signs the XCTest runner for an iPhone or iPad.
+    /// The Apple team that signs the XCTest runner for an iPhone or iPad. Omitted, it is `E2E_IOS_TEAM_ID`, or the team whose
+    /// certificate and profiles on this Mac fit the device.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signing_team: Option<String>,
-    /// The start of the runner's bundle id, which one Apple team alone can own.
+    /// The start of the runner's bundle id, which one Apple team alone can own. Omitted, it is `E2E_IOS_BUNDLE_PREFIX`, or
+    /// `dev.e2e.` and the team.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bundle_prefix: Option<String>,
     /// Lets Xcode register app ids and devices, and create profiles, in the team's Apple account while it signs the runner.
+    /// Omitted, `E2E_IOS_ALLOW_PROVISIONING_UPDATES` says so.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_provisioning_updates: Option<bool>,
     /// An XCTest runner that already runs, on a device in a cloud. Any host can reach one, with no Mac and no Xcode.
@@ -166,6 +169,32 @@ impl Rect {
     pub fn center(&self) -> Point {
         Point { x: self.x + self.width / 2.0, y: self.y + self.height / 2.0 }
     }
+
+    pub fn area(&self) -> f64 {
+        if self.is_empty() { 0.0 } else { self.width * self.height }
+    }
+
+    pub fn contains(&self, point: Point) -> bool {
+        (self.x..self.x + self.width).contains(&point.x) && (self.y..self.y + self.height).contains(&point.y)
+    }
+
+    /// The part of it that is inside `other`, which is empty when they do not meet.
+    pub fn clip(&self, other: &Self) -> Self {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        let (right, bottom) = ((self.x + self.width).min(other.x + other.width), (self.y + self.height).min(other.y + other.height));
+        Self { x, y, width: (right - x).max(0.0), height: (bottom - y).max(0.0) }
+    }
+
+    pub fn overlaps(&self, other: &Self) -> bool {
+        !self.clip(other).is_empty()
+    }
+
+    /// The smallest one that holds both.
+    pub fn union(&self, other: &Self) -> Self {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        let (right, bottom) = ((self.x + self.width).max(other.x + other.width), (self.y + self.height).max(other.y + other.height));
+        Self { x, y, width: right - x, height: bottom - y }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -185,6 +214,10 @@ pub struct ViewportSize {
 }
 
 impl ViewportSize {
+    pub fn rect(&self) -> Rect {
+        Rect { x: 0.0, y: 0.0, width: self.width, height: self.height }
+    }
+
     pub fn contains(&self, point: Point) -> bool {
         (0.0..self.width).contains(&point.x) && (0.0..self.height).contains(&point.y)
     }

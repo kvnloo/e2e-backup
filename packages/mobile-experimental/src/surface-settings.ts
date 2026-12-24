@@ -15,9 +15,6 @@ const MOBILE_OPTION_KEYS: readonly string[] = Object.keys({
   settle: true,
   transition: true,
   videoTouches: true,
-  signingTeam: true,
-  bundlePrefix: true,
-  allowProvisioningUpdates: true,
 } satisfies Record<keyof MobileOptions, true>);
 
 const SNAPSHOT_MODES: readonly string[] = Object.keys({ full: true, interactive: true } satisfies Record<NonNullable<MobileOptions['snapshot']>, true>);
@@ -34,7 +31,6 @@ export interface SurfaceSettings {
 export function surfaceSettings(options: MobileOptions): SurfaceSettings {
   rejectUnknownKeys('mobile()', options, MOBILE_OPTION_KEYS);
   checkCoordinates(options);
-  checkSigning(options);
   return {
     settleQuietMs: settleQuietMs(options.settle),
     transitionMs: transitionMs(options.transition),
@@ -78,19 +74,6 @@ function checkCoordinates({ coordinates, platform }: MobileOptions): void {
   }
   if (!COORDINATE_UNITS.includes(coordinates)) {
     throw new ConfigurationError('INVALID_CONFIG', `mobile: \`coordinates\` must be ${oneOf(COORDINATE_UNITS)}, got ${JSON.stringify(coordinates)}`);
-  }
-}
-
-function checkSigning(options: MobileOptions): void {
-  for (const [name, type] of [['signingTeam', 'string'], ['bundlePrefix', 'string'], ['allowProvisioningUpdates', 'boolean']] as const) {
-    const value = options[name];
-    if (value === undefined) continue;
-    if (options.platform !== 'ios') {
-      throw new ConfigurationError('INVALID_CONFIG', `mobile: \`${name}\` is iOS only; Android runs the driver unsigned, so leave it out`);
-    }
-    if (typeof value !== type || value === '') {
-      throw new ConfigurationError('INVALID_CONFIG', `mobile: \`${name}\` must be ${type === 'string' ? 'a non-empty string' : 'true or false'}, got ${JSON.stringify(value)}`);
-    }
   }
 }
 

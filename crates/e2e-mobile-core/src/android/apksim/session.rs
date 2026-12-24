@@ -8,7 +8,7 @@ use super::tree::{self, Frames, Limits, Views};
 use crate::android::input::{STILL, Screen};
 use crate::android::protocol::{Display, Tree};
 use crate::android::tree::{Geometry, snapshot};
-use crate::android::{JPEG_QUALITY, cleaning};
+use crate::android::{CLEANUP, JPEG_QUALITY, confirm};
 use crate::call::Call;
 use crate::driver::MobileSession;
 use crate::settle::{FrameTracker, PixelOrder, Pixels, Thumbnail};
@@ -126,25 +126,6 @@ impl ApksimSession {
         if image.starts_with(SIGNATURE) { Ok(image) } else { Err(DriverFailure::engine(format!("{}: the apksim engine sent no picture", call.label()))) }
     }
 
-    /// Notes that the screen may be about to change, so the next settle and the next aim do not trust how still it was.
-    fn changing<T>(&mut self, change: impl FnOnce(&mut Self) -> Outcome<T>) -> Outcome<T> {
-        let outcome = change(self);
-        self.changed_at = Instant::now();
-        outcome.map_err(|failure| self.explained(failure))
-    }
-
-    /// Says where to read on when the app is gone because it crashed.
-    fn explained(&self, failure: DriverFailure) -> DriverFailure {
-        let crashed = failure.code == DriverErrorCode::AppNotOpen
-            && self.engine.as_ref().is_some_and(Engine::has_ended)
-            && self.instance.last_report() != self.last_report;
-        if !crashed {
-            return failure;
-        }
-        let message = format!("{}; it crashed", failure.message);
-        DriverFailure { message, ..failure }.with_hint(format!("the report is {}, and can have what was typed in it", self.instance.crash_report().display()))
-    }
-
     /// Gives a new engine what the last one was told.
     pub(super) fn restore_settings(&mut self, call: &Call) -> Outcome<()> {
         if let Some(appearance) = self.appearance {
@@ -179,14 +160,8 @@ impl ApksimSession {
             return Ok(());
         }
         self.send_orientation(orientation, call)?;
-        let asked = Instant::now();
-        while !self.look(Limits::default(), call).map_err(DriverFailure::delivered).map(|views| !views.turning && self.geometry.orientation() == orientation)? {
-            if asked.elapsed() >= TURNED {
-                return Err(DriverFailure::engine(format!("{}: the app did not follow the display", call.label())).delivered());
-            }
-            call.wait(POLL).map_err(DriverFailure::delivered)?;
-        }
-        Ok(())
+        let missing = DriverFailure::engine(format!("{}: the app did not follow the display", call.label()));
+        confirm(call, TURNED, POLL, missing, || Ok(!self.look(Limits::default(), call)?.turning && self.geometry.orientation() == orientation))
     }
 
     fn settled(&mut self, params: &SettleParams, call: &Call) -> Outcome<SettleResult> {
@@ -289,6 +264,22 @@ impl Screen for ApksimSession {
 
     fn wait_still(&mut self, params: &SettleParams, call: &Call) -> Outcome<SettleResult> {
         self.settled(params, call)
+    }
+
+    fn changed_at(&mut self) -> &mut Instant {
+        &mut self.changed_at
+    }
+
+    /// Says where to read on when the app is gone because it crashed.
+    fn explained(&self, failure: DriverFailure) -> DriverFailure {
+        let crashed = failure.code == DriverErrorCode::AppNotOpen
+            && self.engine.as_ref().is_some_and(Engine::has_ended)
+            && self.instance.last_report() != self.last_report;
+        if !crashed {
+            return failure;
+        }
+        let message = format!("{}; it crashed", failure.message);
+        DriverFailure { message, ..failure }.with_hint(format!("the report is {}, and can have what was typed in it", self.instance.crash_report().display()))
     }
 }
 
@@ -442,6 +433,6 @@ impl MobileSession for ApksimSession {
 
 impl Drop for ApksimSession {
     fn drop(&mut self) {
-        let _ = self.close(&cleaning(&Call::new("closeSession", Duration::ZERO, crate::CancelToken::default())));
+        let _ = self.close(&Call::new("closeSession", CLEANUP, crate::CancelToken::default()));
     }
 }

@@ -1,8 +1,8 @@
 //! Touches, keys, and text.
 
-use super::AndroidSession;
 use super::protocol::{Arguments, Operation, Reader, Refusal, Tree};
 use super::tree::{Geometry, alert_button, nodes};
+use super::{AndroidSession, confirm};
 use crate::call::Call;
 use crate::settle::{BoundsTracker, Placement, Reach, Seen, in_place, wait_until_in_place};
 use crate::types::*;
@@ -135,6 +135,34 @@ pub(super) trait Screen {
 
     fn wait_still(&mut self, params: &SettleParams, call: &Call) -> Outcome<SettleResult>;
 
+    /// When this session last changed something, by whatever way.
+    fn changed_at(&mut self) -> &mut Instant;
+
+    /// Adds to a failure what the session knows about it.
+    fn explained(&self, failure: DriverFailure) -> DriverFailure {
+        failure
+    }
+
+    /// Notes that the screen may be about to change, so the next settle and the next aim do not trust how still it was.
+    fn changing<T>(&mut self, change: impl FnOnce(&mut Self) -> Outcome<T>) -> Outcome<T> {
+        let outcome = change(self);
+        *self.changed_at() = Instant::now();
+        outcome.map_err(|failure| self.explained(failure))
+    }
+
+    /// The measures of the display that is on.
+    fn current_geometry(&mut self, _call: &Call) -> Outcome<Geometry> {
+        Ok(self.geometry())
+    }
+
+    /// Where to act, in pixels: where a tap reaches the target, or the point as given.
+    fn aim(&mut self, point: Point, target: Option<&NodeTarget>, call: &Call) -> Outcome<Point> {
+        match target {
+            Some(target) => self.aim_at(target, call),
+            None => Ok(self.current_geometry(call)?.pixels(point)),
+        }
+    }
+
     /// Where a tap reaches the target, in pixels. A control can be listed while it still slides in, so its box has to hold
     /// still first: one read tells on a screen where nothing moves. On any other, boxes that agree are not enough, since a
     /// window that comes in keeps its old ones for a while, and a list that coasts its last pixel takes a tap as a stop.
@@ -171,19 +199,19 @@ pub(super) trait Screen {
 
     /// Waits for an alert, and answers where the button is that `action` means.
     fn aim_at_alert(&mut self, action: AlertAction, call: &Call) -> Outcome<Point> {
-        let looking = Instant::now();
-        let button = loop {
-            let tree = self.read_tree(call)?;
-            let nodes = nodes(&tree, &self.geometry());
-            if let Some(button) = alert_button(&nodes, action) {
-                break NodeTarget { role: button.role.clone(), identifier: button.identifier.clone(), label: button.label.clone(), rect: button.rect };
-            }
-            if looking.elapsed() >= ALERT_APPEARS {
-                return Err(DriverFailure::new(DriverErrorCode::ElementNotFound, format!("{}: no alert is up", call.label()))
-                    .with_hint("a dialog an app draws itself is not an alert: tap its button"));
-            }
-            call.wait(POLL)?;
-        };
+        let button = call.until(ALERT_APPEARS, POLL, || {
+            let nodes = nodes(&self.read_tree(call)?, &self.geometry());
+            Ok(alert_button(&nodes, action).map(|button| NodeTarget {
+                role: button.role.clone(),
+                identifier: button.identifier.clone(),
+                label: button.label.clone(),
+                rect: button.rect,
+            }))
+        })?;
+        let button = button.ok_or_else(|| {
+            DriverFailure::new(DriverErrorCode::ElementNotFound, format!("{}: no alert is up", call.label()))
+                .with_hint("a dialog an app draws itself is not an alert: tap its button")
+        })?;
         self.aim_at(&button, call)
     }
 }
@@ -208,16 +236,21 @@ impl Screen for AndroidSession {
     fn wait_still(&mut self, params: &SettleParams, call: &Call) -> Outcome<SettleResult> {
         AndroidSession::wait_still(self, params, call)
     }
+
+    fn changed_at(&mut self) -> &mut Instant {
+        &mut self.changed_at
+    }
+
+    /// It is read again when another display may have come on.
+    fn current_geometry(&mut self, call: &Call) -> Outcome<Geometry> {
+        if self.display_switched {
+            AndroidSession::read_tree(self, call)?;
+        }
+        Ok(self.geometry)
+    }
 }
 
 impl AndroidSession {
-    fn aim(&mut self, point: Point, target: Option<&NodeTarget>, call: &Call) -> Outcome<Point> {
-        match target {
-            Some(target) => self.aim_at(target, call),
-            None => Ok(self.current_geometry(call)?.pixels(point)),
-        }
-    }
-
     fn touch(&mut self, at: Point, count: u32, interval_ms: u32, hold_ms: u32, call: &Call) -> Outcome<()> {
         let arguments = Arguments::default().float(at.x).float(at.y).count(count).count(interval_ms).count(hold_ms);
         self.agent.request(Operation::Touch, &arguments, call).map(drop)
@@ -351,20 +384,14 @@ impl AndroidSession {
     /// in, and would come up after a look that found none.
     pub(super) fn close_keyboard(&mut self, call: &Call) -> Outcome<()> {
         if !self.keyboard_shown(call)? {
-            let opens = self.keyboard_requested(call)? && self.until(KEYBOARD_OPENS, call, |session| session.keyboard_shown(call))?;
-            if !opens {
+            let requested = self.keyboard_requested(call)?;
+            if !requested || call.until(KEYBOARD_OPENS, POLL, || Ok(self.keyboard_shown(call)?.then_some(())))?.is_none() {
                 return Ok(());
             }
         }
         self.agent.key(keycode::BACK, 0, call)?;
-        let closing = Instant::now();
-        while self.keyboard_shown(call).map_err(DriverFailure::delivered)? {
-            if closing.elapsed() >= KEYBOARD_CLOSES {
-                return Err(DriverFailure::engine(format!("{}: the keyboard is still up", call.label())).delivered());
-            }
-            call.wait(POLL).map_err(DriverFailure::delivered)?;
-        }
-        Ok(())
+        let missing = DriverFailure::engine(format!("{}: the keyboard is still up", call.label()));
+        confirm(call, KEYBOARD_CLOSES, POLL, missing, || Ok(!self.keyboard_shown(call)?))
     }
 
     pub(super) fn answer_alert(&mut self, action: AlertAction, call: &Call) -> Outcome<()> {
@@ -376,14 +403,6 @@ impl AndroidSession {
         let tree = self.agent.tree(None, None, call)?;
         self.measure(tree.display);
         Ok(tree)
-    }
-
-    /// The geometry of the display that is on, which is read again when another one may have come on.
-    pub(super) fn current_geometry(&mut self, call: &Call) -> Outcome<Geometry> {
-        if self.display_switched {
-            self.read_tree(call)?;
-        }
-        Ok(self.geometry)
     }
 }
 

@@ -10,7 +10,7 @@ use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, Bool};
 use objc2_foundation::NSString;
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const APP_KIT: &str = "/System/Library/Frameworks/AppKit.framework/AppKit";
 const PLUS: &str = "/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Frameworks/SimPasteboardPlus.framework/SimPasteboardPlus";
@@ -72,14 +72,8 @@ impl Pasteboard {
             Ok(())
         })?;
         // An empty clipboard may bring no change to wait for.
-        let limit = Instant::now() + Duration::from_secs(1);
-        while self.changes() == before {
-            if Instant::now() > limit {
-                return Ok(false);
-            }
-            call.wait(Duration::from_millis(2))?;
-        }
-        Ok(true)
+        let came = call.until(Duration::from_secs(1), Duration::from_millis(2), || Ok((self.changes() != before).then_some(())))?;
+        Ok(came.is_some())
     }
 
     fn text(&self) -> Outcome<Option<String>> {

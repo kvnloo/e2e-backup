@@ -4,8 +4,9 @@
 use super::client::{Client, Effect, Greeting, Link, Restart};
 use super::protocol::Reply;
 use super::tree::{self, Capture, SPRINGBOARD};
-use crate::call::{Call, CancelToken};
+use crate::call::Call;
 use crate::driver::MobileSession;
+use crate::ios_tree::{alert_button, subtree_ends};
 use crate::settle::{BOUNDS_GAP, Seen, Thumbnail, wait_until_in_place, wait_until_still};
 use crate::types::*;
 use crate::typing::{Kept, incomplete, kept};
@@ -265,17 +266,7 @@ impl Session {
 
     /// Reads the screen until `found` answers, for `limit` at most.
     fn watch<T>(&mut self, limit: Duration, call: &Call, mut found: impl FnMut(&RawSnapshot) -> Option<T>) -> Outcome<Option<T>> {
-        let until = Instant::now() + limit;
-        loop {
-            let screen = self.look(&WHOLE, call)?;
-            if let Some(found) = found(&screen) {
-                return Ok(Some(found));
-            }
-            if Instant::now() >= until {
-                return Ok(None);
-            }
-            call.wait(BOUNDS_GAP)?;
-        }
+        call.until(limit, BOUNDS_GAP, || Ok(found(&self.look(&WHOLE, call)?)))
     }
 
     fn touch(&mut self, point: Point, call: &Call) -> Outcome<()> {
@@ -376,18 +367,11 @@ impl Session {
 
     /// Whether the password field empties while the app catches up with the keys.
     fn secret_is_gone(&mut self, field: &Filled, call: &Call) -> Outcome<bool> {
-        let until = Instant::now() + CHANGE;
-        loop {
-            match self.secret_length(field, call)? {
-                Some(0) => return Ok(true),
-                Some(_) => {}
-                None => return Err(lost_focus(call)),
-            }
-            if Instant::now() >= until {
-                return Ok(false);
-            }
-            call.wait(BOUNDS_GAP)?;
-        }
+        let gone = call.until(CHANGE, BOUNDS_GAP, || {
+            let length = self.secret_length(field, call)?.ok_or_else(|| lost_focus(call))?;
+            Ok((length == 0).then_some(()))
+        })?;
+        Ok(gone.is_some())
     }
 
     /// Empties the password field that has the focus, and makes sure of it before anything is typed. Backspaces do for a
@@ -473,17 +457,10 @@ impl Session {
                 let Some(held) = self.secret_too_short(text, field, call)? else { return Ok(()) };
                 let next: String = text.chars().skip(held).take(1).collect();
                 self.enter_text(&next, 0, *sensitive, slowly, call)?;
-                let until = Instant::now() + FULL;
-                let now = loop {
-                    let now = self.secret_length(field, call)?;
-                    if now != Some(held) || Instant::now() >= until {
-                        break now;
-                    }
-                    call.wait(BOUNDS_GAP)?;
-                };
+                let changed = call.until(FULL, BOUNDS_GAP, || Ok(Some(self.secret_length(field, call)?).filter(|now| *now != Some(held))))?;
                 // A field that is full takes no more, nor does one that lost the focus. Any other lost a key, and a password
                 // does not tell which.
-                if now.is_none_or(|now| now == held) {
+                if changed.flatten().is_none() {
                     return Ok(());
                 }
                 if !last {
@@ -533,24 +510,19 @@ impl Session {
     /// How many characters a password field holds when they are fewer than were typed. An empty one was sent off, or does
     /// not say.
     fn secret_too_short(&mut self, text: &str, field: &Filled, call: &Call) -> Outcome<Option<usize>> {
-        let (all, mut last) = (text.trim_end_matches('\n').chars().count(), None);
-        let until = Instant::now() + FOCUS;
-        while let Some(held) = self.secret_length(field, call)?.filter(|held| *held < all) {
+        let all = text.trim_end_matches('\n').chars().count();
+        let mut last: Option<(usize, Instant)> = None;
+        let settled = call.until(FOCUS, BOUNDS_GAP, || {
+            let Some(held) = self.secret_length(field, call)?.filter(|held| *held < all) else { return Ok(Some(None)) };
             match last {
-                Some((length, since)) if length == held => {
-                    let since: Instant = since;
-                    if since.elapsed() >= CAUGHT_UP {
-                        return Ok(Some(held).filter(|held| *held > 0));
-                    }
+                Some((length, since)) if length == held => Ok((since.elapsed() >= CAUGHT_UP).then_some(Some(held).filter(|held| *held > 0))),
+                _ => {
+                    last = Some((held, Instant::now()));
+                    Ok(None)
                 }
-                _ => last = Some((held, Instant::now())),
             }
-            if Instant::now() >= until {
-                break;
-            }
-            call.wait(BOUNDS_GAP)?;
-        }
-        Ok(None)
+        })?;
+        Ok(settled.flatten())
     }
 
     /// Swipes over the screen without a target.
@@ -575,9 +547,10 @@ const WHOLE: SnapshotParams = SnapshotParams { interactive_only: false, max_dept
 /// The text field at a point: the innermost, or the one with the focus around it.
 fn field_at(screen: &RawSnapshot, point: Point) -> Option<usize> {
     let nodes = &screen.nodes;
-    let at = nodes.iter().rposition(|node| tree::takes_text(&node.role) && tree::holds(&node.rect, point))?;
+    let at = nodes.iter().rposition(|node| tree::takes_text(&node.role) && node.rect.contains(point))?;
+    let ends = subtree_ends(nodes);
     // Safari's address field has another inside it, which never gets the focus.
-    let around = |outer: &usize| nodes[*outer].focused && tree::takes_text(&nodes[*outer].role) && at < tree::end_of(nodes, *outer);
+    let around = |outer: &usize| nodes[*outer].focused && tree::takes_text(&nodes[*outer].role) && at < ends[*outer];
     Some((0..at).rfind(around).unwrap_or(at))
 }
 
@@ -692,7 +665,7 @@ fn compare(now: &str, old: &str, text: &str) -> Typed {
 /// Everything the alert on the screen says, since the next one may have the same title. Empty when none is up.
 fn alert_text(screen: &RawSnapshot) -> Vec<(&str, Option<&str>)> {
     let nodes = &screen.nodes;
-    let alert = tree::alert(nodes).map(|at| &nodes[at..tree::end_of(nodes, at)]).unwrap_or_default();
+    let alert = tree::alert(nodes).map(|at| &nodes[at..subtree_ends(nodes)[at]]).unwrap_or_default();
     alert.iter().map(|node| (node.role.as_str(), node.label.as_deref())).collect()
 }
 
@@ -704,27 +677,25 @@ fn has_focus(screen: &RawSnapshot) -> Option<()> {
 /// Waits until the app is in front, or behind nothing but a system alert.
 fn wait_for_front(client: &mut Client, bundle_id: &str, call: &Call) -> Outcome<Front> {
     let started = Instant::now();
-    loop {
+    let front = call.until(LAUNCH, Duration::from_millis(15), || {
         let front: Front = client.send(Effect::Read, json!({ "op": "foreground_app" }), call)?.read()?;
         if front.bundle_id == bundle_id {
-            return Ok(front);
+            return Ok(Some(front));
         }
         // SpringBoard is in front while the app opens too, when the app already says it is in the foreground.
-        if front.bundle_id == SPRINGBOARD && started.elapsed() > ALERT_AT_LAUNCH {
-            // Neither may answer while the two change places, which is no alert.
-            let screen = client.send(Effect::Read, json!({ "op": "snapshot" }), call).and_then(|reply| reply.read::<Capture>());
-            let covered: Front = client.send(Effect::Read, json!({ "op": "foreground_app", "app": bundle_id }), call)?.read()?;
-            let alert = screen.is_ok_and(|screen| tree::alert(&screen.into_snapshot(0.0).nodes).is_some());
-            if alert && covered.bundle_id == bundle_id {
-                return Ok(covered);
-            }
+        if front.bundle_id != SPRINGBOARD || started.elapsed() <= ALERT_AT_LAUNCH {
+            return Ok(None);
         }
-        if started.elapsed() >= LAUNCH {
-            return Err(DriverFailure::new(DriverErrorCode::AppNotOpen, format!("{}: {bundle_id} started and did not come to the front", call.label()))
-                .with_hint("the app may have crashed as it started"));
-        }
-        call.wait(Duration::from_millis(15))?;
-    }
+        // Neither may answer while the two change places, which is no alert.
+        let screen = client.send(Effect::Read, json!({ "op": "snapshot" }), call).and_then(|reply| reply.read::<Capture>());
+        let covered: Front = client.send(Effect::Read, json!({ "op": "foreground_app", "app": bundle_id }), call)?.read()?;
+        let alert = screen.is_ok_and(|screen| tree::alert(&screen.into_snapshot(0.0).nodes).is_some());
+        Ok(Some(covered).filter(|covered| alert && covered.bundle_id == bundle_id))
+    })?;
+    front.ok_or_else(|| {
+        DriverFailure::new(DriverErrorCode::AppNotOpen, format!("{}: {bundle_id} started and did not come to the front", call.label()))
+            .with_hint("the app may have crashed as it started")
+    })
 }
 
 /// Splits text into parts of `most` characters or fewer, after a space when there is one, so that no accent or joined emoji
@@ -745,22 +716,15 @@ fn split_text(text: &str, most: usize) -> Vec<&str> {
 }
 
 /// Which button of an alert to press. The label decides, since iOS puts the button that agrees on either side; in a
-/// language not listed here, the place that iOS gives it most often does.
+/// language it does not know, the place that iOS gives it most often does.
 fn answer(labels: &[&str], action: AlertAction) -> Option<usize> {
-    let refuses = |label: &str| {
-        let label = label.trim().replace('\u{2019}', "'").to_lowercase();
-        ["don't ", "ask app not to"].iter().any(|start| label.starts_with(start))
-            || ["cancel", "not now", "no", "deny", "later", "dismiss", "close", "decline", "skip"].contains(&label.as_str())
-    };
-    let known = labels.iter().any(|label| refuses(label));
     let last = labels.len().checked_sub(1)?;
-    match action {
-        AlertAction::Accept if known => labels.iter().position(|label| !refuses(label)).or(Some(last)),
-        AlertAction::Dismiss if known => labels.iter().position(|label| refuses(label)),
+    alert_button(labels, action).or(Some(match action {
         // Two buttons are side by side, the one that agrees last. More are in a column, the one that cancels last.
-        AlertAction::Accept => Some(if labels.len() <= 2 { last } else { 0 }),
-        AlertAction::Dismiss => Some(if labels.len() <= 2 { 0 } else { last }),
-    }
+        AlertAction::Accept if last > 1 => 0,
+        AlertAction::Dismiss if last < 2 => 0,
+        AlertAction::Accept | AlertAction::Dismiss => last,
+    }))
 }
 
 /// The size of an image, from its header.
@@ -787,7 +751,7 @@ fn drag_start(screen: &RawSnapshot, keyboard: Rect) -> Option<Point> {
     let control =
         |node: &&RawNode| !node.on_keyboard && (tree::takes_text(&node.role) || matches!(node.role.as_str(), "Button" | "Switch" | "Slider" | "Link"));
     let controls: Vec<Rect> = nodes.iter().filter(control).map(|node| node.rect).collect();
-    let free = |point: Point| scrollers.iter().any(|rect| tree::holds(rect, point)) && !controls.iter().any(|rect| tree::holds(rect, point));
+    let free = |point: Point| scrollers.iter().any(|rect| rect.contains(point)) && !controls.iter().any(|rect| rect.contains(point));
     (1..12)
         .map(|step| keyboard.y - 16.0 * f64::from(step))
         .take_while(|y| *y > screen.viewport.height * 0.15)
@@ -899,7 +863,7 @@ impl MobileSession for Session {
             // The status bar draws the change a few frames later.
             let taken = call.wait(Duration::from_millis(250)).and_then(|()| self.image(params.format, quality, call));
             // A call that was cancelled still has to give the real status bar back.
-            let restore = Call::new(call.label(), Duration::from_secs(5), CancelToken::default());
+            let restore = call.cleanup(Duration::from_secs(5));
             let restored = host.fix_status_bar(false, &restore);
             let data = taken?;
             restored?;
@@ -1049,7 +1013,7 @@ impl MobileSession for Session {
         let named = nodes.iter().find(|node| node.identifier.as_deref() == Some("BackButton") && node.hittable);
         let leading = || {
             let bar = nodes.iter().rposition(|node| node.role == "NavigationBar" && !node.rect.is_empty())?;
-            nodes[bar..tree::end_of(nodes, bar)]
+            nodes[bar..subtree_ends(nodes)[bar]]
                 .iter()
                 .find(|node| node.role == "Button" && node.hittable && node.rect.center().x < screen.viewport.width / 4.0)
         };
@@ -1085,7 +1049,7 @@ impl MobileSession for Session {
         let Some((at, screen)) = self.watch(ALERT, call, up)? else {
             return Err(DriverFailure::new(DriverErrorCode::ElementNotFound, format!("{}: no alert is on the screen", call.label())).retryable());
         };
-        let alert = &screen.nodes[at..tree::end_of(&screen.nodes, at)];
+        let alert = &screen.nodes[at..subtree_ends(&screen.nodes)[at]];
         let buttons: Vec<&RawNode> = alert.iter().filter(|node| node.role == "Button" && node.enabled && !node.rect.is_empty()).collect();
         let labels: Vec<&str> = buttons.iter().map(|button| button.label.as_deref().unwrap_or_default()).collect();
         let Some(chosen) = answer(&labels, action) else {
@@ -1177,10 +1141,8 @@ mod tests {
     #[test]
     fn an_alert_is_answered_by_its_labels_and_then_by_its_layout() {
         let both = |labels: &[&str]| (answer(labels, AlertAction::Accept), answer(labels, AlertAction::Dismiss));
-        assert_eq!(both(&["Don\u{2019}t Allow", "Allow"]), (Some(1), Some(0)));
-        assert_eq!(both(&["Allow Paste", "Don\u{2019}t Allow Paste"]), (Some(0), Some(1)));
-        assert_eq!(both(&["Allow Once", "Allow While Using App", "Don\u{2019}t Allow"]), (Some(0), Some(2)));
-        assert_eq!(both(&["Ask App Not to Track", "Allow"]), (Some(1), Some(0)));
+        // The one a simulator's driver presses as well.
+        assert_eq!(both(&["Allow Once", "Allow While Using App", "Don\u{2019}t Allow"]), (Some(1), Some(2)));
         assert_eq!(both(&["OK"]), (Some(0), Some(0)));
         // Labels in a language it does not know.
         assert_eq!(both(&["Abbrechen", "Weiter"]), (Some(1), Some(0)));

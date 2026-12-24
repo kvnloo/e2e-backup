@@ -2,7 +2,6 @@
 //! Android itself reaches.
 
 use super::adb::Socket;
-use super::within;
 use crate::call::Call;
 use crate::types::{DriverErrorCode, DriverFailure, Outcome};
 use std::net::{Ipv4Addr, SocketAddr};
@@ -68,7 +67,7 @@ impl Console {
     }
 
     fn answer(&mut self, command: &str, call: &Call) -> Outcome<String> {
-        let limited = within(call, ANSWER);
+        let limited = call.capped(ANSWER);
         let mut body = String::new();
         loop {
             while let Some(end) = self.inbox.iter().position(|byte| *byte == b'\n') {
@@ -132,7 +131,7 @@ impl Console {
             }
         }
         // Even a call that gave up must not leave the device in mid-air.
-        let settling = Call::new(call.label(), ANSWER, crate::CancelToken::default());
+        let settling = call.cleanup(ANSWER);
         if pending_reply {
             let _ = self.answer("sensor", &settling);
         }

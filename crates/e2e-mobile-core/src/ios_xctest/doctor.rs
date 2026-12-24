@@ -2,7 +2,7 @@
 
 use super::build::{self, SIMULATOR_PREFIX};
 use super::devicectl::{self, Phone};
-use super::signing::{Profile, local_profiles};
+use super::signing::{Chosen, Keys, Profile, Signing, ThisMac};
 use super::simctl;
 use super::tool;
 use crate::call::Call;
@@ -44,7 +44,7 @@ pub fn check(cache: &Path, device_id: Option<&str>, call: &Call) -> Outcome<Vec<
                 format!("{} of {} known devices can be reached", phones.iter().filter(|phone| phone.reachable()).count(), phones.len()),
                 None,
             ));
-            checks.push(signing(&local_profiles(), named_phone));
+            checks.push(signing(named_phone, &ThisMac(call)));
             match named_phone {
                 Some(udid) => match phones.iter().find(|phone| phone.udid.eq_ignore_ascii_case(udid)) {
                     Some(phone) => checks.extend(state_of(phone, call)?),
@@ -96,22 +96,28 @@ fn state_of(phone: &Phone, call: &Call) -> Outcome<Vec<DoctorCheck>> {
     Ok(checks)
 }
 
-/// Whether some profile can sign the runner, and for how long.
-fn signing(profiles: &[Profile], udid: Option<&str>) -> DoctorCheck {
+/// Which team signs the runner, and for how long its profile does.
+fn signing(udid: Option<&str>, keys: &impl Keys) -> DoctorCheck {
     const NAME: &str = "signing";
-    const RENEW: &str = "renew it in Xcode, or set allowProvisioningUpdates to let Xcode do so";
-    let usable = |profile: &&Profile| profile.covers_app(&format!("dev.e2e.{}.runner.xctrunner", profile.team.to_lowercase()));
-    let covers = |profile: &&Profile| udid.is_none_or(|udid| profile.covers_device(udid));
-    // Only a session on a phone needs one, and it may name a bundlePrefix that another profile covers.
-    let missing = if udid.is_some() { DoctorStatus::Fail } else { DoctorStatus::Warn };
-    let Some(best) = profiles.iter().filter(usable).filter(covers).max_by_key(|profile| profile.expires) else {
-        let which = if udid.is_some() { "for the XCTest runner that includes this device" } else { "for the XCTest runner on an iPhone" };
+    const RENEW: &str = "renew it in Xcode, or set E2E_IOS_ALLOW_PROVISIONING_UPDATES=1 to let Xcode do so";
+    let signing = match Signing::resolve(Chosen::default(), udid, keys) {
+        Ok(signing) => signing,
+        Err(failure) if udid.is_some() => return problem(NAME, failure),
+        Err(failure) => return warning(NAME, failure),
+    };
+    // Only a session on a phone needs a profile, and Xcode may be allowed to create it.
+    let missing = if udid.is_some() && !signing.update_profiles { DoctorStatus::Fail } else { DoctorStatus::Warn };
+    let profiles = keys.profiles();
+    let usable =
+        |profile: &&Profile| profile.team == signing.team && profile.covers_app(&signing.runner_id()) && udid.is_none_or(|udid| profile.covers_device(udid));
+    let Some(best) = profiles.iter().filter(usable).max_by_key(|profile| profile.expires) else {
+        let device = if udid.is_some() { " that includes this device" } else { "" };
         return check_of(
             NAME,
             missing,
-            format!("this Mac has no profile {which}"),
+            format!("the team {} signs, and this Mac has no profile of it for {}{device}", signing.team, signing.runner_id()),
             Some(
-                "sign in to an Apple account in Xcode's settings, and set allowProvisioningUpdates to let Xcode create one, or set bundlePrefix to an app id that a profile covers",
+                "set E2E_IOS_ALLOW_PROVISIONING_UPDATES=1 to let Xcode create one, E2E_IOS_BUNDLE_PREFIX to an app id that a profile covers, or E2E_IOS_TEAM_ID to another team",
             ),
         );
     };

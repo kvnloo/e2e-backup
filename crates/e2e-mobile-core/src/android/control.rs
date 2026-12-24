@@ -4,7 +4,7 @@ use super::adb::{Device, Shell, said};
 use super::console::{Console, Posture, port_of};
 use super::input::keycode;
 use super::protocol::{Arguments, LockState, Operation, Reader};
-use super::{AndroidSession, cleaning};
+use super::{AndroidSession, CLEANUP, confirm};
 use crate::call::Call;
 use crate::types::*;
 use std::fs::File;
@@ -24,6 +24,9 @@ const SHOWS: Duration = Duration::from_secs(20);
 const WIFI_FOLLOWS: Duration = Duration::from_millis(1500);
 
 const FOLDS: Duration = Duration::from_secs(15);
+
+/// How long an emulator's GPS takes to start once location is on. It drops a place that comes earlier.
+const GPS_STARTS: Duration = Duration::from_millis(250);
 
 /// `Intent.FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_RESET_TASK_IF_NEEDED`, with which a launcher brings a running app back.
 const AS_LAUNCHER: &str = "0x10200000";
@@ -76,20 +79,6 @@ impl AndroidSession {
         match value {
             Some(value) => self.silent(&["settings", "put", namespace, name, value], call),
             None => self.device.cmd(&["settings", "delete", namespace, name], call).map(drop),
-        }
-    }
-
-    /// Waits until the device says so. False when it still does not after `limit`.
-    pub(super) fn until(&mut self, limit: Duration, call: &Call, mut done: impl FnMut(&mut Self) -> Outcome<bool>) -> Outcome<bool> {
-        let started = Instant::now();
-        loop {
-            if done(self)? {
-                return Ok(true);
-            }
-            if started.elapsed() >= limit {
-                return Ok(false);
-            }
-            call.wait(POLL)?;
         }
     }
 
@@ -268,13 +257,8 @@ impl AndroidSession {
     /// Android goes home a moment after it took the key, and the app stays in front until then.
     pub(super) fn go_home(&mut self, call: &Call) -> Outcome<()> {
         self.agent.key(keycode::HOME, 0, call)?;
-        match self.until(SHOWS, call, |session| Ok(session.foreground(call)?.is_home)) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(DriverFailure::engine(format!("{}: the home screen did not show", call.label()))
-                .with_hint("unlock the device first, if it is locked")
-                .delivered()),
-            Err(failure) => Err(failure.delivered()),
-        }
+        let missing = DriverFailure::engine(format!("{}: the home screen did not show", call.label())).with_hint("unlock the device first, if it is locked");
+        confirm(call, SHOWS, POLL, missing, || Ok(self.foreground(call)?.is_home))
     }
 
     /// The name of an app under its icon, asked for once.
@@ -353,7 +337,7 @@ impl AndroidSession {
             return if output.code == 0 { Ok(()) } else { Err(said(call, "Android did not switch Wi-Fi", &output.text())) };
         }
         self.silent(&["wifi", "set-wifi-enabled", if enabled { "enabled" } else { "disabled" }], call)?;
-        self.confirm("Wi-Fi", call, |session| Ok(session.wifi_is_enabled(call)? == enabled))
+        confirm(call, SHOWS, POLL, did_not_follow("Wi-Fi", call), || Ok(self.wifi_is_enabled(call)? == enabled))
     }
 
     fn wifi_is_enabled(&mut self, call: &Call) -> Outcome<bool> {
@@ -376,7 +360,8 @@ impl AndroidSession {
         }
         self.silent(&["connectivity", "airplane-mode", if enabled { "enable" } else { "disable" }], call)?;
         let wanted = if enabled { "1" } else { "0" };
-        self.confirm("airplane mode", call, |session| Ok(session.device.ask(&["settings", "get", "global", "airplane_mode_on"], call)? == wanted))?;
+        let is_set = || Ok(self.device.ask(&["settings", "get", "global", "airplane_mode_on"], call)? == wanted);
+        confirm(call, SHOWS, POLL, did_not_follow("airplane mode", call), is_set)?;
         let followed = if enabled { self.cut_wifi(call) } else { self.give_back_wifi(call) };
         followed.map_err(DriverFailure::delivered)
     }
@@ -384,7 +369,7 @@ impl AndroidSession {
     /// Makes sure that Wi-Fi is off in airplane mode. Android turns it on again afterwards only when it turned it off itself,
     /// so this does it only when Android does not.
     fn cut_wifi(&mut self, call: &Call) -> Outcome<()> {
-        if self.until(WIFI_FOLLOWS, call, |session| Ok(!session.wifi_is_enabled(call)?))? {
+        if call.until(WIFI_FOLLOWS, POLL, || Ok((!self.wifi_is_enabled(call)?).then_some(())))?.is_some() {
             return Ok(());
         }
         // Before the switch, whose answer may get lost.
@@ -399,15 +384,6 @@ impl AndroidSession {
             self.airplane_disabled_wifi = false;
         }
         Ok(())
-    }
-
-    /// Fails when a change that Android accepted does not show.
-    fn confirm(&mut self, what: &str, call: &Call, done: impl FnMut(&mut Self) -> Outcome<bool>) -> Outcome<()> {
-        match self.until(SHOWS, call, done) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(DriverFailure::engine(format!("{}: Android accepted the change, but {what} did not follow", call.label())).delivered()),
-            Err(failure) => Err(failure.delivered()),
-        }
     }
 
     pub(super) fn switch_appearance(&mut self, appearance: Appearance, call: &Call) -> Outcome<()> {
@@ -441,7 +417,14 @@ impl AndroidSession {
         }
         if let Some(console) = self.console(call) {
             let mut console = console?;
-            return self.with_location(call, |_| console.set_location(latitude, longitude, call));
+            return self.with_location(call, |_, starts| {
+                console.set_location(latitude, longitude, call)?;
+                if starts {
+                    call.wait(GPS_STARTS)?;
+                    console.set_location(latitude, longitude, call)?;
+                }
+                Ok(())
+            });
         }
         self.place_by_provider(latitude, longitude, call)
     }
@@ -451,25 +434,25 @@ impl AndroidSession {
         if self.hello.sdk < 31 {
             return Err(DriverFailure::unsupported(format!("{}: a phone takes a location from Android 12 on", call.label())));
         }
-        self.with_location(call, |session| {
+        self.with_location(call, |session, _| {
             session.stand_in.report(&session.device, &format!("{latitude},{longitude}"), call).inspect_err(|_| {
                 // Half a stand-in would leave the phone with no place at all.
-                let _ = session.stop_standing_in(&cleaning(call));
+                let _ = session.stop_standing_in(&call.cleanup(CLEANUP));
             })
         })
     }
 
     /// Turns location on for a place that `set_up` gives the device. It stays on with the place, and goes off again when there
-    /// is none and it was off before.
-    fn with_location(&mut self, call: &Call, set_up: impl FnOnce(&mut Self) -> Outcome<()>) -> Outcome<()> {
+    /// is none and it was off before. `set_up` learns whether it only starts now.
+    fn with_location(&mut self, call: &Call, set_up: impl FnOnce(&mut Self, bool) -> Outcome<()>) -> Outcome<()> {
         let off = !self.location_is_enabled(call)?;
         self.location_was_off |= off;
         let enabled = if off { self.enable_location(true, call) } else { Ok(()) };
-        let placed = enabled.and_then(|()| set_up(self).map_err(DriverFailure::delivered));
+        let placed = enabled.and_then(|()| set_up(self, off).map_err(DriverFailure::delivered));
         if placed.is_ok() {
             self.location_was_off = false;
         } else {
-            let _ = self.give_back_location(&cleaning(call));
+            let _ = self.give_back_location(&call.cleanup(CLEANUP));
         }
         placed
     }
@@ -519,9 +502,9 @@ impl AndroidSession {
                 self.locale_to_restore = previous.clone();
             }
             let write = self.agent.request(Operation::WriteLocale, &Arguments::default().text(&wanted), call);
-            let confirmed = write.and_then(|_| self.confirm("the locale", call, |session| Ok(is_set(&read(session)?, &wanted))));
+            let confirmed = write.and_then(|_| confirm(call, SHOWS, POLL, did_not_follow("the locale", call), || Ok(is_set(&read(self)?, &wanted))));
             if let Err(failure) = confirmed {
-                if let Err(rollback) = self.restore_locale(&cleaning(call)) {
+                if let Err(rollback) = self.restore_locale(&call.cleanup(CLEANUP)) {
                     return Err(failure.with_hint(format!("restoring the previous locale also failed: {}", rollback.message)));
                 }
                 return Err(failure);
@@ -548,9 +531,9 @@ impl AndroidSession {
             self.put_setting("system", "user_rotation", Some(&rotation), call)?;
         }
         // An app may keep to one orientation, so a screen that does not turn is no failure.
-        let turned = self.until(TAKES_EFFECT, call, |session| {
-            session.read_tree(call)?;
-            Ok(session.geometry.orientation() == orientation)
+        let turned = call.until(TAKES_EFFECT, POLL, || {
+            self.read_tree(call)?;
+            Ok((self.geometry.orientation() == orientation).then_some(()))
         });
         turned.map(drop).map_err(DriverFailure::delivered)
     }
@@ -593,20 +576,18 @@ impl AndroidSession {
         };
         self.display_switched = true;
         console.set_posture(posture, call).map_err(DriverFailure::delivered)?;
-        let folded = self.until(FOLDS, call, |session| {
-            let state = session.device.ask(&["device_state", "print-state"], call)?;
+        let missing = DriverFailure::engine(format!("{}: the emulator did not reach {state}", call.label()));
+        confirm(call, FOLDS, POLL, missing, || {
+            let state = self.device.ask(&["device_state", "print-state"], call)?;
             Ok(state.split(|char: char| !char.is_ascii_digit()).find(|digits| !digits.is_empty()) == Some(id.as_str()))
-        });
-        if !folded.map_err(DriverFailure::delivered)? {
-            return Err(DriverFailure::engine(format!("{}: the emulator did not reach {state}", call.label())).delivered());
-        }
+        })?;
         // The display that comes on can start at the lock screen.
-        let opened = self.until(TAKES_EFFECT, call, |session| {
-            let state = session.lock_state(call)?;
+        let opened = call.until(TAKES_EFFECT, POLL, || {
+            let state = self.lock_state(call)?;
             if state.locked && !state.credential {
-                session.wake(call)?;
+                self.wake(call)?;
             }
-            Ok(state.awake && !state.locked)
+            Ok((state.awake && !state.locked).then_some(()))
         });
         opened.map(drop).map_err(DriverFailure::delivered)
     }
@@ -635,11 +616,8 @@ impl AndroidSession {
         self.agent.key(keycode::SLEEP, 0, call)?;
         // A lock with a credential may wait for its "lock after screen timeout" first, up to a minute.
         let waiting = Duration::from_secs(65);
-        match self.until(waiting, call, |session| Ok(session.lock_state(call)?.locked)) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(DriverFailure::engine(format!("{}: the display is off, but Android still reports the screen unlocked", call.label())).delivered()),
-            Err(failure) => Err(failure.delivered()),
-        }
+        let missing = DriverFailure::engine(format!("{}: the display is off, but Android still reports the screen unlocked", call.label()));
+        confirm(call, waiting, POLL, missing, || Ok(self.lock_state(call)?.locked))
     }
 
     fn wake(&mut self, call: &Call) -> Outcome<()> {
@@ -658,15 +636,11 @@ impl AndroidSession {
             return Ok(());
         }
         self.wake(call)?;
-        let unlocked = self.until(SHOWS, call, |session| {
-            let state = session.lock_state(call)?;
+        let missing = DriverFailure::engine(format!("{}: Android still reports the screen locked", call.label()));
+        confirm(call, SHOWS, POLL, missing, || {
+            let state = self.lock_state(call)?;
             Ok(state.awake && !state.locked)
-        });
-        match unlocked {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(DriverFailure::engine(format!("{}: Android still reports the screen locked", call.label())).delivered()),
-            Err(failure) => Err(failure.delivered()),
-        }
+        })
     }
 
     // Clipboard
@@ -700,7 +674,7 @@ impl AndroidSession {
             capture(self)
         });
         // The device gets its own status bar back even when the call gave up.
-        let restoring = Call::new(call.label(), TAKES_EFFECT, crate::CancelToken::default());
+        let restoring = call.cleanup(TAKES_EFFECT);
         let restored = self.demo(&["exit"], &restoring).and_then(|()| {
             let before = Some(before.as_str()).filter(|before| *before != "null");
             self.put_setting("global", ALLOWED, before, &restoring)
@@ -714,6 +688,10 @@ impl AndroidSession {
         let command: Vec<&str> = broadcast.iter().chain(command).copied().collect();
         self.device.cmd(&command, call).map(drop)
     }
+}
+
+fn did_not_follow(what: &str, call: &Call) -> DriverFailure {
+    DriverFailure::engine(format!("{}: Android accepted the change, but {what} did not follow", call.label()))
 }
 
 fn silent(device: &Device, arguments: &[&str], call: &Call) -> Outcome<()> {

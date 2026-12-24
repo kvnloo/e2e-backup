@@ -56,15 +56,18 @@ adbHost?: string,
  */
 adbPort?: number,
 /**
- * The Apple team that signs the XCTest runner for an iPhone or iPad.
+ * The Apple team that signs the XCTest runner for an iPhone or iPad. Omitted, it is `E2E_IOS_TEAM_ID`, or the team whose
+ * certificate and profiles on this Mac fit the device.
  */
 signingTeam?: string,
 /**
- * The start of the runner's bundle id, which one Apple team alone can own.
+ * The start of the runner's bundle id, which one Apple team alone can own. Omitted, it is `E2E_IOS_BUNDLE_PREFIX`, or
+ * `dev.e2e.` and the team.
  */
 bundlePrefix?: string,
 /**
  * Lets Xcode register app ids and devices, and create profiles, in the team's Apple account while it signs the runner.
+ * Omitted, `E2E_IOS_ALLOW_PROVISIONING_UPDATES` says so.
  */
 allowProvisioningUpdates?: boolean,
 /**

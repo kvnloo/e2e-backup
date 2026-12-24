@@ -6,7 +6,7 @@
 use super::build::{self, Artifact};
 use super::client::{Client, Greeting, Link, Route};
 use super::devicectl;
-use super::signing::{Signing, explain, local_profiles, no_team, valid_prefix};
+use super::signing::{Chosen, Keys, Signing, explain, valid_prefix};
 use super::simctl;
 use super::tool;
 use super::usbmuxd::Usbmuxd;
@@ -18,7 +18,7 @@ use std::net::TcpListener;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How long a runner stays with nobody asking for anything, in seconds.
 const IDLE_SECONDS: u32 = 600;
@@ -68,9 +68,9 @@ pub struct Running {
 }
 
 impl Place {
-    pub fn new(config: &DeviceSessionConfig) -> Outcome<Self> {
+    pub fn new(config: &DeviceSessionConfig, keys: &impl Keys) -> Outcome<Self> {
         let udid = config.device_id.clone();
-        let prefix = config.bundle_prefix.as_deref().map(valid_prefix).transpose()?;
+        let bundle_prefix = config.bundle_prefix.as_deref().map(valid_prefix).transpose()?;
         if simctl::is_simulator(&udid) {
             return Ok(Self { udid, signing: None });
         }
@@ -78,8 +78,9 @@ impl Place {
             return Err(DriverFailure::invalid_config(format!("deviceId \"{udid}\" is not the UDID of an iPhone or iPad"))
                 .with_hint("list them with: xcrun devicectl list devices"));
         }
-        let team = config.signing_team.as_deref().ok_or_else(|| no_team(&local_profiles()))?;
-        Ok(Self { udid, signing: Some(Signing::new(team, prefix, config.allow_provisioning_updates.unwrap_or(false))?) })
+        let chosen = Chosen { team: config.signing_team.as_deref(), bundle_prefix, update_profiles: config.allow_provisioning_updates };
+        let signing = Signing::resolve(chosen, Some(&udid), keys)?;
+        Ok(Self { udid, signing: Some(signing) })
     }
 
     pub fn is_phone(&self) -> bool {
@@ -89,7 +90,7 @@ impl Place {
 
 fn greet(link: &Link, call: &Call) -> Outcome<Greeting> {
     // One that hangs must not take the time that starting another needs.
-    let ping = Call::new(call.label(), call.remaining().min(ANSWER), call.token().clone());
+    let ping = call.capped(ANSWER);
     Client::new(link.clone(), None).greet(&ping)
 }
 
@@ -294,25 +295,17 @@ fn with_log(failure: DriverFailure, log: &str) -> DriverFailure {
 
 /// Asks the runner until it answers. `ended` says when it never will.
 fn wait_until_ready(link: &Link, limit: Duration, call: &Call, mut ended: impl FnMut() -> Option<DriverFailure>) -> Outcome<Greeting> {
-    let until = Instant::now() + limit;
-    loop {
-        match greet(link, call) {
-            Ok(greeting) => return Ok(greeting),
-            Err(failure) if failure.code == DriverErrorCode::InvalidConfig => return Err(failure),
-            Err(_) => {}
-        }
-        if let Some(failure) = ended() {
-            return Err(failure);
-        }
-        if Instant::now() >= until {
-            return Err(DriverFailure::engine(format!("{}: the XCTest runner did not answer within {} s", call.label(), limit.as_secs())));
-        }
-        call.wait(POLL)?;
-    }
+    let greeting = call.until(limit, POLL, || match greet(link, call) {
+        Ok(greeting) => Ok(Some(greeting)),
+        Err(failure) if failure.code == DriverErrorCode::InvalidConfig => Err(failure),
+        Err(_) => ended().map_or(Ok(None), Err),
+    })?;
+    greeting.ok_or_else(|| DriverFailure::engine(format!("{}: the XCTest runner did not answer within {} s", call.label(), limit.as_secs())))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::signing::{Identity, Profile};
     use super::*;
 
     fn config(device_id: &str) -> DeviceSessionConfig {
@@ -330,16 +323,32 @@ mod tests {
         }
     }
 
+    /// A Mac with no keys.
+    struct Bare;
+
+    impl Keys for Bare {
+        fn variable(&self, _name: &str) -> Option<String> {
+            None
+        }
+
+        fn identities(&self) -> Outcome<Vec<Identity>> {
+            Ok(Vec::new())
+        }
+
+        fn profiles(&self) -> Vec<Profile> {
+            Vec::new()
+        }
+    }
+
     #[test]
     fn a_phone_needs_a_team_and_a_simulator_does_not() {
-        assert!(!Place::new(&config("8A1B2C3D-0000-4000-8000-00000000000F")).unwrap().is_phone());
-        let refused = Place::new(&config("00008150-001A2B3C4D5E6F70")).unwrap_err();
+        assert!(!Place::new(&config("8A1B2C3D-0000-4000-8000-00000000000F"), &Bare).unwrap().is_phone());
+        let refused = Place::new(&config("00008150-001A2B3C4D5E6F70"), &Bare).unwrap_err();
         assert_eq!(refused.code, DriverErrorCode::InvalidConfig);
-        assert!(refused.hint.is_some());
         let signed = DeviceSessionConfig { signing_team: Some("ABCDE12345".into()), ..config("00008150-001A2B3C4D5E6F70") };
-        assert_eq!(Place::new(&signed).unwrap().signing.unwrap().bundle_prefix, "dev.e2e.abcde12345");
+        assert_eq!(Place::new(&signed, &Bare).unwrap().signing.unwrap().bundle_prefix, "dev.e2e.abcde12345");
         // The id is part of file names and of xcodebuild's destination.
-        assert!(Place::new(&DeviceSessionConfig { device_id: "../x,name=y".into(), ..signed }).is_err());
+        assert!(Place::new(&DeviceSessionConfig { device_id: "../x,name=y".into(), ..signed }, &Bare).is_err());
     }
 
     #[test]

@@ -410,29 +410,6 @@ describe('lifecycle', () => {
     expect(() => harness({ platform: 'android', coordinates: 'px' })).not.toThrow();
   });
 
-  it.each([
-    ['signingTeam', 'A1B2C3D4E5', '', 'a non-empty string'],
-    ['bundlePrefix', 'com.example.e2e', 7, 'a non-empty string'],
-    ['allowProvisioningUpdates', true, 'yes', 'true or false'],
-  ])('takes %s on iOS only', (name, value, wrong, expected) => {
-    expect(() => harness({ platform: 'android', [name]: value })).toThrowError(
-      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining(`mobile: \`${name}\` is iOS only`) }),
-    );
-    expect(() => harness({ platform: 'ios', [name]: wrong })).toThrowError(
-      expect.objectContaining({ code: 'INVALID_CONFIG', message: `mobile: \`${name}\` must be ${expected}, got ${JSON.stringify(wrong)}` }),
-    );
-  });
-
-  it('opens a local iPhone with the signing options, when the run is prepared and in the worker', async () => {
-    const signing = { signingTeam: 'A1B2C3D4E5', bundlePrefix: 'com.example.e2e', allowProvisioningUpdates: true };
-    const h = harness({ device: IPHONE_ID, ...signing });
-    const { resources } = await h.prepare();
-    await h.start({ resource: resources![0]! });
-    await h.open();
-    const opened = { platform: 'ios', deviceId: IPHONE_ID, ...signing };
-    expect(h.fake.of('openSession')).toEqual([opened, opened]);
-  });
-
   it('keeps worker slots reserved and rechecks dedicated clients before each device acquisition', async () => {
     const h = harness({ device: undefined });
     h.fake.list('A', 'B');

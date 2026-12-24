@@ -1,7 +1,7 @@
 //! What a machine, and one device, need before a session can open.
 
 use super::adb::{Server, adb_binary, sdk_tool};
-use super::{artifacts, emulator, within};
+use super::{artifacts, emulator};
 use crate::call::Call;
 use crate::types::{DoctorCheck, DoctorStatus, Outcome};
 use std::ffi::OsStr;
@@ -90,7 +90,7 @@ pub fn examine(server: &Server, serial: Option<&str>, call: &Call) -> Outcome<Ve
             check("android device", Fail, format!("{serial} is {}", device.state), Some("unlock the device and accept its debugging prompt, or reconnect it"))
         }
         Some(_) => {
-            let limited = within(call, DEVICE);
+            let limited = call.capped(DEVICE);
             let read = server.device(serial, &limited).and_then(|device| device.shell("getprop ro.build.version.sdk; getprop sys.boot_completed", &limited));
             match read.map(|output| output.text()) {
                 Err(failure) => {

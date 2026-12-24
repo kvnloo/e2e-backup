@@ -111,7 +111,7 @@ fn device_checks(device: &Device, call: &Call, checks: &mut Vec<DoctorCheck>) ->
         checks.push(result.map_or_else(|failure| from_failure(name, failure), |detail| check(name, DoctorStatus::Pass, detail)));
         Ok(())
     };
-    let step = || Call::new(call.label(), call.remaining().min(Duration::from_secs(10)), call.token().clone());
+    let step = || call.capped(Duration::from_secs(10));
     let timed = |started: Instant| format!("in {:.0} ms", started.elapsed().as_secs_f64() * 1000.0);
     add("Accessibility", {
         let started = Instant::now();

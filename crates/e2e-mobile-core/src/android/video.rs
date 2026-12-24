@@ -1,7 +1,7 @@
 //! Screen recordings, made by the device's own `screenrecord`.
 
+use super::CLEANUP;
 use super::adb::{Device, Shell, said};
-use super::cleaning;
 use crate::call::Call;
 use crate::types::{DriverFailure, Outcome, VideoStartParams, VideoStopResult};
 use std::fs::File;
@@ -121,14 +121,14 @@ impl Recording {
 
     /// Ends the recording and drops what it recorded.
     pub fn discard(&mut self, call: &Call) {
-        let ending = cleaning(call);
+        let ending = call.cleanup(CLEANUP);
         let _ = self.device.shell(&format!("kill -INT {} 2>/dev/null", self.pid), &ending);
         let _ = self.recorder.wait_end(&ending);
         self.clean(call);
     }
 
     fn clean(&self, call: &Call) {
-        let _ = self.device.shell(&format!("rm -f {}", self.remote), &cleaning(call));
+        let _ = self.device.shell(&format!("rm -f {}", self.remote), &call.cleanup(CLEANUP));
     }
 }
 

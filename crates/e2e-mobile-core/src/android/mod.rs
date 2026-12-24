@@ -26,7 +26,7 @@ use adb::{Device, Listed};
 use agent::Agent;
 pub(crate) use apksim::Apksim;
 use control::StandIn;
-use input::keycode;
+use input::{Screen, keycode};
 use protocol::{Arguments, Hello, Operation, Reader};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -38,6 +38,9 @@ const SETTLE_SLICE: Duration = Duration::from_millis(250);
 
 /// Enough for a device that answers, so one that hangs does not hide the others.
 const DESCRIBE: Duration = Duration::from_secs(3);
+
+/// Enough to put a device back as it was after a call that has no time left.
+const CLEANUP: Duration = Duration::from_secs(5);
 
 const JPEG_QUALITY: u8 = 80;
 
@@ -66,7 +69,7 @@ fn refuse_droidsim(server: &Server, listed: &[Listed], serial: &str, call: &Call
     if !listed.iter().any(|device| device.serial == serial && is_droidsim(device)) {
         return Ok(());
     }
-    let limited = within(call, DESCRIBE);
+    let limited = call.capped(DESCRIBE);
     let name = server.device(serial, &limited).and_then(|device| device.shell("getprop ro.droidsim.instance", &limited)).map(|answer| answer.text());
     call.check()?;
     let name = name.ok().filter(|name| !name.is_empty()).unwrap_or_else(|| "<instance>".to_owned());
@@ -74,14 +77,10 @@ fn refuse_droidsim(server: &Server, listed: &[Listed], serial: &str, call: &Call
         .with_hint(format!("name it as {} instead", apksim::id_of(&name))))
 }
 
-/// A budget for cleaning up after a call that has none left.
-fn cleaning(call: &Call) -> Call {
-    Call::new(call.label(), Duration::from_secs(5), crate::CancelToken::default())
-}
-
-/// The same call with less time.
-fn within(call: &Call, limit: Duration) -> Call {
-    Call::new(call.label(), call.remaining().min(limit), call.token().clone())
+/// Waits until a change that went out shows, and fails with `missing` when it does not. It is delivered either way.
+fn confirm(call: &Call, limit: Duration, gap: Duration, missing: DriverFailure, mut done: impl FnMut() -> Outcome<bool>) -> Outcome<()> {
+    let shown = call.until(limit, gap, || Ok(done()?.then_some(())));
+    shown.and_then(|shown| shown.ok_or(missing)).map_err(DriverFailure::delivered)
 }
 
 fn kind_of(serial: &str, characteristics: &str, virtual_device: bool) -> DeviceKind {
@@ -98,7 +97,7 @@ fn kind_of(serial: &str, characteristics: &str, virtual_device: bool) -> DeviceK
 fn describe(server: &Server, listed: &Listed, call: &Call) -> DeviceInfo {
     const PROPERTIES: &str =
         "for name in ro.build.version.release ro.build.characteristics ro.boot.qemu.avd_name ro.boot.qemu; do echo \"=$(getprop $name)\"; done";
-    let limited = within(call, DESCRIBE);
+    let limited = call.capped(DESCRIBE);
     let read = || Some(server.device(&listed.serial, &limited).ok()?.shell(PROPERTIES, &limited).ok()?.text());
     let answer = if listed.is_ready() { read() } else { None }.unwrap_or_default();
     let mut values = answer.lines().map(|line| line.trim().trim_start_matches('=')).chain(std::iter::repeat(""));
@@ -249,13 +248,6 @@ impl AndroidSession {
         self.info.kind == DeviceKind::Tv
     }
 
-    /// Notes that the screen may be about to change, so the next settle and the next aim do not trust how still it was.
-    fn changing<T>(&mut self, change: impl FnOnce(&mut Self) -> Outcome<T>) -> Outcome<T> {
-        let outcome = change(self);
-        self.changed_at = Instant::now();
-        outcome
-    }
-
     fn wait_still(&mut self, params: &SettleParams, call: &Call) -> Outcome<SettleResult> {
         let started = Instant::now();
         let limit = Duration::from_millis(params.timeout_ms.into());
@@ -291,18 +283,18 @@ impl AndroidSession {
         if let Some(mut recording) = self.recording.take() {
             recording.discard(call);
         }
-        self.touches.restore(&self.device, &cleaning(call));
-        let _ = self.restore_locale(&cleaning(call));
-        let _ = self.stop_standing_in(&cleaning(call));
-        let _ = self.give_back_location(&cleaning(call));
-        let _ = self.give_back_wifi(&cleaning(call));
+        self.touches.restore(&self.device, &call.cleanup(CLEANUP));
+        let _ = self.restore_locale(&call.cleanup(CLEANUP));
+        let _ = self.stop_standing_in(&call.cleanup(CLEANUP));
+        let _ = self.give_back_location(&call.cleanup(CLEANUP));
+        let _ = self.give_back_wifi(&call.cleanup(CLEANUP));
     }
 }
 
 impl Drop for AndroidSession {
     /// The server on the device ends by itself when its connection closes.
     fn drop(&mut self) {
-        self.release(&Call::new("closeSession", Duration::from_secs(5), crate::CancelToken::default()));
+        self.release(&Call::new("closeSession", CLEANUP, crate::CancelToken::default()));
     }
 }
 
@@ -499,7 +491,7 @@ impl MobileSession for AndroidSession {
             return Err(DriverFailure::invalid_argument(format!("{}: a recording is already running", call.label())));
         }
         let started = Recording::start(&self.device, params, &mut self.touches, call);
-        self.recording = Some(started.inspect_err(|_| self.touches.restore(&self.device, &cleaning(call)))?);
+        self.recording = Some(started.inspect_err(|_| self.touches.restore(&self.device, &call.cleanup(CLEANUP)))?);
         Ok(())
     }
 
@@ -514,7 +506,7 @@ impl MobileSession for AndroidSession {
             recording.discard(call);
         }
         self.recording = None;
-        self.touches.restore(&self.device, &cleaning(call));
+        self.touches.restore(&self.device, &call.cleanup(CLEANUP));
         stopped
     }
 }

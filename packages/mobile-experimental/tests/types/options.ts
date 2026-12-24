@@ -33,9 +33,6 @@ mobile({ app: { bundleId: 'Settings' }, platform: 'ios', coordinates: 'px' });
 // @ts-expect-error the unit is dp or px.
 ({ app: { bundleId: 'Settings' }, platform: 'android', coordinates: 'pt' }) satisfies MobileOptions;
 mobile({ app: { bundleId: 'Settings' }, platform: 'android', coordinates: 'dp' });
-({ app: { bundleId: 'Settings' }, platform: 'ios', signingTeam: 'A1B2C3D4E5', bundlePrefix: 'com.example.e2e', allowProvisioningUpdates: true }) satisfies MobileOptions<'ios'>;
-// @ts-expect-error only an iOS target signs a runner.
-({ app: { bundleId: 'Settings' }, platform: 'android', signingTeam: 'A1B2C3D4E5' }) satisfies MobileOptions<'android'>;
 // @ts-expect-error a runner that already runs has the token it was started with.
 ({ id: 'lease-1', transport: { kind: 'ios-xctest', host: '127.0.0.1', port: 8100 } }) satisfies DeviceLease;
 

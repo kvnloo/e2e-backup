@@ -219,7 +219,7 @@ impl Client {
         if !matches!(self.link.route, Route::Http { .. }) {
             let nonce = nonce();
             let hello = request_frame(&json!({ "op": "hello", "nonce": nonce }))?;
-            let limited = Call::new(call.label(), call.remaining().min(CONNECT), call.token().clone());
+            let limited = call.capped(CONNECT);
             let answer = write_all(wire.as_mut(), &hello, &limited).and_then(|()| read_reply(wire.as_mut(), Vec::new(), &limited));
             call.check()?;
             match answer {

@@ -208,16 +208,7 @@ pub trait Keyboard: Sized {
 
     /// Looks until `done`, or for `limit`, and answers which of them ended it.
     fn until(&mut self, limit: Duration, call: &Call, mut done: impl FnMut(&mut Self, &Call) -> Outcome<bool>) -> Outcome<bool> {
-        let started = Instant::now();
-        loop {
-            if done(self, call)? {
-                return Ok(true);
-            }
-            if started.elapsed() >= limit {
-                return Ok(false);
-            }
-            call.wait(POLL)?;
-        }
+        Ok(call.until(limit, POLL, || Ok(done(self, call)?.then_some(())))?.is_some())
     }
 
     /// Refuses to go on once the focus is not in the target. An app that redraws may have none for a moment.

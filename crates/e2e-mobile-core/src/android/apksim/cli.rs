@@ -2,7 +2,6 @@
 
 use super::instance::{Instance, is_package};
 use crate::android::adb::quiet;
-use crate::android::within;
 use crate::call::Call;
 use crate::types::{DriverFailure, InstalledAppInfo, Outcome};
 use serde::Deserialize;
@@ -204,7 +203,7 @@ impl Cli {
                 }
             }
         };
-        let draining = within(call, DRAINS);
+        let draining = call.capped(DRAINS);
         let text = |stream: Option<Receiver<Vec<u8>>>| stream.map(|pieces| whole(&pieces, &draining)).unwrap_or_default();
         Ok(Said { success: status.success(), output: text(output), errors: text(errors) })
     }
@@ -299,7 +298,7 @@ impl Engine {
         if self.has_ended() {
             return;
         }
-        let asked = Call::new(call.label(), QUITS, crate::CancelToken::default());
+        let asked = call.cleanup(QUITS);
         // The answer may not come, as the engine ends on it.
         let _ = instance.control().act("quit", &asked);
         while !self.has_ended() && asked.wait(POLL).is_ok() {}
@@ -317,7 +316,7 @@ pub fn quit(instance: &Instance, call: &Call) -> Outcome<()> {
     let control = instance.control();
     let asked = Instant::now();
     // One that hangs does not answer, and one that ends may not either. Whether it listens says which it was.
-    let _ = control.act("quit", &within(call, QUITS));
+    let _ = control.act("quit", &call.capped(QUITS));
     call.check().map_err(DriverFailure::delivered)?;
     while control.listens() {
         if asked.elapsed() >= QUITS + DIES {

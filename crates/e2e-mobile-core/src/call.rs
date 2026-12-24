@@ -79,6 +79,31 @@ impl Call {
         self.token.wait(duration.min(self.remaining()));
         self.check()
     }
+
+    /// Looks until there is an answer, for `limit` at most and with `gap` between two looks. `None` when none came. It always
+    /// looks once, and a call that ends first is a failure.
+    pub fn until<T>(&self, limit: Duration, gap: Duration, mut look: impl FnMut() -> Outcome<Option<T>>) -> Outcome<Option<T>> {
+        let started = Instant::now();
+        loop {
+            if let Some(answer) = look()? {
+                return Ok(Some(answer));
+            }
+            if started.elapsed() >= limit {
+                return Ok(None);
+            }
+            self.wait(gap)?;
+        }
+    }
+
+    /// A call of its own to clean up after this one, which may be cancelled or have no time left.
+    pub fn cleanup(&self, limit: Duration) -> Self {
+        Self::new(self.label, limit, CancelToken::default())
+    }
+
+    /// The same call with `limit` at most of the time it has left.
+    pub fn capped(&self, limit: Duration) -> Self {
+        Self::new(self.label, self.remaining().min(limit), self.token.clone())
+    }
 }
 
 #[cfg(test)]
@@ -104,5 +129,29 @@ mod tests {
         let failure = Call::new("snapshot", Duration::ZERO, CancelToken::default()).wait(Duration::from_secs(60)).expect_err("no time left");
         assert_eq!((failure.code, failure.delivered), (DriverErrorCode::Timeout, false));
         assert_eq!(failure.message, "snapshot ran out of time");
+    }
+
+    #[test]
+    fn a_look_is_taken_once_with_no_time_and_again_until_it_answers() {
+        let call = Call::new("home", Duration::from_secs(60), CancelToken::default());
+        let mut looks = 0;
+        let mut look = |answers_at: usize| {
+            looks += 1;
+            Ok((looks >= answers_at).then_some(looks))
+        };
+        assert_eq!(call.until(Duration::ZERO, Duration::from_secs(60), || look(2)), Ok(None));
+        assert_eq!(call.until(Duration::from_secs(60), Duration::ZERO, || look(4)), Ok(Some(4)));
+        let failed = call.until(Duration::from_secs(60), Duration::ZERO, || Err::<Option<()>, _>(DriverFailure::engine("lost")));
+        assert_eq!(failed.unwrap_err().message, "lost");
+    }
+
+    #[test]
+    fn cleaning_up_outlives_a_cancel_and_a_shorter_call_does_not() {
+        let call = Call::new("home", Duration::from_secs(60), CancelToken::default());
+        let (cleanup, capped) = (call.cleanup(Duration::from_secs(5)), call.capped(Duration::from_secs(5)));
+        assert!(capped.remaining() <= Duration::from_secs(5) && call.capped(Duration::from_secs(600)).remaining() <= Duration::from_secs(60));
+        call.token().cancel();
+        assert!(cleanup.check().is_ok());
+        assert_eq!(capped.check().unwrap_err().code, DriverErrorCode::Cancelled);
     }
 }

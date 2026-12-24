@@ -2,8 +2,8 @@ use super::adb::tests::{FakeAdb, call, packet, read_exact};
 use super::agent::tests as server;
 use super::protocol::tests::Wire;
 use super::*;
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -67,6 +67,15 @@ fn phone(
     service: impl Fn(&str, &mut TcpStream) -> bool + Send + Sync + 'static,
     serve: impl Fn(u8, &[u8]) -> Vec<u8> + Send + Sync + 'static,
 ) -> (FakeAdb, AndroidSession) {
+    device("R58M123", service, serve)
+}
+
+/// The same with a serial of its own, which tells an emulator from a phone.
+fn device(
+    serial: &str,
+    service: impl Fn(&str, &mut TcpStream) -> bool + Send + Sync + 'static,
+    serve: impl Fn(u8, &[u8]) -> Vec<u8> + Send + Sync + 'static,
+) -> (FakeAdb, AndroidSession) {
     let adb = FakeAdb::new(move |asked, stream| {
         if asked.contains("app_process") {
             server::host_until_closed(stream);
@@ -84,7 +93,7 @@ fn phone(
     });
     let config = DeviceSessionConfig {
         platform: Platform::Android,
-        device_id: "R58M123".into(),
+        device_id: serial.into(),
         backend: None,
         coordinates: None,
         adb_host: None,
@@ -351,6 +360,52 @@ fn a_part_of_a_place_that_stays_is_taken_back_the_next_time() {
     let before = commands(&adb).len();
     session.close(&call(5000)).unwrap();
     assert_eq!(commands(&adb)[before..], ["location providers remove-test-provider gps", "location set-location-enabled false"]);
+}
+
+/// Its GPS drops a place that comes before it runs.
+#[test]
+fn a_place_is_sent_again_when_location_was_off_until_then() {
+    let console = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let serial = format!("emulator-{}", console.local_addr().unwrap().port());
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let log = heard.clone();
+    std::thread::spawn(move || {
+        for stream in console.incoming() {
+            let mut stream = stream.unwrap();
+            let _ = stream.write_all(b"OK\r\n");
+            for line in BufReader::new(stream.try_clone().unwrap()).lines().map_while(Result::ok) {
+                log.lock().unwrap().push((line, Instant::now()));
+                let _ = stream.write_all(b"OK\r\n");
+            }
+        }
+    });
+    let on = Arc::new(AtomicBool::new(true));
+    let enabled = on.clone();
+    let service = move |asked: &str, stream: &mut TcpStream| {
+        let answer = match words(asked).as_deref() {
+            Some("location is-location-enabled") if enabled.load(Ordering::SeqCst) => "true",
+            Some("location is-location-enabled") => "false",
+            Some(command) if command.starts_with("location set-location-enabled") => {
+                enabled.store(command.ends_with("true"), Ordering::SeqCst);
+                ""
+            }
+            _ => return false,
+        };
+        stream.write_all(answer.as_bytes()).is_ok()
+    };
+    let (_adb, mut session) = device(&serial, service, |_, _| Vec::new());
+    let mut fixes = || {
+        session.set_location(&LocationParams { latitude: 1.0, longitude: 2.0 }, &call(5000)).unwrap();
+        std::mem::take(&mut *heard.lock().unwrap())
+    };
+    assert_eq!(fixes().iter().map(|(line, _)| line.as_str()).collect::<Vec<_>>(), ["geo fix 2 1"], "its GPS ran all along");
+    on.store(false, Ordering::SeqCst);
+    let sent = fixes();
+    assert_eq!(sent.iter().map(|(line, _)| line.as_str()).collect::<Vec<_>>(), ["geo fix 2 1"; 2]);
+    assert!(sent[1].1 - sent[0].1 >= Duration::from_millis(200));
+    assert!(on.load(Ordering::SeqCst));
+    session.clear_location(&call(5000)).unwrap();
+    assert!(!on.load(Ordering::SeqCst));
 }
 
 #[test]

@@ -46,23 +46,23 @@ export default {
 
 ### iPhones and iPads
 
-A physical iPhone or iPad runs signed code only, so its target names the Apple
-team that signs the driver's runner. Simulators ignore these options.
+A physical iPhone or iPad runs signed code only, so the engine signs its runner
+with your Apple Development certificate. There is nothing to add to
+`e2e.config.ts`: the engine finds the team in your keychain. If you have
+certificates of several teams, it takes the one whose provisioning profile fits
+the phone best, and otherwise the one with the newest certificate.
 
-```ts
-mobile({
-  platform: 'ios',
-  device: 'My iPhone',
-  app: { bundleId: 'com.example.app' },
-  signingTeam: 'A1B2C3D4E5',
-});
-```
+Without a certificate, sign in under Accounts in Xcode's settings and create one
+under Manage Certificates.
 
-| Option | What it does |
+These environment variables override what the engine finds. Simulators ignore
+them.
+
+| Variable | What it does |
 | --- | --- |
-| `signingTeam` | The team id: 10 capital letters and digits, under Membership details at developer.apple.com/account |
-| `bundlePrefix` | Start of the runner's bundle ids. Default: `dev.e2e.` and the team id in lowercase |
-| `allowProvisioningUpdates` | Lets Xcode register the phone and create provisioning profiles in the team's account. Default: `false` |
+| `E2E_IOS_TEAM_ID` | The team that signs: 10 capital letters and digits, under Membership details at developer.apple.com/account |
+| `E2E_IOS_BUNDLE_PREFIX` | Start of the runner's bundle ids. Default: `dev.e2e.` and the team id in lowercase |
+| `E2E_IOS_ALLOW_PROVISIONING_UPDATES` | `1` or `true` lets Xcode register the phone and create provisioning profiles in the team's account. Off by default |
 
 ### Typing on a simulator during a run
 

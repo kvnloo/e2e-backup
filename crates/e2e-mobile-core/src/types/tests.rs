@@ -84,3 +84,16 @@ fn a_target_is_found_again_as_the_nearest_of_the_rows_that_look_like_it() {
     assert_eq!(target("Delete", 170.0).find(&nodes).map(|node| node.index), Some(1));
     assert_eq!(target("Share", 0.0).find(&nodes), None);
 }
+
+#[test]
+fn rectangles_meet_only_where_they_share_some_area() {
+    let rect = |x: f64, y: f64, width: f64, height: f64| Rect { x, y, width, height };
+    let screen = ViewportSize { width: 100.0, height: 200.0 }.rect();
+    let half_out = rect(-20.0, 150.0, 60.0, 100.0);
+    assert_eq!(half_out.clip(&screen), rect(0.0, 150.0, 40.0, 50.0));
+    assert_eq!(half_out.union(&screen), rect(-20.0, 0.0, 120.0, 250.0));
+    let beside = rect(100.0, 0.0, 10.0, 10.0);
+    assert!(half_out.overlaps(&screen) && !beside.overlaps(&screen), "a shared edge is no area");
+    assert_eq!((screen.area(), beside.clip(&screen).area()), (20_000.0, 0.0));
+    assert!(screen.contains(Point { x: 0.0, y: 199.0 }) && !screen.contains(Point { x: 100.0, y: 0.0 }));
+}

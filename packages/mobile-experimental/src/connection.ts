@@ -52,8 +52,7 @@ export async function openDevice({ options, driver, provider }: DeviceAccess, bi
     const lease = travelledLease(binding);
     if (lease === undefined) {
       if (binding.deviceId === undefined) throw invalidState('no device was chosen to open');
-      const { platform, signingTeam, bundlePrefix, allowProvisioningUpdates } = options;
-      return answered(await driver.openSession(obj({ platform, deviceId: binding.deviceId, coordinates, signingTeam, bundlePrefix, allowProvisioningUpdates }), call));
+      return answered(await driver.openSession(obj({ platform: options.platform, deviceId: binding.deviceId, coordinates }), call));
     }
     if (provider?.connect !== undefined) return connectProvider(provider, lease, options, coordinates, call.signal);
     return openTransport(driver, lease.transport, coordinates, call);

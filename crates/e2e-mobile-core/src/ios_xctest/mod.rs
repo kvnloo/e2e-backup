@@ -98,7 +98,7 @@ impl MobileBackend for IosXctest {
         if let Some(endpoint) = &config.runner {
             return open_remote(config, endpoint, call);
         }
-        let place = launch::Place::new(config)?;
+        let place = launch::Place::new(config, &signing::ThisMac(call))?;
         let running = self.launcher.open(&place, call)?;
         let host: std::sync::Arc<dyn session::Host> = if place.is_phone() {
             std::sync::Arc::new(devicectl::Devicectl { udid: place.udid.clone() })

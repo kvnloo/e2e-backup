@@ -159,7 +159,7 @@ impl Control {
 
     /// Whether an engine is there. One that hangs is not.
     pub fn answers(&self, call: &Call) -> Outcome<bool> {
-        let limited = crate::android::within(call, PING);
+        let limited = call.capped(PING);
         let pong = self.exchange("ping", &limited).is_ok_and(|answer| answer.trim_ascii() == b"pong");
         call.check()?;
         Ok(pong)

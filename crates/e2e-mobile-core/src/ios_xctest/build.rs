@@ -2,7 +2,7 @@
 //!
 //! The driver carries the runner's sources, since an npm package holds the compiled driver alone.
 
-use super::signing::{Profile, Signing, explain};
+use super::signing::{Profile, Signing, explain, runner_id};
 use super::tool;
 use crate::call::Call;
 use crate::types::{DriverFailure, Outcome};
@@ -94,7 +94,7 @@ pub fn current_key(signing: Option<&Signing>) -> Outcome<String> {
 impl Artifact {
     fn at(cache: &Path, key: String, signing: Option<&Signing>) -> Self {
         let prefix = signing.map_or(SIMULATOR_PREFIX, |signing| &signing.bundle_prefix);
-        Self { dir: cache.join(&key), key, phone: signing.is_some(), bundle_id: format!("{prefix}.runner.xctrunner") }
+        Self { dir: cache.join(&key), key, phone: signing.is_some(), bundle_id: runner_id(prefix) }
     }
 
     /// The app that hosts the runner.
@@ -196,7 +196,9 @@ pub fn ensure(cache: &Path, signing: Option<&Signing>, udid: Option<&str>, call:
         return Err(DriverFailure::invalid_config(format!(
             "the runner is built, and the profile that signs it does not include this device or has expired (team {team})"
         ))
-        .with_hint("register the device at developer.apple.com and refresh the profile in Xcode, or set allowProvisioningUpdates to let Xcode do both"));
+        .with_hint(
+            "register the device at developer.apple.com and refresh the profile in Xcode, or set E2E_IOS_ALLOW_PROVISIONING_UPDATES=1 to let Xcode do both",
+        ));
     }
     Ok(artifact)
 }

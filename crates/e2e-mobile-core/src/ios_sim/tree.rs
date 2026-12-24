@@ -1,126 +1,56 @@
 //! What a snapshot says, from the elements the accessibility reader delivers.
 
 use super::device::LinkPrompt;
+use crate::ios_tree::{self, ElementType, Nested, Spoken, spoken, subtree_ends, toggled};
 use crate::types::*;
 use std::ops::Range;
 
 /// Raw values of `XCUIElementType`.
 pub mod kind {
-    pub const OTHER: u16 = 1;
-    pub const APPLICATION: u16 = 2;
-    pub const WINDOW: u16 = 4;
-    pub const SHEET: u16 = 5;
-    pub const ALERT: u16 = 7;
-    pub const BUTTON: u16 = 9;
-    pub const RADIO_BUTTON: u16 = 10;
-    pub const CHECK_BOX: u16 = 12;
-    pub const POPOVER: u16 = 18;
-    pub const KEYBOARD: u16 = 19;
-    pub const KEY: u16 = 20;
-    pub const NAVIGATION_BAR: u16 = 21;
-    pub const TAB_BAR: u16 = 22;
-    pub const TOOLBAR: u16 = 24;
-    pub const TABLE: u16 = 26;
-    pub const COLLECTION_VIEW: u16 = 32;
-    pub const SWITCH: u16 = 40;
-    pub const TOGGLE: u16 = 41;
-    pub const SEARCH_FIELD: u16 = 45;
-    pub const SCROLL_VIEW: u16 = 46;
-    pub const STATIC_TEXT: u16 = 48;
-    pub const TEXT_FIELD: u16 = 49;
-    pub const SECURE_TEXT_FIELD: u16 = 50;
-    pub const TEXT_VIEW: u16 = 52;
-    pub const WEB_VIEW: u16 = 58;
+    use crate::ios_tree::ElementType;
+
+    pub const ANY: u16 = ElementType::Any as u16;
+    pub const OTHER: u16 = ElementType::Other as u16;
+    pub const APPLICATION: u16 = ElementType::Application as u16;
+    pub const GROUP: u16 = ElementType::Group as u16;
+    pub const WINDOW: u16 = ElementType::Window as u16;
+    pub const SHEET: u16 = ElementType::Sheet as u16;
+    pub const DRAWER: u16 = ElementType::Drawer as u16;
+    pub const ALERT: u16 = ElementType::Alert as u16;
+    pub const DIALOG: u16 = ElementType::Dialog as u16;
+    pub const BUTTON: u16 = ElementType::Button as u16;
+    pub const RADIO_BUTTON: u16 = ElementType::RadioButton as u16;
+    pub const CHECK_BOX: u16 = ElementType::CheckBox as u16;
+    pub const POPOVER: u16 = ElementType::Popover as u16;
+    pub const KEYBOARD: u16 = ElementType::Keyboard as u16;
+    pub const KEY: u16 = ElementType::Key as u16;
+    pub const NAVIGATION_BAR: u16 = ElementType::NavigationBar as u16;
+    pub const TAB_BAR: u16 = ElementType::TabBar as u16;
+    pub const TOOLBAR: u16 = ElementType::Toolbar as u16;
+    pub const STATUS_BAR: u16 = ElementType::StatusBar as u16;
+    pub const TABLE: u16 = ElementType::Table as u16;
+    pub const COLLECTION_VIEW: u16 = ElementType::CollectionView as u16;
+    pub const PAGE_INDICATOR: u16 = ElementType::PageIndicator as u16;
+    pub const PROGRESS_INDICATOR: u16 = ElementType::ProgressIndicator as u16;
+    pub const ACTIVITY_INDICATOR: u16 = ElementType::ActivityIndicator as u16;
+    pub const PICKER_WHEEL: u16 = ElementType::PickerWheel as u16;
+    pub const SWITCH: u16 = ElementType::Switch as u16;
+    pub const TOGGLE: u16 = ElementType::Toggle as u16;
+    pub const LINK: u16 = ElementType::Link as u16;
+    pub const IMAGE: u16 = ElementType::Image as u16;
+    pub const ICON: u16 = ElementType::Icon as u16;
+    pub const SEARCH_FIELD: u16 = ElementType::SearchField as u16;
+    pub const SCROLL_VIEW: u16 = ElementType::ScrollView as u16;
+    pub const STATIC_TEXT: u16 = ElementType::StaticText as u16;
+    pub const TEXT_FIELD: u16 = ElementType::TextField as u16;
+    pub const SECURE_TEXT_FIELD: u16 = ElementType::SecureTextField as u16;
+    pub const TEXT_VIEW: u16 = ElementType::TextView as u16;
+    pub const MAP: u16 = ElementType::Map as u16;
+    pub const WEB_VIEW: u16 = ElementType::WebView as u16;
     /// Content of another process, such as a web page. Not in XCTest's public table.
     pub const REMOTE: u16 = 83;
 }
 use kind::*;
-
-const NAMES: [&str; 83] = [
-    "Any",
-    "Other",
-    "Application",
-    "Group",
-    "Window",
-    "Sheet",
-    "Drawer",
-    "Alert",
-    "Dialog",
-    "Button",
-    "RadioButton",
-    "RadioGroup",
-    "CheckBox",
-    "DisclosureTriangle",
-    "PopUpButton",
-    "ComboBox",
-    "MenuButton",
-    "ToolbarButton",
-    "Popover",
-    "Keyboard",
-    "Key",
-    "NavigationBar",
-    "TabBar",
-    "TabGroup",
-    "Toolbar",
-    "StatusBar",
-    "Table",
-    "TableRow",
-    "TableColumn",
-    "Outline",
-    "OutlineRow",
-    "Browser",
-    "CollectionView",
-    "Slider",
-    "PageIndicator",
-    "ProgressIndicator",
-    "ActivityIndicator",
-    "SegmentedControl",
-    "Picker",
-    "PickerWheel",
-    "Switch",
-    "Toggle",
-    "Link",
-    "Image",
-    "Icon",
-    "SearchField",
-    "ScrollView",
-    "ScrollBar",
-    "StaticText",
-    "TextField",
-    "SecureTextField",
-    "DatePicker",
-    "TextView",
-    "Menu",
-    "MenuItem",
-    "MenuBar",
-    "MenuBarItem",
-    "Map",
-    "WebView",
-    "IncrementArrow",
-    "DecrementArrow",
-    "Timeline",
-    "RatingIndicator",
-    "ValueIndicator",
-    "SplitGroup",
-    "Splitter",
-    "RelevanceIndicator",
-    "ColorWell",
-    "HelpTag",
-    "Matte",
-    "DockItem",
-    "Ruler",
-    "RulerMarker",
-    "Grid",
-    "LevelIndicator",
-    "Cell",
-    "LayoutArea",
-    "LayoutItem",
-    "Handle",
-    "Stepper",
-    "Tab",
-    "TouchBar",
-    "StatusItem",
-];
 
 /// Bits of `UIAccessibilityTraits`, by number.
 mod trait_bit {
@@ -135,7 +65,7 @@ mod trait_bit {
     pub const TEXT_ENTRY: u32 = 18;
     pub const PICKER: u32 = 19;
     pub const IS_EDITING: u32 = 21;
-    pub const TAB_BAR: u32 = 22;
+    pub const LAUNCH_ICON: u32 = 22;
     pub const SECURE: u32 = 24;
     pub const WEB_CONTENT_MAP: u32 = 36;
     pub const TEXT_AREA: u32 = 47;
@@ -203,18 +133,20 @@ impl Element {
         !self.value.is_empty() && !self.shows_hint()
     }
 
-    fn checked(&self, role: Option<&str>) -> Option<Checked> {
-        let word = if role.is_some() { self.value.split(", ").nth(1).unwrap_or_default() } else { self.value.as_str() };
-        let checkable = matches!(self.kind, SWITCH | TOGGLE | CHECK_BOX | RADIO_BUTTON) || (self.kind == BUTTON && self.has(trait_bit::TOGGLE_BUTTON));
-        if !checkable && role.is_none() {
-            return None;
-        }
-        match word {
-            "1" | "checked" => Some(Checked::State(true)),
-            "0" | "unchecked" => Some(Checked::State(false)),
-            "2" | "mixed" => Some(Checked::Mixed(Mixed::Mixed)),
-            _ => None,
-        }
+    /// What React Native spells into the value, which for a text is only what it shows.
+    fn spoken(&self) -> Spoken {
+        if self.is_field() || self.kind == STATIC_TEXT { Spoken::default() } else { spoken(&self.value) }
+    }
+
+    /// Whether UIKit itself says that it is on or off.
+    fn toggles(&self) -> bool {
+        matches!(self.kind, SWITCH | TOGGLE | CHECK_BOX | RADIO_BUTTON) || (self.kind == BUTTON && self.has(trait_bit::TOGGLE_BUTTON))
+    }
+}
+
+impl Nested for Element {
+    fn depth(&self) -> u32 {
+        self.depth
     }
 }
 
@@ -227,13 +159,13 @@ pub fn element_kind(automation: u16, traits: u64, class: &str) -> u16 {
         (ALERT, kind::ALERT),
         (TEXT_AREA, TEXT_VIEW),
         (KEYBOARD_KEY, KEY),
-        (PICKER, 39),
-        (TAB_BAR, 44),
-        (WEB_CONTENT_MAP, 57),
+        (PICKER, PICKER_WHEEL),
+        (LAUNCH_ICON, ICON),
+        (WEB_CONTENT_MAP, MAP),
         (TEXT_ENTRY, TEXT_FIELD),
         (BUTTON, kind::BUTTON),
-        (LINK, 42),
-        (IMAGE, 43),
+        (LINK, kind::LINK),
+        (IMAGE, kind::IMAGE),
         (STATIC_TEXT, kind::STATIC_TEXT),
     ];
     let has = |bit: u32| traits >> bit & 1 == 1;
@@ -244,7 +176,7 @@ pub fn element_kind(automation: u16, traits: u64, class: &str) -> u16 {
         kind::BUTTON if has(TOGGLE_BUTTON) && class == "NSObject" => SWITCH,
         0 if has(TEXT_ENTRY) && has(SECURE) => SECURE_TEXT_FIELD,
         0 => BY_TRAIT.iter().find(|(bit, _)| has(*bit)).map_or(OTHER, |(_, kind)| *kind),
-        1..=8 => [APPLICATION, WINDOW, SHEET, 6, 3, kind::ALERT, 8, REMOTE][usize::from(automation) - 1],
+        1..=8 => [APPLICATION, WINDOW, SHEET, DRAWER, GROUP, kind::ALERT, DIALOG, REMOTE][usize::from(automation) - 1],
         kind => kind,
     }
 }
@@ -257,57 +189,6 @@ pub fn only_authenticates(springboard: &[Element]) -> bool {
     !springboard[at + 1..].iter().take_while(|element| element.depth > depth).any(|element| matches!(element.kind, kind::BUTTON | kind::ALERT))
 }
 
-/// The role words React Native starts a value with, for a role UIKit has no trait for: `checkbox, checked`.
-const REACT_NATIVE_ROLES: [&str; 16] = [
-    "alert",
-    "checkbox",
-    "combo box",
-    "menu",
-    "menu bar",
-    "menu item",
-    "progress bar",
-    "radio button",
-    "radio group",
-    "scroll bar",
-    "spin button",
-    "switch",
-    "tab",
-    "tab list",
-    "timer",
-    "tool bar",
-];
-
-fn described_role(element: &Element) -> Option<&'static str> {
-    if !matches!(element.kind, OTHER | BUTTON) {
-        return None;
-    }
-    let word = element.value.split(", ").next()?;
-    REACT_NATIVE_ROLES.into_iter().find(|role| *role == word)
-}
-
-fn contains(rect: &Rect, point: Point) -> bool {
-    (rect.x..rect.x + rect.width).contains(&point.x) && (rect.y..rect.y + rect.height).contains(&point.y)
-}
-
-fn overlap(a: &Rect, b: &Rect) -> Rect {
-    let (left, top) = (a.x.max(b.x), a.y.max(b.y));
-    let (right, bottom) = ((a.x + a.width).min(b.x + b.width), (a.y + a.height).min(b.y + b.height));
-    Rect { x: left, y: top, width: (right - left).max(0.0), height: (bottom - top).max(0.0) }
-}
-
-/// For each element, the position after its last descendant.
-fn ends(elements: &[Element]) -> Vec<usize> {
-    let mut ends = vec![elements.len(); elements.len()];
-    let mut open: Vec<usize> = Vec::new();
-    for (at, element) in elements.iter().enumerate() {
-        while let Some(last) = open.pop_if(|last| elements[*last].depth >= element.depth) {
-            ends[last] = at;
-        }
-        open.push(at);
-    }
-    ends
-}
-
 /// Which elements the user can see some of, or hold one that they can. A list keeps rows far beyond its edges, and a
 /// screen the ones behind it. One with no size says nothing itself, so it goes with what holds it.
 fn on_screen(elements: &[Element], screen: Rect) -> Vec<bool> {
@@ -317,7 +198,7 @@ fn on_screen(elements: &[Element], screen: Rect) -> Vec<bool> {
     for (at, element) in elements.iter().enumerate() {
         while open.pop_if(|(last, _)| elements[*last].depth >= element.depth).is_some() {}
         let clip = open.last().map_or(screen, |(_, clip)| *clip);
-        let seen = overlap(&clip, &element.frame);
+        let seen = clip.clip(&element.frame);
         if !seen.is_empty() {
             shown[at] = true;
             open.iter().for_each(|(ancestor, _)| shown[*ancestor] = true);
@@ -368,8 +249,8 @@ pub struct Tree {
 
 /// Reads the elements of one app as the nodes of a snapshot, which has those that are on the screen.
 pub fn read(elements: &[Element], viewport: ViewportSize, params: &SnapshotParams) -> Tree {
-    let ends = ends(elements);
-    let screen = screen_of(viewport);
+    let ends = subtree_ends(elements);
+    let screen = viewport.rect();
     let on_keyboard = keyboard_parts(elements, &ends, &screen);
     let keyboard = keyboard(elements, &on_keyboard, &screen);
     let covers = covers(elements, &ends, viewport, &keyboard);
@@ -390,13 +271,13 @@ pub fn read(elements: &[Element], viewport: ViewportSize, params: &SnapshotParam
         truncated |= too_deep && on_screen[at];
         let kept = !too_deep && on_screen[at] && element.class != SCROLL_INDICATOR && (!params.interactive_only || is_interactive(element));
         let clips = element.is_scroller() && !element.frame.is_empty();
-        open.push((at, kept, if clips { overlap(&clip, &element.frame) } else { clip }));
+        open.push((at, kept, if clips { clip.clip(&element.frame) } else { clip }));
         if !kept {
             continue;
         }
         let (above, below) = if clips { hidden(elements, at, ends[at]) } else { (false, false) };
-        let reachable = !element.frame.is_empty() && contains(&clip, element.frame.center());
-        let role = described_role(element);
+        let reachable = !element.frame.is_empty() && clip.contains(element.frame.center());
+        let Spoken { role, checked } = element.spoken();
         let secure = element.is_secure();
         let text = |text: &str| Some(text.to_owned()).filter(|text| !text.is_empty());
         let enabled = !element.has(trait_bit::NOT_ENABLED);
@@ -410,7 +291,7 @@ pub fn read(elements: &[Element], viewport: ViewportSize, params: &SnapshotParam
             rect: element.frame,
             enabled,
             selected: element.has(trait_bit::SELECTED),
-            checked: element.checked(role),
+            checked: if element.toggles() { toggled(&element.value) } else { checked },
             focused: element.is_focused(),
             secure,
             hint_showing: element.shows_hint(),
@@ -428,12 +309,13 @@ pub fn read(elements: &[Element], viewport: ViewportSize, params: &SnapshotParam
 }
 
 pub fn name(kind: u16) -> &'static str {
-    NAMES.get(usize::from(kind)).copied().unwrap_or("Other")
+    ElementType::from_raw(kind.into()).name()
 }
 
 /// Whether a user can act on the element, or needs it to place one that they can.
 fn is_interactive(element: &Element) -> bool {
-    const TEXT_AND_LAYOUT: [u16; 13] = [0, OTHER, 3, WINDOW, 25, 28, 34, 35, 36, 43, STATIC_TEXT, 65, REMOTE];
+    const TEXT_AND_LAYOUT: [u16; 11] =
+        [ANY, OTHER, GROUP, WINDOW, STATUS_BAR, PAGE_INDICATOR, PROGRESS_INDICATOR, ACTIVITY_INDICATOR, IMAGE, STATIC_TEXT, REMOTE];
     // An accessible view with no role is how a button looks when its app never said that it is one.
     let named = element.kind == OTHER && !(element.label.is_empty() && element.value.is_empty());
     named || element.is_focused() || !TEXT_AND_LAYOUT.contains(&element.kind)
@@ -469,29 +351,29 @@ fn boards(elements: &[Element], screen: Rect) -> impl Iterator<Item = &Element> 
         }
         let has_keys = || elements[at + 1..].iter().take_while(|part| part.depth > element.depth).any(|part| part.kind == KEY);
         let is_board = element.kind == KEYBOARD || (in_keyboard_window && element.kind == POPOVER && has_keys());
-        let shown = overlap(&element.frame, &screen);
+        let shown = element.frame.clip(&screen);
         (is_board && shown.width >= 1.0 && shown.height >= 1.0).then_some(element)
     })
 }
 
 pub fn shows_keyboard(elements: &[Element], viewport: ViewportSize) -> bool {
-    board(elements, &screen_of(viewport)).is_some()
+    board(elements, &viewport.rect()).is_some()
 }
 
 /// Whether the popover for numbers is there, which an iPad shows for a field that gets the focus after keys were typed.
 pub fn shows_number_popover(elements: &[Element], viewport: ViewportSize) -> bool {
-    boards(elements, screen_of(viewport)).any(|board| board.kind == POPOVER)
+    boards(elements, viewport.rect()).any(|board| board.kind == POPOVER)
 }
 
 /// Where a press dismisses the keyboard of an iPad: its last key of the last row, which has no identifier and a label in the
 /// language of the system. A keyboard that floats has none, and ends with Return, which does have one. Neither has the
 /// popover for numbers, which ends with the key that deletes.
 pub fn hides_keyboard(elements: &[Element], viewport: ViewportSize) -> Option<Point> {
-    let screen = screen_of(viewport);
+    let screen = viewport.rect();
     if board(elements, &screen).is_none() || shows_number_popover(elements, viewport) {
         return None;
     }
-    let keys = || elements.iter().filter(|element| element.kind == KEY && contains(&screen, element.frame.center()));
+    let keys = || elements.iter().filter(|element| element.kind == KEY && screen.contains(element.frame.center()));
     let bottom = |key: &Element| key.frame.y + key.frame.height;
     let lowest = keys().map(bottom).max_by(f64::total_cmp)?;
     // Keys of one row can differ by a fraction of a point.
@@ -499,15 +381,11 @@ pub fn hides_keyboard(elements: &[Element], viewport: ViewportSize) -> Option<Po
     (last.identifier.is_empty() && last.label.chars().count() > 1).then(|| last.frame.center())
 }
 
-fn screen_of(viewport: ViewportSize) -> Rect {
-    Rect { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height }
-}
-
 /// The band of the screen the keyboard takes.
 fn keyboard(elements: &[Element], on_keyboard: &[bool], screen: &Rect) -> KeyboardInfo {
     let Some(board) = board(elements, screen) else { return KeyboardInfo::Absent };
     if board.kind == POPOVER {
-        return KeyboardInfo::Visible { frame: overlap(&board.frame, screen) };
+        return KeyboardInfo::Visible { frame: board.frame.clip(screen) };
     }
     let (mut top, mut bottom) = (board.frame.y, board.frame.y + board.frame.height);
     // The suggestions above the keys and the buttons below them are elements beside the keyboard's own.
@@ -518,7 +396,7 @@ fn keyboard(elements: &[Element], on_keyboard: &[bool], screen: &Rect) -> Keyboa
         }
     }
     let band = Rect { x: board.frame.x, y: top, width: board.frame.width, height: bottom - top };
-    KeyboardInfo::Visible { frame: overlap(&band, screen) }
+    KeyboardInfo::Visible { frame: band.clip(screen) }
 }
 
 /// For each element, where the presentation it is in ends. The ones after it in the same window are in front of it.
@@ -587,7 +465,7 @@ fn is_covered(at: usize, on_keyboard: bool, elements: &[Element], ends: &[usize]
         }
         // The system lists some elements twice, once in the bar they are on and once beside it.
         let twin = || cover.kind != CoverKind::Presented && elements.get(cover.at..cover.end).is_some_and(|parts| parts.iter().any(|part| part.frame == frame));
-        (cover.kind == CoverKind::Alert || contains(&cover.rect, frame.center())) && !twin()
+        (cover.kind == CoverKind::Alert || cover.rect.contains(frame.center())) && !twin()
     })
 }
 
@@ -625,7 +503,7 @@ pub fn face_user(elements: &mut [Element], orientation: Orientation, upright: Vi
 /// The parts of the alert in front.
 fn alert(elements: &[Element]) -> Option<&[Element]> {
     let at = elements.iter().rposition(|element| element.kind == ALERT)?;
-    Some(&elements[at..ends(elements)[at]])
+    Some(&elements[at..subtree_ends(elements)[at]])
 }
 
 /// The button of the alert in front that an earlier read found, where it is now.
@@ -669,16 +547,16 @@ fn fits(format: &str, text: &str) -> bool {
 
 /// The button of an alert that accepts or dismisses it. `None` when no alert shows.
 pub fn alert_button(elements: &[Element], action: AlertAction) -> Option<Element> {
-    // What people tap to agree, in English; in another language the place of a button decides.
-    const ACCEPTS: [&str; 9] = ["Allow While Using App", "Allow Full Access", "Allow", "OK", "Open", "Continue", "Yes", "Install", "Allow Once"];
-    const DISMISSES: [&str; 7] = ["Don’t Allow", "Don't Allow", "Cancel", "Not Now", "No", "Close", "Ask App Not to Track"];
     let mut buttons: Vec<&Element> = Vec::new();
     for element in alert(elements)? {
         if element.kind == BUTTON && !element.frame.is_empty() && !buttons.iter().any(|known| known.frame == element.frame) {
             buttons.push(element);
         }
     }
-    let known = |labels: &[&str]| labels.iter().find_map(|label| buttons.iter().find(|button| button.label == *label));
+    let labels: Vec<&str> = buttons.iter().map(|button| button.label.as_str()).collect();
+    if let Some(named) = ios_tree::alert_button(&labels, action) {
+        return Some(buttons[named].clone());
+    }
     let row = buttons.iter().all(|button| (button.frame.y - buttons[0].frame.y).abs() < 1.0);
     // UIKit puts the button that goes on last, on the right, and a stack of them with the one that cancels at the end.
     let by_place = match (action, row) {
@@ -687,11 +565,7 @@ pub fn alert_button(elements: &[Element], action: AlertAction) -> Option<Element
         (AlertAction::Accept, false) => buttons.iter().min_by(|a, b| a.frame.y.total_cmp(&b.frame.y)),
         (AlertAction::Dismiss, false) => buttons.iter().max_by(|a, b| a.frame.y.total_cmp(&b.frame.y)),
     };
-    let by_name = match action {
-        AlertAction::Accept => known(&ACCEPTS),
-        AlertAction::Dismiss => known(&DISMISSES),
-    };
-    by_name.or(by_place).copied().cloned()
+    by_place.copied().cloned()
 }
 
 #[cfg(test)]
@@ -726,8 +600,9 @@ mod tests {
         assert_eq!(name(element_kind(9, 1 | 1 << 53, "UIButton")), "Button");
         assert_eq!(name(element_kind(0, 0, "")), "Other");
         assert_eq!(name(element_kind(8, 0, "")), "Other", "content of another process has no name of its own");
-        assert_eq!(NAMES[usize::from(WEB_VIEW)], "WebView");
-        assert_eq!(NAMES[usize::from(SEARCH_FIELD)], "SearchField");
+        // `kAXLaunchIconTrait`, for which XCTest answers Icon as well.
+        assert_eq!(name(element_kind(0, 1 << 22, "")), "Icon");
+        assert_eq!(name(element_kind(22, 0, "")), "TabBar");
     }
 
     #[test]
@@ -792,6 +667,8 @@ mod tests {
         assert_eq!(read("checkbox, checked", OTHER), (Some("checkbox".into()), Some(Checked::State(true)), Some("checkbox, checked".into())));
         assert_eq!(read("checkbox, mixed", OTHER).1, Some(Checked::Mixed(Mixed::Mixed)));
         assert_eq!(read("tab, expanded", OTHER), (Some("tab".into()), None, Some("tab, expanded".into())));
+        // A button has its role from UIKit, and says its state alone.
+        assert_eq!((read("checked", BUTTON), read("Red", BUTTON).1), ((None, Some(Checked::State(true)), Some("checked".into())), None));
         // What a user typed is no role.
         assert_eq!(read("menu, checked", TEXT_FIELD).0, None);
         assert_eq!((read("1", SWITCH).1, read("0", SWITCH).1, read("1", SLIDER).1), (Some(Checked::State(true)), Some(Checked::State(false)), None));
@@ -1096,6 +973,9 @@ mod tests {
         let tree = read(&elements, SCREEN, &SnapshotParams { interactive_only: true, ..ALL });
         let shape: Vec<_> = tree.nodes.iter().map(|node| (node.index, node.depth, node.label.as_deref().unwrap_or_default())).collect();
         assert_eq!(shape, [(0, 0, "App"), (1, 1, "list"), (2, 2, "deep"), (3, 1, "beside")]);
+        let kept = |kind| is_interactive(&el(2, kind, "", [0.0, 0.0, 10.0, 10.0]));
+        assert!(![ANY, GROUP, STATUS_BAR, PAGE_INDICATOR, PROGRESS_INDICATOR, ACTIVITY_INDICATOR, IMAGE, STATIC_TEXT, REMOTE].into_iter().any(kept));
+        assert!([ICON, TAB_BAR, LINK, PICKER_WHEEL, ElementType::TableColumn as u16, ElementType::Splitter as u16].into_iter().all(kept));
         let cut = read(&elements, SCREEN, &SnapshotParams { max_depth: Some(2), ..ALL });
         assert!(cut.truncated && cut.nodes.iter().all(|node| node.depth <= 2));
         assert!(!tree.truncated);
@@ -1117,6 +997,9 @@ mod tests {
             [("Allow Once", [60.0, 340.0, 270.0, 44.0]), ("Allow While Using App", [60.0, 390.0, 270.0, 44.0]), ("Don’t Allow", [60.0, 440.0, 270.0, 44.0])];
         assert_eq!(answer(&stack, AlertAction::Accept).as_deref(), Some("Allow While Using App"));
         assert_eq!(answer(&stack, AlertAction::Dismiss).as_deref(), Some("Don’t Allow"));
+        // A label that says no leaves the other one, wherever it is.
+        let paste = [("Allow Paste", left), ("Don’t Allow Paste", right)];
+        assert_eq!(answer(&paste, AlertAction::Accept).as_deref(), Some("Allow Paste"));
         // The only button does both.
         assert_eq!(answer(&[("OK", left)], AlertAction::Dismiss).as_deref(), Some("OK"));
         assert!(alert_button(&app(), AlertAction::Accept).is_none());
