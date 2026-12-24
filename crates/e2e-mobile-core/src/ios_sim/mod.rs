@@ -12,6 +12,8 @@ mod ax;
 #[cfg(target_os = "macos")]
 mod device;
 #[cfg(target_os = "macos")]
+mod field;
+#[cfg(target_os = "macos")]
 mod hid;
 #[cfg(target_os = "macos")]
 mod objc;

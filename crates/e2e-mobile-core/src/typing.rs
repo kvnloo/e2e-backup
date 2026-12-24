@@ -1,6 +1,6 @@
 //! What a field did with the text that was typed into it, as far as its value tells.
 
-use crate::types::DriverFailure;
+use crate::types::{DriverErrorCode, DriverFailure};
 
 /// What a field shows next to the text it should hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8,8 +8,11 @@ pub enum Kept<'a> {
     /// All of the text, or the form the app gives it.
     Whole,
     /// Either a form the app gives it, such as all lowercase, or what is left after keys or their Shift were lost. Typing it
-    /// again tells: an app does the same twice.
+    /// again into the emptied field tells: an app does the same twice.
     Unsure,
+    /// Just what it held before. The app refused the text, or the keys did nothing, or the text looks the same in the form the
+    /// app gives it. Only emptying the field first tells.
+    Old,
     /// Its start, and what did not follow: the field is full, or lost the last keys.
     Start(&'a str),
     /// Only some of it, or all of it in another order.
@@ -54,7 +57,7 @@ fn picked(shown: impl Iterator<Item = char>, text: impl Iterator<Item = char>, s
     Some(changed)
 }
 
-/// Whether a field still has its old text next to the new one, or instead of it, so that nothing was selected.
+/// Whether a field still has its old text next to the new one, so that nothing was selected.
 fn keeps_old(shown: &str, old: &str, text: &str) -> bool {
     let is_typed = |rest: &str| picked(rest.chars(), text.chars(), |shown, typed| shown == typed || shown == without_shift(typed)).is_some();
     !old.is_empty() && [shown.strip_prefix(old), shown.strip_suffix(old)].into_iter().flatten().any(is_typed)
@@ -64,6 +67,9 @@ fn keeps_old(shown: &str, old: &str, text: &str) -> bool {
 pub fn kept<'a>(shown: &str, old: &str, text: &'a str) -> Kept<'a> {
     if shown == text {
         return Kept::Whole;
+    }
+    if !old.is_empty() && shown == old {
+        return Kept::Old;
     }
     if keeps_old(shown, old, text) {
         return Kept::Unsure;
@@ -86,6 +92,17 @@ pub fn kept<'a>(shown: &str, old: &str, text: &'a str) -> Kept<'a> {
     Kept::Whole
 }
 
+fn letters_and_digits(text: &str) -> Vec<char> {
+    text.chars().filter(|char| char.is_alphanumeric()).collect()
+}
+
+/// Whether a field that shows this can have it from the text: its letters and digits are the text's, in their order.
+pub fn is_form_of(shown: &str, text: &str) -> bool {
+    let (shown, text) = (letters_and_digits(shown), letters_and_digits(text));
+    let folded = |shown: char, typed: char| shown.to_lowercase().eq(typed.to_lowercase());
+    !shown.is_empty() && picked(shown.into_iter(), text.into_iter(), folded).is_some()
+}
+
 /// What to make of a text that has characters nobody typed.
 fn changed(shown: &str, text: &str) -> Kept<'static> {
     if let Some(changed) = picked(shown.chars(), text.chars(), |shown, typed| shown == typed || shown == without_shift(typed)) {
@@ -93,8 +110,7 @@ fn changed(shown: &str, text: &str) -> Kept<'static> {
         return if changed.iter().all(|(_, typed)| typed.is_alphabetic()) { Kept::Unsure } else { Kept::Part };
     }
     // The spaces and signs are the app's own, and it leaves out no letter or digit of the text.
-    let said = |text: &str| text.chars().filter(|char| char.is_alphanumeric()).collect::<Vec<_>>();
-    let (shown, text) = (said(shown), said(text));
+    let (shown, text) = (letters_and_digits(shown), letters_and_digits(text));
     let folded = |shown: char, typed: char| shown.to_lowercase().eq(typed.to_lowercase());
     match picked(shown.iter().copied(), text.iter().copied(), folded) {
         Some(changed) if shown.len() < text.len() || changed.iter().any(|(_, typed)| typed.is_uppercase()) => Kept::Unsure,
@@ -106,6 +122,13 @@ fn changed(shown: &str, text: &str) -> Kept<'static> {
 /// The text did not arrive whole, though it was typed slowly too.
 pub fn incomplete(label: &str) -> DriverFailure {
     DriverFailure::engine(format!("{label}: the field kept only a part of the text, and did so again when it was typed slowly"))
+        .with_hint("check what the field accepts, and fill it with that")
+        .delivered()
+}
+
+/// The field shows what it did before, though it was to be emptied first.
+pub fn refused(label: &str) -> DriverFailure {
+    DriverFailure::new(DriverErrorCode::ElementNotActionable, format!("{label}: the field kept the text it had, and did not take the new one"))
         .with_hint("check what the field accepts, and fill it with that")
         .delivered()
 }
@@ -141,9 +164,19 @@ mod tests {
         assert_eq!([kept("555-123", "", "5551234"), kept("$1,00", "", "1000"), kept("555-1234", "", "5551234")], [Kept::Unsure, Kept::Unsure, Kept::Whole]);
         assert_eq!(kept("Dec 24, 2026", "", "2026-12-24"), Kept::Whole, "a text of the app's own");
         let old = "grace hopper";
-        for shown in ["grace hopperAda", "grace hopperada", "Adagrace hopper", old] {
+        for shown in ["grace hopperAda", "grace hopperada", "Adagrace hopper"] {
             assert_eq!(kept(shown, old, "Ada"), Kept::Unsure, "{shown}");
         }
-        assert_eq!(kept("Ada", old, "Ada"), Kept::Whole);
+        assert_eq!((kept(old, old, "Ada"), kept("Ada", old, "Ada")), (Kept::Old, Kept::Whole));
+    }
+
+    #[test]
+    fn an_old_text_that_came_back_is_told_from_a_new_one_in_the_same_form() {
+        for (shown, text) in [("ADA", "ada"), ("555-1234", "5551234"), ("1234", "123456")] {
+            assert!(is_form_of(shown, text), "{shown} of {text}");
+        }
+        for (shown, text) in [("12", "21"), ("34", "12"), ("Bob", "Ada"), ("-", "+")] {
+            assert!(!is_form_of(shown, text), "{shown} of {text}");
+        }
     }
 }

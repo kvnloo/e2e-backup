@@ -682,6 +682,8 @@ describe('deterministic actions', () => {
 
   const SHEET_BUTTON: NodeFixture = { depth: 1, role: 'button', label: 'Submit', rect: { x: 0, y: 600, width: 390, height: 44 } };
 
+  const PLAIN_WINDOW: NodeFixture = { depth: 1, role: 'Window', subrole: 'UIWindow', rect: { x: 0, y: 0, width: 390, height: 844 } };
+
   function staged(controllers: readonly string[], sheet: 'none' | 'empty' | 'full', ...content: NodeFixture[]) {
     const full = { x: 0, y: 0, width: 390, height: 844 };
     return settingsWith(
@@ -700,6 +702,8 @@ describe('deterministic actions', () => {
     ['100 ms after a push let go of the screen before it', staged(['a'], 'none'), staged(['a', 'b'], 'none', SHEET_BUTTON), staged(['b'], 'none', { ...SHEET_BUTTON, label: 'Next' }), 600],
     ['100 ms after the container of a dismissed sheet is gone, not once its content is', staged(['a'], 'full'), staged(['a'], 'empty'), staged(['a'], 'none'), 600],
     ['650 ms after a sheet came in', staged(['a'], 'none'), staged(['a'], 'full'), undefined, 950],
+    ['650 ms after an action sheet came in that has no container of its own', staged(['a'], 'none'), staged(['a'], 'none', { ...SHEET_BUTTON, role: 'Sheet' }), undefined, 950],
+    ['650 ms after any change, and once frames stop for 150 ms, when no view has an id', settingsWith(PLAIN_WINDOW), settingsWith(PLAIN_WINDOW, SHEET_BUTTON), undefined, 1_000],
   ])('taps on an iOS simulator %s', async (_name, before, during, after, expected) => {
     const h = harness({ transition: 2_000 });
     h.fake.respond('snapshot', () => before);
@@ -720,10 +724,16 @@ describe('deterministic actions', () => {
   });
 
   it.each([
-    ['holds a tap in a dialog that came in after the transition until 650 ms after it was read', 'Sheet', 650],
-    ['taps at once on other content that came in after the transition', 'Other', 0],
-  ] as const)('%s', async (_name, container, expected) => {
+    ['holds a tap in a dialog that came in after the transition until 650 ms after it was read', 'Sheet', SETTINGS_SNAPSHOT, 650],
+    ['holds a tap in a dialog that came in after the transition in a window that was there before', 'Sheet', staged(['a'], 'none'), 650],
+    ['taps at once on other content that came in after the transition', 'Other', SETTINGS_SNAPSHOT, 0],
+  ] as const)('%s', async (_name, container, before, expected) => {
     const h = harness({ transition: 120 });
+    h.fake.respond('snapshot', () => before);
+    h.fake.respond('settle', async ({ quietMs }) => {
+      await sleep(quietMs);
+      return { settled: true, waitedMs: quietMs, frames: 0 };
+    });
     await openHandle(h);
     await sleep(150);
     await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
@@ -732,8 +742,8 @@ describe('deterministic actions', () => {
     await sleep(100);
     const rect = { x: 60, y: 520, width: 140, height: 48 };
     h.fake.respond('snapshot', () => ({
-      ...SETTINGS_SNAPSHOT,
-      nodes: [...SETTINGS_NODES, { depth: 1, role: container, label: 'Save Password?', rect: { x: 40, y: 320, width: 320, height: 260 } }, { depth: 2, role: 'button', label: 'Not Now', rect }],
+      ...before,
+      nodes: [...before.nodes, { depth: 2, role: container, label: 'Save Password?', rect: { x: 40, y: 320, width: 320, height: 260 } }, { depth: 3, role: 'button', label: 'Not Now', rect }],
     }));
     const readAt = Date.now();
     const notNow = await observed(h, 'Not Now');

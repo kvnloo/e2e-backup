@@ -415,38 +415,103 @@ fn a_lost_locale_write_reply_still_restores_all_languages_on_close() {
     assert_eq!(*languages.lock().unwrap(), "en-US,pl-PL");
 }
 
+/// What a phone's radios are, and what its Wi-Fi does by itself.
+#[derive(Default)]
+struct Radios {
+    airplane: AtomicBool,
+    wifi_off: AtomicBool,
+    /// Wi-Fi is on in airplane mode, since the user once turned it on there.
+    keeps_wifi: bool,
+    /// How many times Wi-Fi still says that it is on after airplane mode came on.
+    lags: AtomicUsize,
+    /// What Wi-Fi answers in place of its status.
+    broken: Option<&'static str>,
+}
+
+fn radios(state: Radios) -> (Arc<Radios>, FakeAdb, AndroidSession) {
+    let state = Arc::new(state);
+    let radios = state.clone();
+    let (adb, session) = printing(move |command| {
+        let is = |flag: &AtomicBool| flag.load(Ordering::SeqCst);
+        Some(match command {
+            "connectivity airplane-mode enable" => {
+                radios.airplane.store(true, Ordering::SeqCst);
+                ""
+            }
+            "connectivity airplane-mode disable" => {
+                radios.airplane.store(false, Ordering::SeqCst);
+                ""
+            }
+            "settings get global airplane_mode_on" => ["0", "1"][usize::from(is(&radios.airplane))],
+            "wifi set-wifi-enabled enabled" => {
+                radios.wifi_off.store(false, Ordering::SeqCst);
+                ""
+            }
+            "wifi set-wifi-enabled disabled" => {
+                radios.wifi_off.store(true, Ordering::SeqCst);
+                ""
+            }
+            "wifi status" if radios.broken.is_some() => radios.broken?,
+            "wifi status" => {
+                let follows = is(&radios.airplane)
+                    && !radios.keeps_wifi
+                    && radios.lags.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1)).is_err();
+                if follows || is(&radios.wifi_off) { "Wifi is disabled" } else { "Wifi is enabled" }
+            }
+            _ => return None,
+        })
+    });
+    (state, adb, session)
+}
+
+fn wifi_switches(adb: &FakeAdb) -> Vec<String> {
+    commands(adb).into_iter().filter_map(|command| Some(command.strip_prefix("wifi set-wifi-enabled ")?.to_owned())).collect()
+}
+
 #[test]
-fn enabling_airplane_mode_clears_wifi_apm_override_and_turns_wifi_off() {
-    let wifi_enabled = Arc::new(AtomicBool::new(true));
-    let wifi = wifi_enabled.clone();
-    let (adb, mut session) = phone(
-        move |asked, stream| {
-            let Some(command) = words(asked) else { return false };
-            let reply = match command.as_str() {
-                "settings get global airplane_mode_on" => "1",
-                "wifi set-wifi-enabled disabled" => {
-                    wifi.store(false, Ordering::SeqCst);
-                    ""
-                }
-                "wifi status" => {
-                    if wifi.load(Ordering::SeqCst) {
-                        "Wifi is enabled"
-                    } else {
-                        "Wifi is disabled"
-                    }
-                }
-                _ => return false,
-            };
-            stream.write_all(reply.as_bytes()).is_ok()
-        },
-        |_, _| Vec::new(),
-    );
-    session.set_airplane_mode(true, &call(5000)).unwrap();
-    let ran = commands(&adb);
-    assert!(ran.iter().any(|cmd| cmd == "settings put secure wifi_apm_state 0"));
-    assert!(ran.iter().any(|cmd| cmd == "connectivity airplane-mode enable"));
-    assert!(ran.iter().any(|cmd| cmd == "wifi set-wifi-enabled disabled"));
-    assert!(!wifi_enabled.load(Ordering::SeqCst));
+fn airplane_mode_leaves_wifi_to_android_when_it_follows_a_moment_later() {
+    let (_, adb, mut session) = radios(Radios { lags: AtomicUsize::new(1), ..Default::default() });
+    session.set_airplane_mode(true, &call(20_000)).unwrap();
+    session.set_airplane_mode(false, &call(20_000)).unwrap();
+    drop(session);
+    assert!(commands(&adb).contains(&"settings put secure wifi_apm_state 0".into()));
+    assert_eq!(wifi_switches(&adb), Vec::<String>::new());
+}
+
+#[test]
+fn wifi_that_airplane_mode_left_on_is_cut_and_comes_back_afterwards() {
+    let kept = || radios(Radios { keeps_wifi: true, ..Default::default() });
+    let (state, adb, mut session) = kept();
+    session.set_airplane_mode(true, &call(20_000)).unwrap();
+    assert!(state.wifi_off.load(Ordering::SeqCst));
+    session.set_airplane_mode(false, &call(20_000)).unwrap();
+    drop(session);
+    assert_eq!(wifi_switches(&adb), ["disabled", "enabled"]);
+
+    // A session that ends in airplane mode does not leave it off either.
+    let (_, adb, mut session) = kept();
+    session.set_airplane_mode(true, &call(20_000)).unwrap();
+    drop(session);
+    assert_eq!(wifi_switches(&adb), ["disabled", "enabled"]);
+
+    // The test's own choice stands.
+    let (state, _adb, mut session) = kept();
+    session.set_airplane_mode(true, &call(20_000)).unwrap();
+    session.set_wifi(false, &call(20_000)).unwrap();
+    session.set_airplane_mode(false, &call(20_000)).unwrap();
+    drop(session);
+    assert!(state.wifi_off.load(Ordering::SeqCst));
+}
+
+#[test]
+fn airplane_mode_fails_as_delivered_when_wifi_does_not_say_whether_it_is_off() {
+    for broken in ["", "Exception occurred while executing 'status'"] {
+        let (state, adb, mut session) = radios(Radios { broken: Some(broken), ..Default::default() });
+        let failure = session.set_airplane_mode(true, &call(20_000)).unwrap_err();
+        assert_eq!((failure.code, failure.delivered), (DriverErrorCode::EngineFailure, true));
+        assert!(state.airplane.load(Ordering::SeqCst));
+        assert_eq!(wifi_switches(&adb), Vec::<String>::new());
+    }
 }
 
 fn video(name: &str, show_touches: bool) -> VideoStartParams {

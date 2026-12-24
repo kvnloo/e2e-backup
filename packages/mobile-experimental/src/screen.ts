@@ -55,6 +55,8 @@ export function readScreen(capture: Capture, mintId: () => string): Screen {
 
 const KEYBOARD_WINDOWS: ReadonlySet<string | undefined> = new Set(['UITextEffectsWindow', 'UIRemoteKeyboardWindow']);
 
+const DIALOGS: ReadonlySet<string> = new Set(['Sheet', 'Dialog']);
+
 const CONTROLLER_HOLDER = 'UIViewControllerWrapperView';
 
 export interface Stage {
@@ -69,6 +71,7 @@ function stageOf({ nodes, unit }: RawSnapshot): Stage | undefined {
   const controllers: string[] = [];
   const windows: string[] = [];
   const open: { readonly depth: number; readonly holdsControllers: boolean; children: number }[] = [];
+  let identified = false;
   let presented = false;
   let changing = false;
   for (const { depth, role, subrole, windowId } of nodes) {
@@ -76,6 +79,8 @@ function stageOf({ nodes, unit }: RawSnapshot): Stage | undefined {
     const parent = open.at(-1);
     const isFirst = (parent?.children ?? 0) === 0;
     if (parent !== undefined) parent.children += 1;
+    identified ||= windowId !== undefined;
+    presented ||= DIALOGS.has(role);
     if (windowId !== undefined && parent?.holdsControllers === true) {
       controllers.push(windowId);
       changing ||= !isFirst;
@@ -90,7 +95,7 @@ function stageOf({ nodes, unit }: RawSnapshot): Stage | undefined {
     }
     open.push({ depth, holdsControllers: subrole === CONTROLLER_HOLDER, children: 0 });
   }
-  return controllers.length + windows.length === 0 ? undefined : { controllers: controllers.join(' '), windows: windows.join(' '), presented, changing };
+  return identified ? { controllers: controllers.join(' '), windows: windows.join(' '), presented, changing } : undefined;
 }
 
 function keyboardTop({ height }: ViewportSize, ...bands: readonly (Rect | undefined)[]): number | undefined {

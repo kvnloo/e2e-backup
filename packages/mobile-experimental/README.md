@@ -67,11 +67,15 @@ mobile({
 
 A session disconnects the simulator's hardware keyboard. To type in that
 simulator yourself afterwards, turn on I/O > Keyboard > Connect Hardware
-Keyboard in the Simulator menu. On iOS 26, text with capitals or symbols such as
-`@` needs that keyboard, as does replacing what a field holds, so the software
-keyboard leaves and comes back during such a fill, which takes about a second.
+Keyboard in the Simulator menu.
 
-### What a session changes on a simulator
+iOS 26 and earlier ignore Shift without that keyboard. A fill needs Shift for
+capitals, for symbols such as `@`, and to replace what a field holds. The engine
+attaches the keyboard for such a fill, so the software keyboard leaves and comes
+back, which takes about a second. If the app moves the focus meanwhile, the fill
+fails and types nothing.
+
+### Settings a session leaves on a simulator
 
 A session turns on two accessibility settings, `ApplicationAccessibilityEnabled`
 and `AutomationEnabled` in `com.apple.Accessibility`, and leaves them on. Xcode's
@@ -79,8 +83,11 @@ own UI tests set the second one too. Without it, the switches in Apple's Setting
 have no name and no state. An app that was open before picks it up when it starts
 again.
 
+### Swipes on a simulator
+
 A swipe of 800 ms, the default for scrolling, takes 400 ms on a simulator. It
-ends just as slowly, so the content stops where it would have.
+ends just as slowly, so the content stops where it would have. This is timing
+only and changes no setting.
 
 ## Move from `@e2e-dev/mobile`
 

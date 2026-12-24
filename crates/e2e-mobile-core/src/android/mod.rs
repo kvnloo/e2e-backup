@@ -163,6 +163,8 @@ struct AndroidSession {
     stand_in: StandIn,
     /// Location was turned on for a place that never was, and has to go off again.
     location_was_off: bool,
+    /// Wi-Fi was turned off for airplane mode, which Android would leave off afterwards.
+    airplane_disabled_wifi: bool,
     /// Original device language list armed before dispatch so a lost write reply still rolls back.
     locale_to_restore: Option<String>,
 }
@@ -198,6 +200,7 @@ impl AndroidSession {
             touches: Touches::default(),
             stand_in: StandIn::default(),
             location_was_off: false,
+            airplane_disabled_wifi: false,
             locale_to_restore: None,
         })
     }
@@ -257,6 +260,7 @@ impl AndroidSession {
         let _ = self.restore_locale(&cleaning(call));
         let _ = self.stop_standing_in(&cleaning(call));
         let _ = self.give_back_location(&cleaning(call));
+        let _ = self.give_back_wifi(&cleaning(call));
     }
 }
 
@@ -429,7 +433,10 @@ impl MobileSession for AndroidSession {
     }
 
     fn set_wifi(&mut self, enabled: bool, call: &Call) -> Outcome<()> {
-        self.changing(|session| session.switch_wifi(enabled, call))
+        self.changing(|session| session.switch_wifi(enabled, call))?;
+        // The caller's choice stands from here on.
+        self.airplane_disabled_wifi = false;
+        Ok(())
     }
 
     fn set_airplane_mode(&mut self, enabled: bool, call: &Call) -> Outcome<()> {

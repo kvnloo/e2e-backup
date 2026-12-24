@@ -677,12 +677,13 @@ fn compare(now: &str, old: &str, text: &str) -> Typed {
     if now.is_empty() || now == text {
         return Typed::Whole;
     }
-    if now == old || now.strip_prefix(text).is_some_and(|rest| old.ends_with(rest)) {
+    if now.strip_prefix(text).is_some_and(|rest| old.ends_with(rest)) {
         return Typed::KeptOld;
     }
     match kept(now, old, text) {
         Kept::Whole => Typed::Whole,
         Kept::Unsure => Typed::Unsure(now.to_owned()),
+        Kept::Old => Typed::KeptOld,
         Kept::Start(_) => Typed::Start(now.to_owned()),
         Kept::Part => Typed::LostKeys,
     }

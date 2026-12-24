@@ -182,7 +182,7 @@ impl Element {
         matches!(self.kind, TEXT_FIELD | SECURE_TEXT_FIELD | TEXT_VIEW | SEARCH_FIELD)
     }
 
-    fn is_secure(&self) -> bool {
+    pub fn is_secure(&self) -> bool {
         self.kind == SECURE_TEXT_FIELD || self.has(trait_bit::SECURE)
     }
 

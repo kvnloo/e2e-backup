@@ -575,18 +575,13 @@ impl Device {
     /// own screens, such as the switches in Settings, have rows with no name and no state.
     pub fn keep_accessible(&self, call: &Call) -> Outcome<()> {
         const DOMAIN: &str = "com.apple.Accessibility";
-        const ACCESSIBLE: &str = "ApplicationAccessibilityEnabled";
-        const AUTOMATED: &str = "AutomationEnabled";
-        let set = self.switches(DOMAIN, &[ACCESSIBLE, AUTOMATED]);
-        for (key, is_off) in [(ACCESSIBLE, set[0] == Some(false)), (AUTOMATED, set[1] != Some(true))] {
-            if is_off {
-                self.run_tool(DEFAULTS, &["write", DOMAIN, key, "-bool", "YES"], call)?;
-            }
+        for key in accessibility_to_turn_on(&self.switches(DOMAIN, &[ACCESSIBLE, AUTOMATED])) {
+            self.run_tool(DEFAULTS, &["write", DOMAIN, key, "-bool", "YES"], call)?;
         }
         Ok(())
     }
 
-    /// The switches of a domain as its file has them, or `None` for one that was never set.
+    /// The switches of a domain as its file has them, or `None` for one that was never set. Empty when the read failed.
     fn switches(&self, domain: &str, keys: &[&str]) -> Vec<Option<bool>> {
         guarded(|| {
             let url = file_url(&format!("{}/Library/Preferences/{domain}.plist", string_of(self.object(), sel!(dataPath)).unwrap_or_default()));
@@ -601,6 +596,15 @@ impl Device {
         let port = self.lookup("PurpleWorkspacePort")?;
         super::hid::send_mach(&mut rotation_message(port.name(), to), ROTATION_SIZE)
     }
+}
+
+const ACCESSIBLE: &str = "ApplicationAccessibilityEnabled";
+const AUTOMATED: &str = "AutomationEnabled";
+
+/// Which of the two to turn on, by how `ACCESSIBLE` and `AUTOMATED` are set. The first is on unless something turned it off.
+fn accessibility_to_turn_on(set: &[Option<bool>]) -> impl Iterator<Item = &'static str> {
+    let is = |at: usize| set.get(at).copied().flatten();
+    [(ACCESSIBLE, is(0) == Some(false)), (AUTOMATED, is(1) != Some(true))].into_iter().filter_map(|(key, is_off)| is_off.then_some(key))
 }
 
 const ROTATION_SIZE: u32 = 0x6c;
@@ -868,6 +872,14 @@ pub fn new_uuid() -> Id {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accessibility_that_could_not_be_read_is_turned_on_where_it_is_off_by_default() {
+        let on = |set: &[Option<bool>]| accessibility_to_turn_on(set).collect::<Vec<_>>();
+        assert_eq!(on(&[]), [AUTOMATED], "the read failed");
+        assert_eq!((on(&[None, None]), on(&[Some(false), Some(false)])), (vec![AUTOMATED], vec![ACCESSIBLE, AUTOMATED]));
+        assert!(on(&[Some(true), Some(true)]).is_empty());
+    }
 
     #[test]
     fn a_locale_tag_splits_into_a_language_and_a_region() {

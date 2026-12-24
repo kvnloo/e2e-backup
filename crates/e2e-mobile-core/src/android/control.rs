@@ -19,6 +19,10 @@ const TAKES_EFFECT: Duration = Duration::from_secs(3);
 /// up sooner fails a call whose change is still on its way.
 const SHOWS: Duration = Duration::from_secs(20);
 
+/// How long Android may take to turn Wi-Fi off by itself after airplane mode came on. It tells the Wi-Fi service only after
+/// the setting shows.
+const WIFI_FOLLOWS: Duration = Duration::from_millis(1500);
+
 const FOLDS: Duration = Duration::from_secs(15);
 
 /// `Intent.FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_RESET_TASK_IF_NEEDED`, with which a launcher brings a running app back.
@@ -349,8 +353,16 @@ impl AndroidSession {
             return if output.code == 0 { Ok(()) } else { Err(said(call, "Android did not switch Wi-Fi", &output.text())) };
         }
         self.silent(&["wifi", "set-wifi-enabled", if enabled { "enabled" } else { "disabled" }], call)?;
-        let wanted = if enabled { "Wifi is enabled" } else { "Wifi is disabled" };
-        self.confirm("Wi-Fi", call, |session| Ok(session.device.ask(&["wifi", "status"], call)?.contains(wanted)))
+        self.confirm("Wi-Fi", call, |session| Ok(session.wifi_is_enabled(call)? == enabled))
+    }
+
+    fn wifi_is_enabled(&mut self, call: &Call) -> Outcome<bool> {
+        let status = self.device.ask(&["wifi", "status"], call)?;
+        match (status.contains("Wifi is enabled"), status.contains("Wifi is disabled")) {
+            (true, false) => Ok(true),
+            (false, true) => Ok(false),
+            _ => Err(said(call, "Android did not say whether Wi-Fi is on", &status)),
+        }
     }
 
     pub(super) fn switch_airplane_mode(&mut self, enabled: bool, call: &Call) -> Outcome<()> {
@@ -365,11 +377,26 @@ impl AndroidSession {
         self.silent(&["connectivity", "airplane-mode", if enabled { "enable" } else { "disable" }], call)?;
         let wanted = if enabled { "1" } else { "0" };
         self.confirm("airplane mode", call, |session| Ok(session.device.ask(&["settings", "get", "global", "airplane_mode_on"], call)? == wanted))?;
-        if enabled {
-            let _ = self.device.cmd(&["settings", "put", "secure", "wifi_apm_state", "0"], call);
-            if self.device.ask(&["wifi", "status"], call).is_ok_and(|status| status.contains("Wifi is enabled")) {
-                self.switch_wifi(false, call).map_err(DriverFailure::delivered)?;
-            }
+        let followed = if enabled { self.cut_wifi(call) } else { self.give_back_wifi(call) };
+        followed.map_err(DriverFailure::delivered)
+    }
+
+    /// Makes sure that Wi-Fi is off in airplane mode. Android turns it on again afterwards only when it turned it off itself,
+    /// so this does it only when Android does not.
+    fn cut_wifi(&mut self, call: &Call) -> Outcome<()> {
+        if self.until(WIFI_FOLLOWS, call, |session| Ok(!session.wifi_is_enabled(call)?))? {
+            return Ok(());
+        }
+        // Before the switch, whose answer may get lost.
+        self.airplane_disabled_wifi = true;
+        self.switch_wifi(false, call)
+    }
+
+    /// Turns Wi-Fi on again when airplane mode did not turn it off by itself.
+    pub(super) fn give_back_wifi(&mut self, call: &Call) -> Outcome<()> {
+        if self.airplane_disabled_wifi {
+            self.switch_wifi(true, call)?;
+            self.airplane_disabled_wifi = false;
         }
         Ok(())
     }

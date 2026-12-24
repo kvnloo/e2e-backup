@@ -2,7 +2,8 @@
 
 use super::ax::{Accessibility, App};
 use super::device::{Build, Device, Family, LinkPrompt, LocaleSetting, Simulators, bundle_info, bundle_of_process, is_running, privacy_services, process_name};
-use super::hid::{self, Ending, Hid, us_key};
+use super::field::{Keyboard, POLL, Target, check_typeable, focused, needs_paste, needs_shift};
+use super::hid::{self, Ending, Hid};
 use super::pasteboard::Pasteboard;
 use super::screen::Screen;
 use super::tree::{self, Element};
@@ -12,7 +13,6 @@ use crate::call::{Call, CancelToken};
 use crate::driver::{Claim, MobileSession, OpenedSession};
 use crate::settle::{self, BoundsTracker, Placement, Seen};
 use crate::types::*;
-use crate::typing::{Kept, incomplete, kept};
 use std::cmp::Ordering;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -20,9 +20,6 @@ use std::time::{Duration, Instant};
 
 const LOCK_STATE: &str = "com.apple.springboard.lockstate";
 const SCREEN_OFF: &str = "com.apple.springboard.hasBlankedScreen";
-
-/// Between two looks at something that changes in its own time.
-const POLL: Duration = Duration::from_millis(40);
 
 /// A screen nothing was drawn on for this long has nothing in motion.
 const AT_REST: Duration = Duration::from_millis(100);
@@ -49,9 +46,6 @@ const GONE: Duration = Duration::from_secs(1);
 
 /// How long an app that just started may leave its first tree unanswered.
 const FIRST_ANSWER: Duration = Duration::from_secs(8);
-
-/// Text this long is pasted, since a field takes about 8 ms for each key.
-const PASTE_FROM: usize = 300;
 
 const DEFAULT_QUALITY: u8 = 80;
 
@@ -359,20 +353,6 @@ impl State {
         Ok(ScreenshotResult { data, width: frame.width as u32, height: frame.height as u32, scale: self.scale, format: params.format })
     }
 
-    /// Looks until `done`, or for `limit`, and answers which of them ended it.
-    fn until(&mut self, limit: Duration, call: &Call, mut done: impl FnMut(&mut Self, &Call) -> Outcome<bool>) -> Outcome<bool> {
-        let started = Instant::now();
-        loop {
-            if done(self, call)? {
-                return Ok(true);
-            }
-            if started.elapsed() >= limit {
-                return Ok(false);
-            }
-            call.wait(POLL)?;
-        }
-    }
-
     // Touching.
 
     /// Finds where a touch goes. With a target it waits until the element is there and holds still; UIKit reports where a
@@ -485,152 +465,25 @@ impl State {
             Some(look) => look,
             None => self.look(None, call)?,
         };
-        let (field, named, newly) = self.focus(&look, aim.seen, aim.upright, call)?;
-        // A field that is not known to be empty gets all it holds selected, which takes Shift too.
-        let shifts = needs_shift(&text) || field.as_ref().is_none_or(Element::is_filled);
-        self.with_shift(shifts, call, |state| state.fill_focused(&text, params, field, named, newly, call))
-    }
-
-    fn fill_focused(&mut self, text: &str, params: &FillParams, field: Option<Element>, named: Option<Naming>, newly: bool, call: &Call) -> Outcome<()> {
-        let pastes = needs_paste(text, params);
-        if field.as_ref().is_none_or(Element::is_filled) {
-            self.hid.select_all(call)?;
-            if text.is_empty() || pastes || field.as_ref().is_none_or(|field| field.kind == tree::kind::SECURE_TEXT_FIELD) {
-                self.clear(call)?;
-            }
-        }
-        if pastes {
-            return self.paste(text, call);
-        }
-        let pace = ms(params.key_delay_ms.unwrap_or(0));
-        // While the keyboard slides in, the app is busy, and one that sets the field's text on each key, as React Native
-        // does, can lose some.
-        let busy_until = Instant::now() + if newly { Duration::from_millis(600) } else { Duration::ZERO };
-        let mut keys = text.chars().peekable();
-        while keys.peek().is_some() && Instant::now() < busy_until {
-            self.hid.type_keys(keys.by_ref().take(4), pace.max(BUSY_PACE), call)?;
-        }
-        self.hid.type_keys(keys, pace, call)?;
-        let Some(named) = named.filter(|_| !text.is_empty()) else { return Ok(()) };
-        let mut old = field.as_ref().filter(|field| field.is_filled()).map(|field| field.value.clone()).unwrap_or_default();
-        let mut unsure = None;
-        let mut slowly = false;
-        loop {
-            match self.wait_for_text(text, &old, &named, call)? {
-                Typed::Whole => return Ok(()),
-                // The app shows the same again, though Shift surely counted, so that is the form it gives the text.
-                Typed::Unsure(now) if unsure.as_ref() == Some(&now) => return Ok(()),
-                Typed::Unsure(now) if unsure.is_none() => {
-                    unsure = Some(now);
-                    slowly = true;
-                    self.with_hardware_keyboard(call, |state| {
-                        state.hid.select_all(call)?;
-                        state.hid.type_keys(text.chars(), pace.max(SLOW_PACE), call)?;
-                        call.wait(READ)
-                    })?;
-                    continue;
-                }
-                Typed::Start(rest) => {
-                    let mut rest = rest.chars();
-                    if !self.takes_more(rest.by_ref().take(1), &named, pace, call)? {
-                        return Ok(());
-                    }
-                    // It had room for more, so it lost keys. A password does not tell which.
-                    if named.kind != tree::kind::SECURE_TEXT_FIELD {
-                        self.hid.type_keys(rest, pace.max(SLOW_PACE), call)?;
-                        return if self.wait_for_text(text, "", &named, call)? == Typed::Whole { Ok(()) } else { Err(incomplete(call.label())) };
-                    }
-                }
-                Typed::Garbled | Typed::Nothing | Typed::Unsure(_) => {}
-            }
-            if std::mem::replace(&mut slowly, true) {
-                return Err(incomplete(call.label()));
-            }
-            old.clear();
-            self.with_shift(true, call, |state| {
-                state.hid.select_all(call)?;
-                state.clear(call)?;
-                state.hid.type_keys(text.chars(), pace.max(SLOW_PACE), call)
-            })?;
-        }
-    }
-
-    /// Runs `work`, whose keys need Shift if `shifts` says so, with what the system takes for Shift to count.
-    fn with_shift<T>(&mut self, shifts: bool, call: &Call, work: impl FnOnce(&mut Self) -> Outcome<T>) -> Outcome<T> {
-        if !shifts || !self.drops_shift || self.attached {
-            return work(self);
-        }
-        self.with_hardware_keyboard(call, |state| {
-            let done = work(state)?;
-            call.wait(READ)?;
-            Ok(done)
-        })
-    }
-
-    /// Runs `work` with a hardware keyboard attached. The software one is hidden meanwhile, and iOS brings it back about a
-    /// second after the other left. This waits for that, since it would cover what the next touch is aimed at.
-    fn with_hardware_keyboard<T>(&mut self, call: &Call, work: impl FnOnce(&mut Self) -> Outcome<T>) -> Outcome<T> {
-        if self.attached {
-            return work(self);
-        }
-        let mut focus = false;
-        // It may still be on its way in for a field that just got the focus.
-        let shown = self.until(Duration::from_millis(300), call, |state, call| {
-            let look = state.look(None, call)?;
-            focus = focused(&look.list).is_some();
-            Ok(look.shows_keyboard())
-        })?;
-        self.device.set_hardware_keyboard(true)?;
-        self.attached = true;
-        // The software keyboard leaves once the app knows about the other one, and takes its keys from then on.
-        let known = self.until(Duration::from_millis(600), call, |state, call| Ok(!state.look(None, call)?.shows_keyboard()));
-        let done = known.and_then(|_| work(self));
-        self.attached = false;
-        let detached = self.device.set_hardware_keyboard(false);
-        let done = done?;
-        detached?;
-        if shown {
-            self.until(Duration::from_secs(2), call, |state, call| {
-                let look = state.look(None, call)?;
-                Ok(look.shows_keyboard() || (focus && focused(&look.list).is_none()))
-            })?;
-        }
-        Ok(done)
-    }
-
-    /// Types one more character, and answers whether the field took it. One that is full does not, nor does one that lost
-    /// the focus.
-    fn takes_more(&mut self, next: impl Iterator<Item = char>, field: &Naming, pace: Duration, call: &Call) -> Outcome<bool> {
-        const FULL: Duration = Duration::from_millis(600);
-        let value = |state: &mut Self, call: &Call| Ok(field.find(&state.look(None, call)?.list).map(|field| field.value.clone()));
-        let before = value(self, call)?;
-        if before.is_none() {
-            return Ok(false);
-        }
-        self.hid.type_keys(next, pace, call)?;
-        let mut now = None;
-        let changed = self.until(FULL, call, |state, call| {
-            now = value(state, call)?;
-            Ok(now != before)
-        })?;
-        Ok(changed && now.is_some())
+        let (field, target, newly) = self.focus(&look, aim.seen, aim.upright, call)?;
+        self.fill_field(&text, params, field.as_ref(), &target, newly, call)
     }
 
     /// Taps the field at a point unless it has the focus, and answers it once it does, what tells it from other fields, and
     /// whether it needed the tap. `None` for a field that hides from accessibility, and shows only by its keyboard that it
     /// has the focus.
-    fn focus(&mut self, look: &Look, seen: Point, upright: Point, call: &Call) -> Outcome<(Option<Element>, Option<Naming>, bool)> {
+    fn focus(&mut self, look: &Look, seen: Point, upright: Point, call: &Call) -> Outcome<(Option<Element>, Target, bool)> {
         let is_here = |field: &Element| {
             let Rect { x, y, width, height } = field.frame;
             (x - 1.0..=x + width + 1.0).contains(&seen.x) && (y - 1.0..=y + height + 1.0).contains(&seen.y)
         };
         let earlier = focused(&look.list);
         if let Some(field) = earlier.filter(|field| is_here(field)) {
-            return Ok((Some(field.clone()), Naming::of_focused(&look.list), false));
+            return Ok((Some(field.clone()), Target::of_focused(&look.list), false));
         }
         let keyboard_was = look.shows_keyboard();
         self.hid.press(upright, TAP, call)?;
-        let (mut field, mut named, mut keyboard_is) = (None, None, false);
+        let (mut field, mut target, mut keyboard_is) = (None, Target::Hidden, false);
         self.until(Duration::from_secs(2), call, |state, call| {
             let look = state.look(None, call)?;
             keyboard_is = look.shows_keyboard();
@@ -639,80 +492,27 @@ impl State {
                 earlier.is_none_or(|earlier| (&field.identifier, &field.label, field.frame) != (&earlier.identifier, &earlier.label, earlier.frame))
             };
             field = focused(&look.list).filter(|field| is_here(field) || is_new(field)).cloned();
-            named = Naming::of_focused(&look.list);
+            if field.is_some() {
+                target = Target::of_focused(&look.list);
+            }
             Ok(field.is_some())
         })?;
         if field.is_none() && (keyboard_was || !keyboard_is) {
             return Err(DriverFailure::new(DriverErrorCode::ElementNotActionable, "a tap on the element did not focus a text field")
                 .with_hint("check that the element is an enabled text field"));
         }
-        let named = named.filter(|_| field.is_some());
-        Ok((field, named, true))
-    }
-
-    /// Deletes what is selected, and waits until the field is empty.
-    fn clear(&mut self, call: &Call) -> Outcome<()> {
-        self.hid.press_key(Key::Backspace, call)?;
-        let empty = |state: &mut Self, call: &Call| Ok(focused(&state.look(None, call)?.list).is_none_or(|field| !field.is_filled()));
-        if self.until(Duration::from_secs(1), call, empty)? { Ok(()) } else { Err(DriverFailure::engine("the field did not clear")) }
-    }
-
-    /// Waits until the field holds what was typed, or no longer changes.
-    fn wait_for_text(&mut self, text: &str, old: &str, named: &Naming, call: &Call) -> Outcome<Typed> {
-        const UNCHANGED: Duration = Duration::from_millis(300);
-        const EMPTY: Duration = Duration::from_millis(1000);
-        let mut last: Option<(String, Instant)> = None;
-        let mut typed = Typed::Garbled;
-        self.until(Duration::from_secs(5), call, |state, call| {
-            let look = state.look(None, call)?;
-            // The app moved on: it took the focus away, or gave it to the next field.
-            let Some(field) = named.find(&look.list) else {
-                typed = Typed::Whole;
-                return Ok(true);
-            };
-            typed = compare(text, old, field);
-            let since = match &last {
-                Some((value, since)) if *value == field.value => *since,
-                _ => Instant::now(),
-            };
-            last = Some((field.value.clone(), since));
-            Ok(typed == Typed::Whole || since.elapsed() >= if typed == Typed::Nothing { EMPTY } else { UNCHANGED })
-        })?;
-        if typed == Typed::Nothing { Err(DriverFailure::engine("the field did not take the text")) } else { Ok(typed) }
+        Ok((field, target, true))
     }
 
     fn type_text(&mut self, params: &TypeParams, call: &Call) -> Outcome<()> {
         let text = params.text.replace("\r\n", "\n");
         check_typeable(&text, params.sensitive)?;
         if needs_paste(&text, params) {
-            self.paste(&text, call)
+            self.paste(&text, None, call)
         } else {
             let pace = ms(params.key_delay_ms.unwrap_or(0)).max(BLIND_PACE);
-            self.with_shift(needs_shift(&text), call, |state| state.hid.type_keys(text.chars(), pace, call))
+            self.with_shift(needs_shift(&text), None, call, |state| state.hid.type_keys(text.chars(), pace, call))
         }
-    }
-
-    /// Pastes the text, and puts back what the clipboard held. Command+V works only while a hardware keyboard is attached.
-    fn paste(&mut self, text: &str, call: &Call) -> Outcome<()> {
-        let value = |look: Look| focused(&look.list).map(|field| field.value.clone());
-        let before = value(self.look(None, call)?);
-        let clipboard = self.pasteboard()?.read(call)?;
-        let pasted = self.write_clipboard(text, call).and_then(|()| {
-            self.with_hardware_keyboard(call, |state| {
-                state.hid.paste(call)?;
-                let read_by = Instant::now() + Duration::from_millis(400);
-                // The app reads the clipboard when it handles the keys, so it has to hold the text until then.
-                let landed = state.until(Duration::from_secs(2), call, |state, call| {
-                    let now = value(state.look(None, call)?);
-                    Ok(if now.is_some() { now != before } else { Instant::now() > read_by })
-                })?;
-                if landed { Ok(()) } else { Err(DriverFailure::engine("the field did not take the text")) }
-            })
-        });
-        // Also after a cancel, for which the call has no time left.
-        let after = Call::new(call.label(), Duration::from_secs(2), CancelToken::default());
-        let restored = self.write_clipboard(clipboard.as_deref().unwrap_or_default(), &after);
-        pasted.and(restored)
     }
 
     fn pasteboard(&mut self) -> Outcome<&Pasteboard> {
@@ -1103,85 +903,85 @@ impl State {
     }
 }
 
+impl Keyboard for State {
+    fn shown(&mut self, call: &Call) -> Outcome<Vec<Element>> {
+        Ok(self.look(None, call)?.list)
+    }
+
+    fn select_all(&mut self, call: &Call) -> Outcome<()> {
+        self.hid.select_all(call)
+    }
+
+    fn backspace(&mut self, call: &Call) -> Outcome<()> {
+        self.hid.press_key(Key::Backspace, call)
+    }
+
+    fn type_keys(&mut self, text: impl Iterator<Item = char>, pace: Duration, call: &Call) -> Outcome<()> {
+        self.hid.type_keys(text, pace, call)
+    }
+
+    fn drops_shift(&self) -> bool {
+        self.drops_shift && !self.attached
+    }
+
+    fn with_hardware_keyboard<T>(&mut self, call: &Call, work: impl FnOnce(&mut Self) -> Outcome<T>) -> Outcome<T> {
+        if self.attached {
+            return work(self);
+        }
+        let mut focus = false;
+        // It may still be on its way in for a field that just got the focus.
+        let shown = self.until(Duration::from_millis(300), call, |state, call| {
+            let look = state.look(None, call)?;
+            focus = focused(&look.list).is_some();
+            Ok(look.shows_keyboard())
+        })?;
+        self.device.set_hardware_keyboard(true)?;
+        self.attached = true;
+        // The software keyboard leaves once the app knows about the other one, and takes its keys from then on.
+        let known = self.until(Duration::from_millis(600), call, |state, call| Ok(!state.look(None, call)?.shows_keyboard()));
+        let done = known.and_then(|_| work(self));
+        self.attached = false;
+        let detached = self.device.set_hardware_keyboard(false);
+        let done = done?;
+        detached?;
+        if shown {
+            self.until(Duration::from_secs(2), call, |state, call| {
+                let look = state.look(None, call)?;
+                Ok(look.shows_keyboard() || (focus && focused(&look.list).is_none()))
+            })?;
+        }
+        Ok(done)
+    }
+
+    /// Command+V works only while a hardware keyboard is attached.
+    fn paste(&mut self, text: &str, target: Option<&Target>, call: &Call) -> Outcome<()> {
+        let value = |look: Look| focused(&look.list).map(|field| field.value.clone());
+        let before = value(self.look(None, call)?);
+        let clipboard = self.pasteboard()?.read(call)?;
+        let pasted = self.write_clipboard(text, call).and_then(|()| {
+            self.switched(target, call, |state| {
+                state.hid.paste(call)?;
+                let read_by = Instant::now() + Duration::from_millis(400);
+                // The app reads the clipboard when it handles the keys, so it has to hold the text until then.
+                let landed = state.until(Duration::from_secs(2), call, |state, call| {
+                    let now = value(state.look(None, call)?);
+                    Ok(if now.is_some() { now != before } else { Instant::now() > read_by })
+                })?;
+                if landed { Ok(()) } else { Err(DriverFailure::engine("the field did not take the text")) }
+            })
+        });
+        // Also after a cancel, for which the call has no time left.
+        let after = Call::new(call.label(), Duration::from_secs(2), CancelToken::default());
+        let restored = self.write_clipboard(clipboard.as_deref().unwrap_or_default(), &after);
+        pasted.and(restored)
+    }
+}
+
 /// How long the finger of a tap rests.
 const TAP: Duration = Duration::from_millis(30);
 
 /// Between two keys that nothing checks afterwards. Slow enough for an app that handles each on another thread.
 const BLIND_PACE: Duration = Duration::from_millis(16);
-
-/// Between two keys while an app brings up the keyboard. Right after a launch, a React Native app lost some at 8 ms.
-const BUSY_PACE: Duration = Duration::from_millis(12);
-
-/// Between two keys for an app that lost some.
-const SLOW_PACE: Duration = Duration::from_millis(40);
-
-/// How long an app may take to read the keys of a keyboard. The last ones are lost when it is gone before that.
-const READ: Duration = Duration::from_millis(100);
-
-/// What a field holds, next to what was typed into it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Typed {
-    /// All of it, or what the app made of it.
-    Whole,
-    /// The start of it, without this. Until it stops changing, that is all that has arrived so far.
-    Start(String),
-    /// Only some of it, or in another order.
-    Garbled,
-    /// This, which is either the form the app gives the text or what is left of it.
-    Unsure(String),
-    Nothing,
-}
-
-/// `old` is what the field held before.
-fn compare(text: &str, old: &str, field: &Element) -> Typed {
-    // A line break at the end may have sent the text off.
-    let expected = text.trim_end_matches('\n');
-    let sent = expected.len() < text.len();
-    if !field.is_filled() {
-        return if expected.is_empty() || sent { Typed::Whole } else { Typed::Nothing };
-    }
-    let value = field.value.trim_end_matches('\n');
-    if field.kind == tree::kind::SECURE_TEXT_FIELD {
-        let rest: String = expected.chars().skip(value.chars().count()).collect();
-        return if rest.is_empty() { Typed::Whole } else { Typed::Start(rest) };
-    }
-    match kept(value, old, expected) {
-        Kept::Whole => Typed::Whole,
-        Kept::Unsure => Typed::Unsure(value.to_owned()),
-        Kept::Start(rest) => Typed::Start(rest.to_owned()),
-        Kept::Part => Typed::Garbled,
-    }
-}
-
-/// What a field is called, which it keeps while it moves and its text changes.
-#[derive(Debug, PartialEq)]
-struct Naming {
-    kind: u16,
-    identifier: String,
-    label: String,
-    placeholder: String,
-    /// Its place among the fields that are called the same.
-    position: usize,
-}
-
-impl Naming {
-    fn of_focused(elements: &[Element]) -> Option<Self> {
-        let at = elements.iter().position(|element| element.is_field() && element.is_focused())?;
-        let name = |element: &Element| (element.kind, element.identifier.clone(), element.label.clone(), element.placeholder.clone());
-        let (kind, identifier, label, placeholder) = name(&elements[at]);
-        let position = elements[..at].iter().filter(|element| name(element) == name(&elements[at])).count();
-        Some(Self { kind, identifier, label, placeholder, position })
-    }
-
-    /// The field on a later screen, and `None` once another one has the focus, or none.
-    fn find<'a>(&self, elements: &'a [Element]) -> Option<&'a Element> {
-        focused(elements).filter(|_| Self::of_focused(elements).as_ref() == Some(self))
-    }
-}
-
-fn focused(elements: &[Element]) -> Option<&Element> {
-    elements.iter().find(|element| element.is_field() && element.is_focused())
-}
 
 /// From this long on a swipe is a step through a list, not a fling. A list that coasts goes further than the step, and a
 /// row can go past between two of them.
@@ -1208,10 +1008,6 @@ fn drops_shift(os_version: &str) -> bool {
     os_version.split('.').next().and_then(|major| major.parse::<u32>().ok()).is_some_and(|major| major < 27)
 }
 
-fn needs_shift(text: &str) -> bool {
-    text.chars().filter_map(us_key).any(|(_, shifted)| shifted)
-}
-
 /// Whether the process is the one that draws the home screen.
 fn is_home(pid: i32) -> bool {
     process_name(pid).is_some_and(|name| matches!(name.as_str(), "SpringBoard" | "PineBoard" | "HeadBoard"))
@@ -1229,45 +1025,6 @@ fn facing_one_way<T>(call: &Call, facing: impl Fn() -> Orientation, mut read: im
         }
         call.wait(POLL)?;
     }
-}
-
-/// The keys go to whoever has the focus, so what cannot be typed is refused before anything is touched.
-fn check_typeable(text: &str, sensitive: bool) -> Outcome<()> {
-    if sensitive && text.chars().any(|char| us_key(char).is_none()) {
-        return Err(DriverFailure::unsupported("a sensitive text can hold only what a US keyboard types, since other characters go through the clipboard"));
-    }
-    Ok(())
-}
-
-trait Text {
-    fn is_sensitive(&self) -> bool;
-    fn delay(&self) -> Option<u32>;
-}
-
-impl Text for FillParams {
-    fn is_sensitive(&self) -> bool {
-        self.sensitive
-    }
-
-    fn delay(&self) -> Option<u32> {
-        self.key_delay_ms
-    }
-}
-
-impl Text for TypeParams {
-    fn is_sensitive(&self) -> bool {
-        self.sensitive
-    }
-
-    fn delay(&self) -> Option<u32> {
-        self.key_delay_ms
-    }
-}
-
-fn needs_paste(text: &str, params: &impl Text) -> bool {
-    let mut length = 0;
-    let typeable = text.chars().inspect(|_| length += 1).all(|char| us_key(char).is_some());
-    !params.is_sensitive() && (!typeable || (params.delay().is_none() && length >= PASTE_FROM))
 }
 
 macro_rules! read {
@@ -1552,24 +1309,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_secret_never_goes_through_the_clipboard() {
-        let typed = |text: &str, sensitive| TypeParams { text: text.into(), sensitive, key_delay_ms: None };
-        let long = "a".repeat(PASTE_FROM);
-        for (text, sensitive, pastes) in [("abc", false, false), ("zażółć", false, true), (&long, false, true), (&long, true, false)] {
-            assert_eq!(needs_paste(text, &typed(text, sensitive)), pastes, "{} characters", text.len());
-        }
-        // One key at a time was asked for.
-        assert!(!needs_paste(&long, &TypeParams { key_delay_ms: Some(20), ..typed(&long, false) }));
-        let refused = check_typeable("hasło-ż", true).expect_err("it has characters no key types");
-        assert_eq!(refused.code, DriverErrorCode::UnsupportedCapability);
-        assert!(!refused.message.contains("has\u{142}o"));
-        assert!(check_typeable("hasło-ż", false).is_ok());
-    }
-
-    #[test]
     fn shift_needs_a_hardware_keyboard_before_ios_27() {
         assert_eq!(["18.6", "26.2", "26.5.1", "27.0", "28"].map(drops_shift), [true, true, true, false, false]);
-        assert_eq!(["jane.doe/1", "Jane", "a@b", "zażółć"].map(needs_shift), [false, true, true, false]);
     }
 
     #[test]
@@ -1590,45 +1331,5 @@ mod tests {
         );
         assert_eq!(found, Ok((Portrait, Point { x: 200.0, y: 300.0 })));
         assert_eq!(read, [LandscapeRight, LandscapeRight, Portrait]);
-    }
-
-    #[test]
-    fn a_field_is_told_from_the_one_the_app_moves_on_to() {
-        const EDITING: u64 = 1 << 21;
-        let screen = |focused: usize, top: f64| -> Vec<Element> {
-            let digit = |at: usize| Element {
-                kind: tree::kind::TEXT_FIELD,
-                traits: if at == focused { EDITING } else { 0 },
-                frame: Rect { x: 60.0 * at as f64, y: top, width: 50.0, height: 50.0 },
-                value: (at + 1).to_string(),
-                ..Default::default()
-            };
-            (0..3).map(digit).collect()
-        };
-        let named = Naming::of_focused(&screen(1, 400.0)).expect("a field has the focus");
-        assert_eq!(named.find(&screen(1, 200.0)).map(|field| field.value.as_str()), Some("2"), "the keyboard moved it up");
-        assert_eq!((named.find(&screen(2, 200.0)), named.find(&screen(9, 200.0))), (None, None));
-    }
-
-    #[test]
-    fn only_text_that_lost_characters_is_typed_again() {
-        let field = |kind, value: &str| Element { kind, value: value.into(), placeholder: "Name".into(), ..Default::default() };
-        let read = |text: &str, value: &str| compare(text, "", &field(tree::kind::TEXT_FIELD, value));
-        assert_eq!(read("q -- 42", "q -- 42"), Typed::Whole);
-        assert_eq!(read("q -- 42", "q -- 2"), Typed::Garbled);
-        assert_eq!(read("q -- 42", "q --42 "), Typed::Garbled);
-        assert_eq!((read("q", ""), read("q", "Name")), (Typed::Nothing, Typed::Nothing));
-        // What the app formats or changes, and what it sent off.
-        assert_eq!(read("5551234", "555-1234"), Typed::Whole);
-        assert_eq!(read("ab1", "AB1"), Typed::Whole);
-        assert_eq!(read("hello\n", ""), Typed::Whole);
-        assert_eq!(
-            (read("Ada", "ada"), compare("Ada", "Bob", &field(tree::kind::TEXT_FIELD, "Bob"))),
-            (Typed::Unsure("ada".into()), Typed::Unsure("Bob".into()))
-        );
-        // A field that is full, unless keys are still on their way.
-        assert_eq!(read("123456", "1234"), Typed::Start("56".into()));
-        let secret = |value: &str| compare("1234", "", &field(tree::kind::SECURE_TEXT_FIELD, value));
-        assert_eq!((secret("••••"), secret("•••"), secret("")), (Typed::Whole, Typed::Start("4".into()), Typed::Nothing));
     }
 }
