@@ -1,4 +1,4 @@
-import { alertDigest, bindRowChecks, checkFailure, checksHold, matchesPattern, readChecks, type ReplayCheck, type RowTap, unexpectedAlert, unrelatedHeading } from '../cache/checks.ts';
+import { alertDigest, bindRowChecks, checkFailure, checksHold, lostStepValue, matchesPattern, readChecks, type ReplayCheck, type RowTap, unexpectedAlert, unrelatedHeading } from '../cache/checks.ts';
 import type { AgentCacheContext, ClaimedKey, TraceStep } from '../cache/context.ts';
 import { decideTraceReplay, opensWithNavigate, type TraceReplayMissReason } from '../cache/decide.ts';
 import { sameRoute } from '../cache/route.ts';
@@ -138,6 +138,7 @@ export class StepTraceSession {
   private locked = false;
 
   private correctingVerdict = false;
+  private recordedChecks: readonly ReplayCheck[] | undefined;
 
   get verifyOnly(): boolean {
     return this.correctingVerdict || ((this.edited || this.consumedReplay) && this.info?.reason === 'end-mismatch');
@@ -298,6 +299,8 @@ export class StepTraceSession {
     const before = this.baseline(path);
     const nodes = [...after.values()];
     if (unrelatedHeading(verify, this.options.instruction, this.options.params, nodes)) return 'a heading alone does not establish this result';
+    const dropped = this.recordedChecks && lostStepValue(this.recordedChecks, verify, this.options.instruction, this.options.params);
+    if (dropped !== undefined) return `the step names ${dropped}, which the recorded result showed and these checks do not`;
     const checks = readChecks(bindRowChecks(verify, this.rowTaps, this.redaction, path, nodes), { exempt: this.exempt });
     if (!checks) return 'ambiguous-baseline';
     if (this.startNodes) {
@@ -471,6 +474,7 @@ export class StepTraceSession {
     const start = await this.captureStart();
     const trace = entry.payload;
     this.recordedBy = trace.recordedBy;
+    this.recordedChecks = trace.verify;
     if (!this.host.traceEligible) {
       this.info = this.missed('truncated', trace.actions.length);
       this.unreadableScreen = true;

@@ -118,6 +118,7 @@ function recordingSession(
   cache: AgentCacheContext,
   paths: (string | undefined)[],
   screens: (readonly SemanticNode[])[] = [[]],
+  overrides: Partial<StepCacheOptions> = {},
 ): StepTraceSession {
   let session: StepTraceSession | undefined;
   const host: StepCacheHost = {
@@ -126,7 +127,7 @@ function recordingSession(
       navigate: async (url: string) => session?.record({ name: 'navigate', url }),
     } as unknown as ExecutorActions,
   };
-  session = makeSession(cache, host);
+  session = makeSession(cache, host, overrides);
   return session;
 }
 
@@ -826,6 +827,25 @@ describe('StepTraceSession', () => {
       await session.conclude('passed', 'the customers page is open', undefined, [savedCheck]);
       expect(stagedTrace(withTool).actions.map((action) => action.name)).toEqual(['navigate', recorded]);
     }
+  });
+
+  it.each([
+    { repaired: 'another number', step: 'open customer 41', was: 'Customer 41 opened', verify: [{ ...savedCheck, expected: 'Customer 42 opened' }], writes: 0 },
+    { repaired: 'the number in new wording', step: 'open customer 41', was: 'Customer 41 opened', verify: [{ ...savedCheck, expected: 'Opened customer 41' }], writes: 1 },
+    { repaired: 'the parts of the ID swapped', step: 'open customer 41-17', was: 'Customer 41-17 opened', verify: [{ ...savedCheck, expected: 'Customer 17-41 opened' }], writes: 0 },
+    { repaired: 'another number while another text has the digit', step: 'open customer 1', was: 'Customer 1 opened', verify: [{ ...savedCheck, expected: 'Customer 2 opened' }, { text: '1 invoice', check: 'visible' }], writes: 0 },
+    { repaired: 'another number in a new place beside a count of 1', step: 'open customer 1', was: 'Customer 1 opened', verify: [{ text: 'Customer 2 opened', check: 'visible' }, { testId: 'row', withinTestId: 'rows', check: 'count', expected: '1' }], writes: 0 },
+  ] as const)('stages $writes recordings when the check repaired after an end-mismatch shows $repaired', async ({ step, was, verify, writes }) => {
+    const [result] = verify;
+    const note: SemanticNode = { ref: { id: 'note', revision: 'r1' }, role: 'paragraph', text: '1 invoice' };
+    const rows: SemanticNode = { ref: { id: 'rows', revision: 'r1' }, role: 'list', testId: 'rows', children: [{ ref: { id: 'row', revision: 'r1' }, role: 'listitem', testId: 'row', text: 'Invoice' }] };
+    const context = entryContext({ endPath: '/customers', verify: [{ ...savedCheck, expected: was }] });
+    const shown = { ...savedMarker, text: 'expected' in result ? result.expected : result.text };
+    const session = recordingSession(context, ['/pricing', '/customers', '/customers'], [[], [shown, note, rows]], { instruction: step });
+    await session.begin();
+    expect(session.replayedPrefix?.stopReason).toBe('end-mismatch');
+    await session.conclude('passed', 'the customer page is open', undefined, verify);
+    expect(context.staged.filter(({ kind }) => kind === 'write')).toHaveLength(writes);
   });
 
   it('awaits eviction when a read-only handoff cannot validate a replacement check', async () => {

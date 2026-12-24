@@ -64,6 +64,22 @@ function isDataShaped(needle: string): boolean {
   return !/\s/u.test(needle) && /\p{N}/u.test(needle);
 }
 
+export function droppedStepValue(
+  before: string,
+  after: string,
+  instruction: string,
+  params: Readonly<Record<string, JsonValue>> | undefined,
+): string | undefined {
+  const kept = normalize(after);
+  const step = [instruction, ...paramStrings(params)].map(normalize);
+  const named = (word: string) => isDataShaped(word) && step.some((text) => hasWord(text, word));
+  return normalize(before)
+    .split(' ')
+    .map((chunk) => chunk.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+    .flatMap((chunk) => (named(chunk) ? [chunk] : chunk.split(/[^\p{L}\p{N}]+/u).filter(named)))
+    .find((value) => !hasWord(kept, value));
+}
+
 export function hasWord(text: string, needle: string): boolean {
   let from = 0;
   for (;;) {
