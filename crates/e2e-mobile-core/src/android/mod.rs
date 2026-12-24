@@ -36,8 +36,8 @@ use video::{Recording, Touches};
 /// The part of a longer wait that the server on the device waits in one go, so a cancelled call leaves it free again soon.
 const SETTLE_SLICE: Duration = Duration::from_millis(250);
 
-/// Enough for a device that answers, so one that hangs does not hide the others.
-const DESCRIBE: Duration = Duration::from_secs(3);
+/// Enough for a device that answers, also when some connections to it are lost, so one that hangs does not hide the others.
+const DESCRIBE: Duration = Duration::from_secs(5);
 
 /// Enough to put a device back as it was after a call that has no time left.
 const CLEANUP: Duration = Duration::from_secs(5);

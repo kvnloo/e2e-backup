@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { EngineError } from '@e2e-dev/core/engine';
@@ -17,20 +18,24 @@ type NativeOperations = { readonly [Name in DriverOperation]: OnSession<NativeMo
 const NATIVE_PLATFORMS: Readonly<Record<string, string>> = {
   'darwin-arm64': 'darwin-arm64',
   'darwin-x64': 'darwin-x64',
+  'linux-arm64': 'linux-arm64-gnu',
   'linux-x64': 'linux-x64-gnu',
   'win32-x64': 'win32-x64',
 };
+
+const UNPACKAGED_PLATFORM = 'linux-arm64-gnu';
 
 const ownRequire = createRequire(import.meta.url);
 
 export function loadNativeDriver(): NativeMobileDriver {
   const platform = NATIVE_PLATFORMS[`${process.platform}-${process.arch}`];
-  if (platform === undefined) {
+  const localBuild = path.join(import.meta.dirname, '..', `mobile-experimental.${platform}.node`);
+  if (platform === undefined || (platform === UNPACKAGED_PLATFORM && !existsSync(localBuild))) {
     throw new EngineError('UNSUPPORTED_CAPABILITY', `@e2e-dev/mobile-experimental has no native driver for ${process.platform} on ${process.arch}; it has one for macOS, for Linux x64 with glibc, and for Windows x64`, { retryable: false });
   }
   const packageName = `@e2e-dev/mobile-experimental-${platform}`;
   const failures: string[] = [];
-  for (const specifier of [path.join(import.meta.dirname, '..', `mobile-experimental.${platform}.node`), packageName]) {
+  for (const specifier of [localBuild, packageName]) {
     try {
       return ownRequire(specifier) as NativeMobileDriver;
     } catch (cause) {

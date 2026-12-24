@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
 import android.view.Surface;
+import android.view.accessibility.AccessibilityEvent;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
@@ -28,11 +29,12 @@ final class Screen {
   /** The limits of `src/settle.rs`: a caret or a spinner stays under them, and anything that moves passes them. */
   private static final int CELL_CHANGE = 12;
   private static final double STILL_SHARE = 0.005, STILL_MEAN = 2;
-  /** A screen that changed no more than a spinner for this long is still, although frames keep coming. */
+  /** A screen that changed no more than a spinner and scrolled nothing for this long is still, although frames keep coming. */
   private static final long SPINNER_MS = 1000;
   /**
    * Apps go on drawing frames that look the same after a move is over, some 260 ms after a launch. They say that a move is on
-   * only while it shows nothing yet. Within a move the longest time that nothing visible changes is some 50 ms.
+   * only while it shows nothing yet. Within a move the longest time that nothing visible changes is some 50 ms, but for a list
+   * that a busy app has no rows for yet: it scrolls through blank space, and only its scroll events tell.
    */
   private static final long UNSEEN_MS = 200;
   private static final long POLL_MS = 32;
@@ -48,6 +50,8 @@ final class Screen {
   private long stirredAt = SystemClock.uptimeMillis();
   /** When a frame last differed from the one before it, as `differs` tells. */
   private long seenAt;
+  /** When a view last said that it scrolled, which it does every 100 ms while it does. */
+  private long scrolledAt;
   private byte[] picture = new byte[0], before = new byte[0];
   /** The rows of the mirror that the status bar takes. Its icons fade for a while after an app comes up. */
   private volatile int barRows;
@@ -57,6 +61,16 @@ final class Screen {
 
   Screen(UiAutomation ui) {
     this.ui = ui;
+    ui.setOnAccessibilityEventListener(event -> {
+      if (event.getEventType() == AccessibilityEvent.TYPE_VIEW_SCROLLED) scrolled(event.getEventTime());
+    });
+  }
+
+  private void scrolled(long at) {
+    synchronized (lock) {
+      scrolledAt = Math.max(scrolledAt, at);
+      lock.notifyAll();
+    }
   }
 
   /** Input went out, so what the screen shows is about to change. */
@@ -79,10 +93,10 @@ final class Screen {
     }
   }
 
-  /** How long the picture had been the same at `then`, or -1 when it did not change since the last input. */
+  /** How long the picture had been the same and nothing had scrolled at `then`, or -1 when it did not change since the last input. */
   int unseenBefore(long then) {
     synchronized (lock) {
-      return seenAt > stirredAt ? (int) Math.max(0, Math.min(Integer.MAX_VALUE, then - seenAt)) : -1;
+      return seenAt > stirredAt ? (int) Math.max(0, Math.min(Integer.MAX_VALUE, then - Math.max(seenAt, scrolledAt))) : -1;
     }
   }
 
@@ -107,9 +121,9 @@ final class Screen {
       while (true) {
         long now = SystemClock.uptimeMillis();
         long untilQuiet = Math.max(changedAt, floor) + quiet - now;
-        long untilSpinner = Math.max(movedAt, floor) + Math.max(quiet, SPINNER_MS) - now;
+        long untilSpinner = Math.max(Math.max(movedAt, scrolledAt), floor) + Math.max(quiet, SPINNER_MS) - now;
         long left = Math.min(untilQuiet, untilSpinner);
-        if (seenAt > floor) left = Math.min(left, seenAt + Math.max(quiet, UNSEEN_MS) - now);
+        if (seenAt > floor) left = Math.min(left, Math.max(seenAt, scrolledAt) + Math.max(quiet, UNSEEN_MS) - now);
         settled = left <= 0;
         if (settled || now >= deadline) break;
         long wait = Math.max(1, Math.min(left, deadline - now));

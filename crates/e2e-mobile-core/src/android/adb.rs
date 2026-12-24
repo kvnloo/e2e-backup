@@ -17,8 +17,10 @@ pub const DEFAULT_PORT: u16 = 5037;
 /// How long one read or write blocks before the call's token and deadline are looked at again.
 const SLICE: Duration = Duration::from_millis(20);
 
-/// A server on this machine answers in under a millisecond, and one behind a tunnel in a few hundred.
-const CONNECT: Duration = Duration::from_secs(5);
+/// How long each try to connect may take. A server on this machine takes under a millisecond and one behind a tunnel a few
+/// hundred, but a container's way to its host loses about one connection in 300: that one never comes up, and the next does at
+/// once. Nothing was sent yet, so trying again repeats nothing.
+const CONNECT_TRIES: [Duration; 4] = [Duration::from_secs(1), Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
 
 /// The largest `DATA` chunk a sync session takes.
 const SYNC_CHUNK: usize = 64 * 1024;
@@ -37,9 +39,9 @@ pub struct Socket {
 }
 
 impl Socket {
-    pub fn connect(address: SocketAddr, call: &Call) -> Outcome<std::io::Result<Self>> {
+    pub fn connect(address: SocketAddr, limit: Duration, call: &Call) -> Outcome<std::io::Result<Self>> {
         call.check()?;
-        let limit = call.remaining().min(CONNECT).max(Duration::from_millis(1));
+        let limit = call.remaining().min(limit).max(Duration::from_millis(1));
         Ok(TcpStream::connect_timeout(&address, limit).and_then(|stream| {
             stream.set_nodelay(true)?;
             stream.set_read_timeout(Some(SLICE))?;
@@ -162,6 +164,19 @@ impl Socket {
     }
 }
 
+/// Connects anew while tries are lost. Any other failure is an answer.
+fn connect_persistently<T>(mut connect: impl FnMut(Duration) -> Outcome<std::io::Result<T>>) -> Outcome<std::io::Result<T>> {
+    let [first, others @ ..] = CONNECT_TRIES;
+    let mut last = connect(first)?;
+    for limit in others {
+        if !last.as_ref().is_err_and(|error| error.kind() == ErrorKind::TimedOut) {
+            break;
+        }
+        last = connect(limit)?;
+    }
+    Ok(last)
+}
+
 /// Windows names a timed-out socket differently from the others.
 fn is_slice_over(error: &std::io::Error) -> bool {
     matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted)
@@ -233,13 +248,21 @@ impl Server {
     }
 
     fn try_connect(&self, call: &Call) -> Outcome<std::io::Result<Socket>> {
+        // Windows drops a connection to a closed port of its own instead of refusing it, so one try tells that no server runs.
+        if self.may_start && cfg!(windows) {
+            return self.connect_once(CONNECT_TRIES[0], call);
+        }
+        connect_persistently(|limit| self.connect_once(limit, call))
+    }
+
+    fn connect_once(&self, limit: Duration, call: &Call) -> Outcome<std::io::Result<Socket>> {
         let addresses = match (self.host.as_str(), self.port).to_socket_addrs() {
             Ok(addresses) => addresses,
             Err(error) => return Ok(Err(error)),
         };
         let mut last = Err(std::io::Error::new(ErrorKind::NotFound, "the host has no address"));
         for address in addresses {
-            last = Socket::connect(address, call)?;
+            last = Socket::connect(address, limit, call)?;
             if last.is_ok() {
                 break;
             }
@@ -251,7 +274,6 @@ impl Server {
         match self.try_connect(call)? {
             Ok(socket) => Ok(socket),
             Err(error) if self.may_start && error.kind() == ErrorKind::ConnectionRefused => self.start(call),
-            // Windows drops a connection to a closed port of its own instead of refusing it.
             Err(error) if self.may_start && cfg!(windows) && error.kind() == ErrorKind::TimedOut => self.start(call),
             Err(error) => {
                 call.check()?;

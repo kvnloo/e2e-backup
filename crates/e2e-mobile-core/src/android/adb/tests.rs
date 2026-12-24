@@ -280,6 +280,22 @@ fn a_device_that_never_answers_holds_no_call_past_its_end() {
 }
 
 #[test]
+fn a_connection_that_is_lost_is_made_anew_and_one_that_is_refused_is_not() {
+    let tries = |outcomes: &[Option<ErrorKind>]| {
+        let mut limits = Vec::new();
+        let last = connect_persistently(|limit| {
+            limits.push(limit.as_secs());
+            Ok(outcomes[limits.len() - 1].map_or(Ok(()), |kind| Err(kind.into())))
+        });
+        (limits, last.unwrap().map_err(|error| error.kind()))
+    };
+    let lost = Some(ErrorKind::TimedOut);
+    assert_eq!(tries(&[lost, lost, None]), (vec![1, 1, 2], Ok(())));
+    assert_eq!(tries(&[Some(ErrorKind::ConnectionRefused)]), (vec![1], Err(ErrorKind::ConnectionRefused)));
+    assert_eq!(tries(&[lost; 4]), (vec![1, 1, 2, 4], Err(ErrorKind::TimedOut)));
+}
+
+#[test]
 fn a_port_with_something_else_on_it_is_no_adb_server() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let server = Server { host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(), may_start: false };

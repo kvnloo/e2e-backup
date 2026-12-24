@@ -19,6 +19,11 @@ final class Input {
   private static final int ASYNC = 0, WAIT_FOR_FINISH = 2;
   /** One move per frame of a 120 Hz screen. */
   private static final int MOVE_MS = 8;
+  /**
+   * A finger makes its way in this many moves at least, and takes longer when this process was held up. A list only takes the
+   * touch over at the first one, so one that jumps to the end scrolls nothing.
+   */
+  private static final int LEAST_MOVES = 4;
   /** A field restarts its input connection when its text is replaced, and loses keys that arrive before that is done. */
   private static final long AFTER_EDIT_MS = 50;
   private static final long PASTE_MS = 500;
@@ -65,7 +70,10 @@ final class Input {
     }
   }
 
-  /** Holds, moves in step with the clock, rests, and lifts. A finger that slows down leaves a list where it was dragged. */
+  /**
+   * Holds, moves in step with the clock as far as `LEAST_MOVES` lets it, rests, and lifts. A finger that slows down leaves a
+   * list where it was dragged.
+   */
   void drag(float x1, float y1, float x2, float y2, int hold, int duration, int rest, boolean slows) throws Exception {
     long down = SystemClock.uptimeMillis();
     try {
@@ -79,11 +87,13 @@ final class Input {
   private void move(long down, float x1, float y1, float x2, float y2, int hold, int duration, int rest, boolean slows) throws Exception {
     finger(down, MotionEvent.ACTION_DOWN, x1, y1);
     if (hold > 0) SystemClock.sleep(hold);
-    long start = SystemClock.uptimeMillis();
+    long start = SystemClock.uptimeMillis(), gone = 0, most = Math.max(MOVE_MS, duration / LEAST_MOVES);
     for (long next = MOVE_MS; next < duration; next += MOVE_MS) {
       long early = start + next - SystemClock.uptimeMillis();
       if (early > 0) SystemClock.sleep(early);
-      float share = Math.min(1f, (float) (SystemClock.uptimeMillis() - start) / duration);
+      start = Math.max(start, SystemClock.uptimeMillis() - gone - most);
+      gone = SystemClock.uptimeMillis() - start;
+      float share = Math.min(1f, (float) gone / duration);
       float way = slows ? slowed(share) : share;
       finger(down, MotionEvent.ACTION_MOVE, x1 + (x2 - x1) * way, y1 + (y2 - y1) * way);
       if (share == 1f) break;

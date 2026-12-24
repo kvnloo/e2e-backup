@@ -44,7 +44,7 @@ impl Console {
 
     fn open_with(port: u16, token: Option<&Path>, call: &Call) -> Outcome<Self> {
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let socket = Socket::connect(address, call)?
+        let socket = Socket::connect(address, ANSWER, call)?
             .map_err(|error| DriverFailure::engine(format!("{}: no emulator console answers on port {port}: {error}", call.label())))?;
         let mut console = Self { socket, inbox: Vec::new() };
         // An empty token file turns the authentication off.
