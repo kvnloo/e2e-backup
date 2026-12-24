@@ -777,6 +777,7 @@ impl State {
     /// Waits until the app is in front and draws. A request it gets before that may stay without an answer for good.
     fn wait_for_launch(&mut self, pid: i32, bundle_id: &str, call: &Call) -> Outcome<()> {
         call.wait(Duration::from_millis(300))?;
+        let mut silent = Instant::now();
         loop {
             if !is_running(pid) {
                 return Err(DriverFailure::engine(format!("{bundle_id} quit while it started")).with_hint("look for its crash report in Console"));
@@ -789,6 +790,9 @@ impl State {
                 if is_home(front.pid) && self.shows_alert(&front, call)? {
                     return Ok(());
                 }
+                silent = Instant::now();
+            } else {
+                self.accessibility.mend(silent, call)?;
             }
             call.wait(POLL).map_err(|failure| match failure.code {
                 DriverErrorCode::Timeout => {

@@ -88,12 +88,12 @@ fn node(index: usize, row: Row) -> RawNode {
     match role {
         "Switch" | "Toggle" | "CheckBox" | "RadioButton" => node.checked = value.as_deref().and_then(toggled),
         role if takes_text(role) => node.hint_showing = placeholder.is_some() && (value == placeholder || value.is_none()),
-        "StaticText" => {}
-        _ => {
+        "Other" | "Button" => {
             let Spoken { role, checked } = value.as_deref().map(spoken).unwrap_or_default();
             node.role_description = role.map(Into::into);
             node.checked = checked;
         }
+        _ => {}
     }
     node.identifier = identifier;
     node.label = label;
@@ -512,6 +512,7 @@ mod tests {
         // Text that only reads like a state.
         assert_eq!(state(48, "checked").1, None);
         assert_eq!(state(49, "checkbox, checked").0, None);
+        assert_eq!((state(39, "Timer").0, state(75, "Checked").1), (None, None));
     }
 
     #[test]

@@ -1,6 +1,7 @@
-import { EngineError, isTimeoutReason, withTimeout, type EngineCall, type ScrollDirection } from '@e2e-dev/core/engine';
+import { EngineError, isTimeoutReason, withTimeout, type EngineCall, type ScrollDirection, type ViewportSize } from '@e2e-dev/core/engine';
 import type { DriverCall } from './driver.ts';
 import { answered, driverFailure } from './errors.ts';
+import type { MobileOptions } from './options.ts';
 import type { Envelope, Point, Rect } from './wire.ts';
 
 export type Operation = Pick<EngineCall, 'timeoutMs' | 'signal'>;
@@ -13,6 +14,14 @@ export function boundedCall({ signal, timeoutMs }: Operation): DriverCall {
       return Math.max(1, endsAt - Date.now());
     },
   };
+}
+
+export function measuresInDp({ platform, coordinates }: MobileOptions): boolean {
+  return platform === 'android' && coordinates !== 'px';
+}
+
+export function shownViewport({ width, height }: ViewportSize, platform: MobileOptions['platform']): ViewportSize {
+  return platform === 'android' ? { width: Math.round(width), height: Math.round(height) } : { width, height };
 }
 
 export function contains(rect: Rect, point: Point): boolean {

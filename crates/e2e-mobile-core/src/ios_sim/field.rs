@@ -355,24 +355,47 @@ pub trait Keyboard: Sized {
     /// after its last digit. A password field may only after it was seen to hold all the text but the last key: when the
     /// focus left earlier, the rest went elsewhere.
     fn enter(&mut self, text: &str, target: &Target, busy_until: Instant, pace: Duration, call: &Call) -> Outcome<bool> {
-        let secure = match target {
-            Target::Named(named) if named.secure => Some(named),
-            _ => None,
-        };
-        let last = text.char_indices().next_back().map_or(0, |(at, _)| at);
-        let (most, last) = text.split_at(if secure.is_some() { last } else { text.len() });
-        let mut keys = most.chars().peekable();
+        if let Target::Named(named) = target
+            && named.secure
+        {
+            return self.enter_secret(text, named, pace, call);
+        }
+        let mut keys = text.chars().peekable();
         while keys.peek().is_some() && Instant::now() < busy_until {
             self.type_keys(keys.by_ref().take(4), pace.max(BUSY_PACE), call)?;
         }
         self.type_keys(keys, pace, call)?;
-        let Some(named) = secure.filter(|_| !last.is_empty()) else { return Ok(true) };
-        let held = self.wait_for_text(most, "", "", named, call)?;
-        if held == Typed::Left {
-            return Err(lost_focus(call));
+        Ok(true)
+    }
+
+    /// Types a password, each key only once the field shows the one before, so none reaches a field that the app moved on to.
+    /// Stops at a key that does not show, since the field is full or the app lost it, and leaves it to the caller to tell.
+    fn enter_secret(&mut self, text: &str, named: &Naming, pace: Duration, call: &Call) -> Outcome<bool> {
+        for (typed, key) in text.chars().enumerate() {
+            if typed > 0 && !self.shows_secret(typed, named, call)? {
+                return Ok(false);
+            }
+            self.type_keys(std::iter::once(key), pace, call)?;
         }
-        self.type_keys(last.chars(), pace, call)?;
-        Ok(held == Typed::Whole)
+        Ok(true)
+    }
+
+    /// Whether the password field, which must still have the focus, shows that many characters. An app that redraws may have no
+    /// focus for a moment.
+    fn shows_secret(&mut self, length: usize, named: &Naming, call: &Call) -> Outcome<bool> {
+        const SHOWS: Duration = Duration::from_millis(300);
+        const GAP: Duration = Duration::from_millis(8);
+        let mut has_focus = true;
+        let shows = call.until(SHOWS, GAP, || {
+            let elements = self.shown(call)?;
+            let field = named.find(&elements);
+            has_focus = field.is_some();
+            if field.is_none() && focused(&elements).is_some() {
+                return Err(lost_focus(call));
+            }
+            Ok(field.is_some_and(|field| held_by(field).chars().count() >= length).then_some(()))
+        })?;
+        if has_focus { Ok(shows.is_some()) } else { Err(lost_focus(call)) }
     }
 
     /// Types one more character, and answers whether the field took it. One that is full does not.
@@ -673,7 +696,7 @@ mod tests {
     fn a_password_that_lost_its_field_on_the_way_is_no_success_unless_its_last_key_sent_it_off() {
         let mut form = Form { secure: true, full: 4, ..Form::holding("") };
         let failure = form.fill("secret12").expect_err("the rest went to the other field");
-        assert_eq!((failure.code, form.values), (DriverErrorCode::ElementNotActionable, ["secr".to_owned(), "et1".to_owned()]), "nor is the last key typed");
+        assert_eq!((failure.code, form.values), (DriverErrorCode::ElementNotActionable, ["secr".to_owned(), String::new()]), "no key after that is typed");
         // It lost a key before the last one, so what was sent off is not the password.
         let mut form = Form { secure: true, full: 3, loses: Some(1), ..Form::holding("") };
         assert_eq!(form.fill("1234").expect_err("only 134 was sent off").code, DriverErrorCode::ElementNotActionable);

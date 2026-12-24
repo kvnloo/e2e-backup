@@ -203,7 +203,7 @@ fn detect(identities: &[Identity], profiles: impl FnOnce() -> Vec<Profile>, pref
     let fit = |team: &str| {
         let runner = runner_id(&prefix.map_or_else(|| default_prefix(team), str::to_owned));
         let live = profiles.iter().filter(|profile| profile.team == team && !profile.has_expired());
-        live.filter(|profile| udid.is_none_or(|udid| profile.covers_device(udid))).map(|profile| (profile.devices.is_some(), profile.covers_app(&runner))).max()
+        live.filter(|profile| profile.signs_tests_on(udid)).map(|profile| (profile.devices.is_some(), profile.covers_app(&runner))).max()
     };
     let best = identities.iter().max_by_key(|identity| (fit(&identity.team), &identity.issued, &identity.team));
     Ok(best.unwrap_or(first).team.clone())
@@ -229,6 +229,8 @@ pub struct Profile {
     pub expires: SystemTime,
     /// The phones it covers; `None` for every phone. One for the App Store covers none.
     devices: Option<Vec<String>>,
+    /// Whether a debugger may attach, as only a development profile allows. An ad hoc one lists phones too, and signs no test.
+    develops: bool,
 }
 
 impl Profile {
@@ -240,7 +242,8 @@ impl Profile {
         let text = |key: &str| plist.get(key).and_then(Value::as_string).map(str::to_owned);
         let texts = |value: &Value| value.as_array().map(|all| all.iter().filter_map(|one| Some(one.as_string()?.to_owned())).collect::<Vec<_>>());
         let team = texts(plist.get("TeamIdentifier")?)?.into_iter().next()?;
-        let app = plist.get("Entitlements")?.as_dictionary()?.get("application-identifier")?.as_string()?;
+        let entitlements = plist.get("Entitlements")?.as_dictionary()?;
+        let app = entitlements.get("application-identifier")?.as_string()?;
         Some(Self {
             name: text("Name").unwrap_or_default(),
             team_name: text("TeamName").unwrap_or_default(),
@@ -251,6 +254,7 @@ impl Profile {
                 Some(true) => None,
                 _ => Some(plist.get("ProvisionedDevices").and_then(texts).unwrap_or_default()),
             },
+            develops: entitlements.get("get-task-allow").and_then(Value::as_boolean) == Some(true),
         })
     }
 
@@ -260,6 +264,11 @@ impl Profile {
 
     pub fn covers_app(&self, bundle_id: &str) -> bool {
         self.app_id.strip_suffix('*').map_or(self.app_id == bundle_id, |start| bundle_id.starts_with(start))
+    }
+
+    /// Whether a test runs with it on the phone, or on any when none is named.
+    pub fn signs_tests_on(&self, udid: Option<&str>) -> bool {
+        self.develops && udid.is_none_or(|udid| self.covers_device(udid))
     }
 
     pub fn covers_device(&self, udid: &str) -> bool {
@@ -331,7 +340,9 @@ pub fn explain(log: &str, signing: &Signing) -> Option<DriverFailure> {
         let hint = if *update_profiles {
             "check that the account in Xcode's settings belongs to the team and may create profiles".to_owned()
         } else {
-            format!("set {UPDATE_PROFILES}=1 to let Xcode create one in the Apple account, or {BUNDLE_PREFIX} to an app id that a profile covers")
+            format!(
+                "set {UPDATE_PROFILES}=1 to let Xcode create one in the Apple account, {BUNDLE_PREFIX} to an app id that a profile covers, or {TEAM} to another team"
+            )
         };
         return config(format!("this Mac has no profile of the team {team} for {}", signing.runner_id()), &hint);
     }
@@ -385,7 +396,8 @@ mod tests {
             r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Name</key><string>iOS Team Profile</string>
             <key>TeamName</key><string>Example</string><key>TeamIdentifier</key><array><string>ABCDE12345</string></array>
             <key>ExpirationDate</key><date>{expires}</date><key>ProvisionedDevices</key><array><string>00008150-00AB12CD</string></array>
-            <key>Entitlements</key><dict><key>application-identifier</key><string>ABCDE12345.{app}</string></dict></dict></plist>"#
+            <key>Entitlements</key><dict><key>application-identifier</key><string>ABCDE12345.{app}</string>
+            <key>get-task-allow</key><true/></dict></dict></plist>"#
         );
         [b"0\x82\x30signed\0".as_slice(), plist.as_bytes(), b"\0\xffsignature"].concat()
     }
@@ -507,6 +519,7 @@ mod tests {
             ),
             ("equals", vec![profile_of("NEWTEAM000", "*", Some(&[PHONE])), profile_of("OLDTEAM000", "*", Some(&[PHONE]))], "NEWTEAM000"),
             ("an expired one counts for nothing", vec![expired], "NEWTEAM000"),
+            ("so does one for ad hoc builds", vec![Profile { develops: false, ..profile_of("OLDTEAM000", "*", Some(&[PHONE])) }], "NEWTEAM000"),
             ("so does one of a team with no certificate", vec![profile_of("NOCERT0000", "*", Some(&[PHONE]))], "NEWTEAM000"),
         ] {
             let keys = Fake { identities: TWO.to_vec(), profiles, ..Default::default() };
@@ -548,6 +561,13 @@ mod tests {
         let hint = failure.hint.unwrap();
         assert!(hint.contains("Manage Certificates") && hint.contains(TEAM), "{hint}");
         assert!(hint.ends_with("this Mac has profiles of ABCDE12345 (Example)"), "{hint}");
+    }
+
+    #[test]
+    fn only_a_profile_that_lets_a_debugger_attach_is_for_development() {
+        let text = String::from_utf8_lossy(&profile("*", "2099-01-01T00:00:00Z")).into_owned();
+        let develops = |allowed: &str| Profile::parse(text.replace("<key>get-task-allow</key><true/>", allowed).as_bytes()).unwrap().develops;
+        assert_eq!(["<key>get-task-allow</key><true/>", "<key>get-task-allow</key><false/>", ""].map(develops), [true, false, false]);
     }
 
     #[test]
@@ -598,7 +618,7 @@ mod tests {
     #[test]
     fn only_a_session_that_may_change_the_account_is_told_to_check_it() {
         let hint = |update| explain("No profiles for 'x' were found", &Signing { update_profiles: update, ..signing() }).unwrap().hint.unwrap();
-        assert!(hint(false).starts_with("set E2E_IOS_ALLOW_PROVISIONING_UPDATES=1"));
+        assert!(hint(false).starts_with("set E2E_IOS_ALLOW_PROVISIONING_UPDATES=1") && hint(false).contains(TEAM));
         assert!(hint(true).starts_with("check that the account"));
     }
 }

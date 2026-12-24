@@ -108,8 +108,7 @@ fn signing(udid: Option<&str>, keys: &impl Keys) -> DoctorCheck {
     // Only a session on a phone needs a profile, and Xcode may be allowed to create it.
     let missing = if udid.is_some() && !signing.update_profiles { DoctorStatus::Fail } else { DoctorStatus::Warn };
     let profiles = keys.profiles();
-    let usable =
-        |profile: &&Profile| profile.team == signing.team && profile.covers_app(&signing.runner_id()) && udid.is_none_or(|udid| profile.covers_device(udid));
+    let usable = |profile: &&Profile| profile.team == signing.team && profile.covers_app(&signing.runner_id()) && profile.signs_tests_on(udid);
     let Some(best) = profiles.iter().filter(usable).max_by_key(|profile| profile.expires) else {
         let device = if udid.is_some() { " that includes this device" } else { "" };
         return check_of(

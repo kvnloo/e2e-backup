@@ -138,9 +138,10 @@ impl Element {
         !self.value.is_empty() && !self.shows_hint()
     }
 
-    /// What React Native spells into the value, which for a text is only what it shows.
+    /// What React Native spells into the value of its views, which UIKit knows as buttons at most. The value of anything else
+    /// is content, such as the row of a wheel that says `Timer`.
     fn spoken(&self) -> Spoken {
-        if self.is_field() || self.kind == STATIC_TEXT { Spoken::default() } else { spoken(&self.value) }
+        if matches!(self.kind, OTHER | BUTTON) { spoken(&self.value) } else { Spoken::default() }
     }
 
     /// Whether UIKit itself says that it is on or off.
@@ -694,9 +695,14 @@ mod tests {
         assert_eq!((read("checked", BUTTON), read("Red", BUTTON).1), ((None, Some(Checked::State(true)), Some("checked".into())), None));
         // What a user typed is no role.
         assert_eq!(read("menu, checked", TEXT_FIELD).0, None);
+        // Nor is what a native control shows.
+        for (value, kind) in [("Timer", PICKER_WHEEL), ("Alert", CELL), ("Checked", CELL), ("Mixed", IMAGE)] {
+            assert_eq!(read(value, kind), (None, None, Some(value.into())), "{value}");
+        }
         assert_eq!((read("1", SWITCH).1, read("0", SWITCH).1, read("1", SLIDER).1), (Some(Checked::State(true)), Some(Checked::State(false)), None));
     }
     const SLIDER: u16 = 33;
+    const CELL: u16 = 75;
 
     #[test]
     fn a_password_is_never_in_the_tree() {

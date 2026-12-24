@@ -143,11 +143,7 @@ impl Accessibility {
             if let Some(app) = self.frontmost(call)? {
                 return Ok(app);
             }
-            if started.elapsed() > BRIDGE_PATIENCE && !self.restarted {
-                self.restarted = true;
-                // A bridge that was asked before SpringBoard was up answers nothing until the simulator reboots.
-                self.device.restart_service("com.apple.CoreSimulator.bridge", "CoreSimulatorBridge", call)?;
-            }
+            self.mend(started, call)?;
             call.wait(Duration::from_millis(50)).map_err(|failure| match failure.code {
                 DriverErrorCode::Timeout => {
                     DriverFailure { message: format!("{}: the simulator does not say which app is in front", failure.message), ..failure }
@@ -156,6 +152,16 @@ impl Accessibility {
                 _ => failure,
             })?;
         }
+    }
+
+    /// Restarts the bridge once it has named no app in front since `silent`, which no launch takes that long for. One that was
+    /// asked before SpringBoard was up, as right after a boot, answers nothing until then.
+    pub fn mend(&mut self, silent: Instant, call: &Call) -> Outcome<()> {
+        if self.restarted || silent.elapsed() <= BRIDGE_PATIENCE {
+            return Ok(());
+        }
+        self.restarted = true;
+        self.device.restart_service("com.apple.CoreSimulator.bridge", "CoreSimulatorBridge", call)
     }
 
     /// The app of a process, in front or not. `None` until it answers, which an app does from about its first frame on.
