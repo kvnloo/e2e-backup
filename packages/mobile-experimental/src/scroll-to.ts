@@ -1,5 +1,6 @@
 import { EngineError, type ScrollDirection, type ScrollEdge } from '@e2e-dev/core/engine';
-import type { ProjectedNode } from './nodes.ts';
+import { scrollBoxAt, type ProjectedNode } from './nodes.ts';
+import { centreOf } from './support.ts';
 import type { Rect } from './wire.ts';
 
 const RESTLESS_ROLES: ReadonlySet<string> = new Set(['progressbar', 'status']);
@@ -10,6 +11,8 @@ const MOST_BOUNCE = 0.55;
 const BOUNCE_CAP_MS = 1_500;
 const BOUNCE_POLL_MS = 100;
 
+const REST_CAP_MS = 2_000;
+
 export const EDGE_DIRECTION: Readonly<Record<ScrollEdge, ScrollDirection>> = { top: 'up', bottom: 'down', left: 'left', right: 'right' };
 
 export interface EdgeDevice {
@@ -19,6 +22,7 @@ export interface EdgeDevice {
   read(): Promise<string | undefined>;
   remainingMs(): number;
   wait(ms: number): Promise<void>;
+  readonly frames?: { cameToRest(limitMs: number): Promise<boolean>; showsEdge(): boolean | undefined };
 }
 
 export async function dragToEdge(device: EdgeDevice, before: string | undefined): Promise<void> {
@@ -26,8 +30,9 @@ export async function dragToEdge(device: EdgeDevice, before: string | undefined)
   let drags = 0;
   let readMs = 0;
   let dragMs = device.holdMs;
+  let doubted = false;
   for (let passes = 0; ; passes += 1) {
-    const count = Math.min(passes + 1, MAX_EDGE_DRAGS);
+    const count = doubted ? 1 : Math.min(passes + 1, MAX_EDGE_DRAGS);
     if (passes > 0 && device.remainingMs() < readMs + dragMs * count) {
       const reason = last === undefined
         ? `the screen was read with nodes left out (the tree was cut) after ${drags} drags, so the edge could not be confirmed`
@@ -41,8 +46,18 @@ export async function dragToEdge(device: EdgeDevice, before: string | undefined)
     dragMs = Math.max(device.holdMs, (readStarted - dragStarted) / count);
     let after = await device.read();
     readMs = Date.now() - readStarted;
-    if (bounces(last, after, device.dragLength * MOST_BOUNCE)) after = await readStill(device, after, readMs);
-    if (after !== undefined && after === last) return;
+    const { frames } = device;
+    if (after === last || frames?.showsEdge() === true || bounces(last, after, device.dragLength * MOST_BOUNCE)) {
+      const waitMs = Math.min(REST_CAP_MS, device.remainingMs() - readMs);
+      if (frames !== undefined && waitMs > 0 && (await frames.cameToRest(waitMs))) after = await device.read();
+      else if (after !== last) after = await readStill(device, after, readMs);
+    }
+    if (after !== undefined && after === last) {
+      if (doubted || frames?.showsEdge() !== false) return;
+      doubted = true;
+    } else {
+      doubted = false;
+    }
     last = after;
   }
 }
@@ -88,6 +103,13 @@ export function regionSignature(index: readonly ProjectedNode[], region: Rect): 
     lines.push([node.role ?? '', node.name ?? '', node.text ?? '', node.value ?? '', node.testId ?? '', box].join('\u0000'));
   }
   return lines.join('\n');
+}
+
+export function showsEdge(index: readonly ProjectedNode[], region: Rect, edge: ScrollEdge): boolean | undefined {
+  if (edge === 'left' || edge === 'right') return undefined;
+  const box = scrollBoxAt(index, centreOf(region), EDGE_DIRECTION[edge]);
+  if (box === undefined) return undefined;
+  return edge === 'top' ? !box.hiddenAbove : !box.hiddenBelow;
 }
 
 export function clipTo(rect: Rect, size: { readonly width: number; readonly height: number }): Rect {

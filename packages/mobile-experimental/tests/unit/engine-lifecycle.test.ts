@@ -354,7 +354,7 @@ describe('lifecycle', () => {
   });
 
   it('carries the configured settle window on actions, and none when settle is false; both budgets are non-negative integers', async () => {
-    const slow = harness({ settle: 600 });
+    const slow = harness({ settle: 600, transition: 0 });
     await openHandle(slow);
     const node = await observed(slow, 'About');
     await slow.handle.perform!(node.ref, { kind: 'tap' }, operation());

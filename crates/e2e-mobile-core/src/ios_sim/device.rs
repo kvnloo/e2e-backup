@@ -547,7 +547,8 @@ impl Device {
     }
 
     /// Stops the system from changing what is typed: `"` into a curly quote, `--` into a dash, two spaces into a period,
-    /// a word into another. These are switches of Settings > General > Keyboard, and stay off after the session.
+    /// a word into another. These are switches of Settings > General > Keyboard, and stay off after the session. The lesson
+    /// "Speed up your typing", which covers the first keyboard a simulator shows, counts as seen.
     pub fn set_literal_typing(&self, call: &Call) -> Outcome<()> {
         const DOMAIN: &str = "com.apple.keyboard.preferences";
         const SWITCHES: [&str; 6] = [
@@ -558,18 +559,22 @@ impl Device {
             "SmartQuotesEnabled",
             "SmartDashesEnabled",
         ];
+        const LESSON_SEEN: &str = "DidShowContinuousPathIntroduction";
         let file = guarded(|| string_of(self.object(), sel!(dataPath))).unwrap_or_default();
         let set = guarded(|| {
             let url = file_url(&format!("{file}/Library/Preferences/{DOMAIN}.plist"));
             let set: Option<Id> = unsafe { msg_send![class!(NSDictionary), dictionaryWithContentsOfURL: &*url] };
-            let off = |key: &str| entry(as_dict(set.as_deref()?)?, key)?.downcast_ref::<NSNumber>().map(|value| !value.as_bool());
-            SWITCHES.map(|key| off(key) == Some(true))
+            let is = |key: &str, wanted: bool| {
+                let value = as_dict(set.as_deref()?).and_then(|set| entry(set, key))?;
+                Some(value.downcast_ref::<NSNumber>()?.as_bool() == wanted)
+            };
+            SWITCHES.iter().all(|key| is(key, false) == Some(true)) && is(LESSON_SEEN, true) == Some(true)
         });
-        if set.iter().all(|off| *off) {
+        if set {
             return Ok(());
         }
-        for key in SWITCHES {
-            self.run_tool(DEFAULTS, &["write", DOMAIN, key, "-bool", "NO"], call)?;
+        for (key, value) in SWITCHES.map(|key| (key, "NO")).into_iter().chain([(LESSON_SEEN, "YES")]) {
+            self.run_tool(DEFAULTS, &["write", DOMAIN, key, "-bool", value], call)?;
         }
         self.post("AppleKeyboardsPreferencesChangedNotification")?;
         self.post("AppleKeyboardsSettingsChangedNotification")

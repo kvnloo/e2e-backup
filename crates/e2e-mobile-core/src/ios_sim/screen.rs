@@ -5,7 +5,7 @@
 use super::device::Device;
 use super::objc::*;
 use crate::call::Call;
-use crate::settle::{self, PixelOrder, Pixels, Thumbnail};
+use crate::settle::{FrameTracker, PixelOrder, Pixels, Thumbnail};
 use crate::types::*;
 use block2::{ManualBlockEncoding, RcBlock};
 use objc2::rc::Retained;
@@ -15,7 +15,10 @@ use objc2_foundation::NSNumber;
 use std::ffi::{CStr, c_void};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Between two looks at whether the screen changed: a frame at 60 Hz.
+const FRAME: Duration = Duration::from_millis(16);
 
 #[link(name = "IOSurface", kind = "framework")]
 unsafe extern "C" {
@@ -160,20 +163,36 @@ impl Screen {
         Duration::from_nanos(uptime_ns().saturating_sub(self.drawn.load(Relaxed)))
     }
 
-    pub fn settle(&self, params: &SettleParams, call: &Call) -> Outcome<SettleResult> {
+    /// Waits until the screen holds still for `quiet_ms`. `still` is how long it is known to have done so already.
+    pub fn settle(&self, params: &SettleParams, still: Duration, call: &Call) -> Outcome<SettleResult> {
+        let started = Instant::now();
+        let (quiet, limit) = (Duration::from_millis(params.quiet_ms.into()), Duration::from_millis(params.timeout_ms.into()));
+        let answer = |settled, frames| SettleResult { settled, waited_ms: started.elapsed().as_secs_f64() * 1000.0, frames };
+        call.check()?;
+        if still >= quiet {
+            return Ok(answer(true, 0));
+        }
+        let mut tracker = FrameTracker::new(quiet);
+        let mut taken = started.checked_sub(still).unwrap_or(started);
         // The simulator says when it draws, so a screen that did not change is not read again.
         let mut last: Option<(u64, Thumbnail)> = None;
-        settle::wait_until_still(params, call, || {
-            let frames = self.frames();
-            match &last {
-                Some((seen, thumbnail)) if *seen == frames => Ok(thumbnail.clone()),
-                _ => {
-                    let thumbnail = self.thumbnail()?;
-                    last = Some((frames, thumbnail.clone()));
-                    Ok(thumbnail)
-                }
+        let mut frames = 0;
+        loop {
+            let drawn = self.frames();
+            let thumbnail = match last.take() {
+                Some((seen, thumbnail)) if seen == drawn => thumbnail,
+                _ => self.thumbnail()?,
+            };
+            last = Some((drawn, thumbnail.clone()));
+            let settled = tracker.observe(thumbnail, taken);
+            frames += 1;
+            let waited = started.elapsed();
+            if settled || waited >= limit {
+                return Ok(answer(settled, frames));
             }
-        })
+            call.wait(FRAME.min(limit - waited))?;
+            taken = Instant::now();
+        }
     }
 
     /// Which way the interface is turned. An app that does not turn with the device keeps its own way up.

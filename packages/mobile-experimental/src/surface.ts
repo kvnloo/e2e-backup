@@ -83,7 +83,7 @@ import {
   type Screen,
   type ScreenRead,
 } from './screen.ts';
-import { clipTo, dragToEdge, EDGE_DIRECTION, regionSignature } from './scroll-to.ts';
+import { clipTo, dragToEdge, EDGE_DIRECTION, regionSignature, showsEdge } from './scroll-to.ts';
 import { createLocalStorageBackend, type StateCommandRunner } from './state/index.ts';
 import { createLeaseStorageBackend, isValidAppId, MobileStateLifecycle, receiptDirectory, type StorageBackend } from './state/lifecycle.ts';
 import {
@@ -143,6 +143,8 @@ const STEADY_MS = 2_000;
 
 const STEADY_POLL_MS = 100;
 
+const STEADY_REST_MS = 500;
+
 const COVER_POLL_MS = 100;
 
 const COVER_READ_MAX_AGE_MS = 1_000;
@@ -152,12 +154,24 @@ const CHECKED_MARGIN_MS = 50;
 
 const CAPTURE_REUSE_MS = 500;
 
+const REST_QUIET_MS = { control: 150, screen: 500, scroll: 100, gesture: 50 } as const;
+
+const SCREEN_CHANGE_MS = 650;
+
+interface RestCondition {
+  readonly quietMs: number;
+  readonly notBefore: number;
+}
+
 const SETTLE_CAP_MS = 3_000;
 
 const DRAG_HOLD_MS = 600;
 const DRAG_MS = 500;
 
 const EDGE_DRAG_MS = 300;
+
+const EDGE_FLICK_MS = 60;
+const EDGE_FLICK_GAP_MS = 150;
 
 const MAX_LOCATED_REFS = 2048;
 
@@ -249,10 +263,13 @@ export class NativeMobileSurface {
   private lastActionAt = 0;
   private actions = 0;
   private lastGestureAt = 0;
+  private gestureAction: number | undefined;
   private screenBeforeAction: Screen | undefined;
   private latestScreen: Screen | undefined;
   private screenReadAction: number | undefined;
   private unchangedScreen: { readonly screen: Screen; readonly at: number } | undefined;
+  private rest: { readonly action: number; read?: ScreenRead } | undefined;
+  private layoutChangedAt: number | undefined;
 
   constructor(
     private readonly access: DeviceAccess,
@@ -838,7 +855,7 @@ export class NativeMobileSurface {
       startedAt,
       durationMs: Date.now() - startedAt,
       action,
-      ...(readsFocus ? { focusRead: startedAt - this.lastActionAt < this.settings.transitionMs ? 'transition' : 'settled' } : {}),
+      ...(readsFocus ? { focusRead: startedAt - this.lastActionAt < this.settings.transitionMs && this.rest?.action !== action ? 'transition' : 'settled' } : {}),
     };
   }
 
@@ -855,10 +872,16 @@ export class NativeMobileSurface {
       this.idCounter += 1;
       return `n${this.idCounter}`;
     });
+    if (this.changesLayout(screen)) this.layoutChangedAt = capture.startedAt;
     this.latestScreen = screen;
     if (!keyboardCheck) this.screenReadAction = capture.action;
     this.unchangedScreen = { screen, at: Date.now() };
     return screen;
+  }
+
+  private changesLayout(screen: Screen): boolean {
+    const known = this.layoutChangedAt === undefined ? this.screenBeforeAction : this.latestScreen;
+    return known?.read.layout !== screen.read.layout;
   }
 
   private inDp(): boolean {
@@ -983,17 +1006,54 @@ export class NativeMobileSurface {
     return input.remainingMs() > COVER_POLL_MS + nextTryMs;
   }
 
-  private async waitOutTransition(operation: EngineCall, budget: InputBudget, interval = this.settings.transitionMs): Promise<void> {
+  private async waitOutTransition(operation: EngineCall, budget: InputBudget, interval = this.settings.transitionMs, rest?: RestCondition): Promise<void> {
     await raceAbort(async () => {
       const remaining = interval - (Date.now() - this.lastActionAt);
       if (remaining <= 0) return;
       this.unchangedScreen = undefined;
       const available = budget.remainingMs();
-      if (available > 0) await this.timed('wait.transition', sleep(Math.min(remaining, available), operation.signal));
+      const waitMs = Math.min(remaining, available);
+      if (waitMs > 0) {
+        const endsAt = Date.now() + waitMs;
+        const wait = async (): Promise<boolean> => {
+          if (rest !== undefined && this.seesFrames && rest.notBefore < endsAt) {
+            const early = rest.notBefore - Date.now();
+            if (early > 0) await sleep(early, operation.signal);
+            if (await this.cameToRest(rest.quietMs, endsAt - Date.now(), budget)) return true;
+          }
+          const left = endsAt - Date.now();
+          if (left > 0) await sleep(left, operation.signal);
+          return false;
+        };
+        if (await this.timed('wait.transition', wait())) return;
+      }
       if (available < remaining) {
         throw new EngineError('OPERATION_TIMEOUT', 'transition could not finish within the action budget', { retryable: false });
       }
     }, operation.signal, 'transition wait');
+  }
+
+  private get seesFrames(): boolean {
+    return this.options.platform === 'ios' && this.driver?.session.device.kind === 'simulator';
+  }
+
+  private async cameToRest(quietMs: number, limitMs: number, budget: InputBudget): Promise<boolean> {
+    if (!this.seesFrames || limitMs <= quietMs) return false;
+    const { actions: action } = this;
+    const { settled } = await budget.read((call) => this.requireDriver().settle({ quietMs, timeoutMs: Math.floor(limitMs) }, call)).catch(() => ({ settled: false }));
+    if (settled) this.rest = { action };
+    return settled;
+  }
+
+  private restAfterChange(): RestCondition {
+    return { quietMs: REST_QUIET_MS.control, notBefore: this.layoutChangedAt === undefined ? 0 : this.layoutChangedAt + SCREEN_CHANGE_MS };
+  }
+
+  private restBeforeScreenAction(action: LocatorAction): RestCondition {
+    if (action.kind === 'swipe' && action.continuation) return { quietMs: REST_QUIET_MS.gesture, notBefore: 0 };
+    if (action.kind === 'swipe' && this.gestureAction === this.actions) return { quietMs: REST_QUIET_MS.scroll, notBefore: 0 };
+    const changedBy = Math.max(this.layoutChangedAt ?? 0, this.lastActionAt + SAME_SCREEN_READ_MS);
+    return { quietMs: REST_QUIET_MS.screen, notBefore: changedBy + SCREEN_CHANGE_MS };
   }
 
   private readsLastAction(read: ScreenRead): boolean {
@@ -1002,7 +1062,7 @@ export class NativeMobileSurface {
 
   private transitionWait(entry: NodeBinding): number {
     const { transitionMs } = this.settings;
-    if (Date.now() - this.lastActionAt >= transitionMs) return 0;
+    if (Date.now() - this.lastActionAt >= transitionMs || this.rest?.read === entry.read) return 0;
     const before = this.screenBeforeAction;
     if (before === undefined) return transitionMs;
     if (!this.readsLastAction(entry.read)) return Math.min(SAME_SCREEN_READ_MS, transitionMs);
@@ -1042,7 +1102,9 @@ export class NativeMobileSurface {
   }
 
   private noteGesture(operation: EngineCall): void {
-    if (operation.origin === 'test') this.lastGestureAt = Date.now();
+    if (operation.origin !== 'test') return;
+    this.lastGestureAt = Date.now();
+    this.gestureAction = this.actions + 1;
   }
 
   private async settled(
@@ -1052,13 +1114,15 @@ export class NativeMobileSurface {
     input: boolean,
     read: boolean,
     pick?: PickNode,
+    swipesOn = false,
   ): Promise<NodeBinding> {
     let current = entry;
     let fresh = !read;
     for (;;) {
       const wait = this.transitionWait(current);
       if (wait === 0 && fresh) return current;
-      await this.waitOutTransition(operation, budget, wait);
+      const rest = swipesOn ? { quietMs: REST_QUIET_MS.scroll, notBefore: 0 } : this.restAfterChange();
+      await this.waitOutTransition(operation, budget, wait, wait < this.settings.transitionMs ? undefined : rest);
       current = await this.relocated(current, operation, budget, input, pick);
       fresh = true;
     }
@@ -1073,6 +1137,11 @@ export class NativeMobileSurface {
     pick?: PickNode,
   ): Promise<NodeBinding> {
     let current = entry;
+    if (this.rest?.read === entry.read) return entry;
+    if (this.seesFrames && deadline > Date.now()) {
+      const limitMs = Math.min(STEADY_REST_MS, deadline - Date.now(), budget.remainingMs());
+      if (await this.timed('wait.stability', this.cameToRest(REST_QUIET_MS.control, limitMs, budget))) return this.relocated(entry, operation, budget, input, pick);
+    }
     for (;;) {
       const startsAt = Date.now() + STEADY_POLL_MS;
       if (startsAt >= deadline) return current;
@@ -1100,7 +1169,12 @@ export class NativeMobileSurface {
     pick: PickNode = (index) => refind(entry, index),
   ): Promise<NodeBinding> {
     return this.timed('relocate', (async () => {
+      const { rest } = this;
       const screen = await this.readScreen(operation, budget);
+      if (rest?.action === this.actions && rest.read === undefined) {
+        if (this.layoutChangedAt === screen.read.startedAt) this.rest = undefined;
+        else rest.read = screen.read;
+      }
       const found = pick(screen.index);
       if (input && (!screen.read.complete || found === undefined || !sameInputPolicy(entry.node, found.node))) {
         throw new EngineError('NODE_STALE', `input node ${entry.id} changed before mutation; observe and authorize it again`, { retryable: true });
@@ -1138,6 +1212,8 @@ export class NativeMobileSurface {
     this.screenBeforeAction = before !== undefined && this.readsLastAction(before.read) ? before : undefined;
     this.actions += 1;
     this.lastActionAt = Date.now();
+    this.rest = undefined;
+    this.layoutChangedAt = undefined;
     this.unchangedScreen = undefined;
     this.launchRestUntil = undefined;
   }
@@ -1166,10 +1242,11 @@ export class NativeMobileSurface {
     const reads = filling || kind === 'swipe';
     let target = kind === 'dragTo' ? this.current(entry) : entry;
     if (deterministic && kind === 'focus' && this.fieldFocus(target) === 'pending') {
-      await this.waitOutTransition(operation, input);
+      await this.waitOutTransition(operation, input, undefined, this.restAfterChange());
       throw new EngineError('NODE_STALE', `recheck focus on node ${target.id} after the transition`, { retryable: true });
     }
-    if (deterministic) target = await this.settled(target, operation, input, filling, reads);
+    const swipesOn = kind === 'swipe' && this.gestureAction === this.actions;
+    if (deterministic) target = await this.settled(target, operation, input, filling, reads, undefined, swipesOn);
     else if (reads) target = await this.relocated(target, operation, input, filling);
     if (filling && !target.takesText) throw refuseFill(target);
     if (!deterministic) return { target, steadyUntil: 0 };
@@ -1191,8 +1268,9 @@ export class NativeMobileSurface {
     const deterministic = operation.origin === 'test';
     if (deterministic) {
       const { transitionMs } = this.settings;
-      const interval = action.kind === 'swipe' && action.continuation ? Math.min(transitionMs, DEFAULT_TRANSITION_MS) : transitionMs;
-      await this.waitOutTransition(operation, input, interval);
+      const continues = action.kind === 'swipe' && action.continuation === true;
+      const interval = continues ? Math.min(transitionMs, DEFAULT_TRANSITION_MS) : transitionMs;
+      await this.waitOutTransition(operation, input, interval, this.restBeforeScreenAction(action));
     }
     if (action.kind === 'scrollTo') {
       const before = this.latestScreen;
@@ -1471,17 +1549,32 @@ export class NativeMobileSurface {
     const region = this.scrollRegion(rect, first.viewport, first.read, entry === undefined ? 'the screen' : `node ${entry.id}`);
     const signature = ({ index, read }: Screen): string | undefined => (read.complete ? regionSignature(index, region) : undefined);
     const { x, y, dx, dy } = dragWithin(region, EDGE_DIRECTION[edge], 0.5);
-    const swipe = { from: { x, y }, to: { x: x + dx, y: y + dy }, durationMs: EDGE_DRAG_MS };
+    const flicks = this.seesFrames;
+    const durationMs = flicks ? EDGE_FLICK_MS : EDGE_DRAG_MS;
+    const swipe = { from: { x, y }, to: { x: x + dx, y: y + dy }, durationMs };
+    let shown = first;
     await dragToEdge({
-      holdMs: EDGE_DRAG_MS,
+      holdMs: flicks ? EDGE_FLICK_MS + EDGE_FLICK_GAP_MS : EDGE_DRAG_MS,
       dragLength: Math.max(Math.abs(dx), Math.abs(dy)),
       drag: async (count) => {
         for (let sent = 0; sent < count; sent += 1) {
           if (operation.signal.aborted) throw cancelled('scrollTo cancelled');
-          await input.swipe((call) => driver.swipe(swipe, call), EDGE_DRAG_MS);
+          await input.swipe((call) => driver.swipe(swipe, call), durationMs);
+          if (flicks) await sleep(EDGE_FLICK_GAP_MS, operation.signal);
         }
       },
-      read: async () => signature(await this.readScreen(operation, input)),
+      read: async () => {
+        shown = await this.readScreen(operation, input);
+        return signature(shown);
+      },
+      ...(flicks
+        ? {
+          frames: {
+            cameToRest: (limitMs) => this.cameToRest(REST_QUIET_MS.scroll, limitMs, input),
+            showsEdge: () => showsEdge(shown.index, region, edge),
+          },
+        }
+        : {}),
       remainingMs: () => input.remainingMs(),
       wait: (ms) => sleep(ms, operation.signal),
     }, signature(first));

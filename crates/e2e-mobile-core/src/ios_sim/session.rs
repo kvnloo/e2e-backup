@@ -28,6 +28,15 @@ const AT_REST: Duration = Duration::from_millis(100);
 /// How long an aimed touch waits for motion on the screen to end, when the element itself holds still.
 const MOTION_LIMIT: u32 = 400;
 
+/// How old a snapshot may be for a touch to rely on it. An element can go without anything being drawn.
+const FRESH: Duration = Duration::from_millis(500);
+
+/// How long an element may be missing before it counts as gone. A screen that comes in can drop its elements for a moment.
+const GONE: Duration = Duration::from_secs(1);
+
+/// How long an app that just started may leave its first tree unanswered.
+const FIRST_ANSWER: Duration = Duration::from_secs(8);
+
 /// Text this long is pasted, since a field takes about 8 ms for each key.
 const PASTE_FROM: usize = 300;
 
@@ -74,6 +83,16 @@ struct State {
     /// The app that was last seen in front.
     app: Option<(i32, ForegroundAppInfo)>,
     link_prompts: Option<Vec<LinkPrompt>>,
+    /// When the last operation that acts on the device ended. What it set off may not have been drawn yet.
+    acted: Instant,
+    seen: Option<LastLook>,
+}
+
+/// What the last snapshot read, when it began, and how many frames had been drawn before it.
+struct LastLook {
+    look: Look,
+    at: Instant,
+    frames: u64,
 }
 
 /// One read of the app in front. Its frames are where the user sees them, in the viewport and orientation beside them.
@@ -129,6 +148,8 @@ impl State {
             first_locale: None,
             app: None,
             link_prompts: None,
+            acted: Instant::now(),
+            seen: None,
         };
         state.test_input(call)?;
         Ok(state)
@@ -168,6 +189,18 @@ impl State {
         }
         self.hid.confirm();
         Ok(())
+    }
+
+    /// Runs an operation that acts on the device, after which nothing that was read before holds.
+    fn acting<T>(&mut self, work: impl FnOnce(&mut Self) -> Outcome<T>) -> Outcome<T> {
+        let outcome = work(self);
+        self.acted = Instant::now();
+        self.seen = None;
+        outcome
+    }
+
+    fn settle(&self, params: &SettleParams, call: &Call) -> Outcome<SettleResult> {
+        self.screen.settle(params, self.screen.quiet_for().min(self.acted.elapsed()), call)
     }
 
     fn touch_screen_only(&self, what: &str) -> Outcome<()> {
@@ -248,10 +281,13 @@ impl State {
 
     fn snapshot(&mut self, params: &SnapshotParams, call: &Call) -> Outcome<RawSnapshot> {
         let started = Instant::now();
-        let Look { app, list, truncated, orientation, viewport } = self.look(params.max_children, call)?;
-        let tree = tree::read(&list, viewport, params);
-        let info = self.describe(app.pid);
-        let truncated = truncated || tree.truncated;
+        let frames = self.screen.frames();
+        let look = self.look(params.max_children, call)?;
+        let Look { orientation, viewport, .. } = look;
+        let tree = tree::read(&look.list, viewport, params);
+        let info = self.describe(look.app.pid);
+        let truncated = look.truncated || tree.truncated;
+        self.seen = params.max_children.is_none().then_some(LastLook { look, at: started, frames });
         let keyboard = if truncated && tree.keyboard == KeyboardInfo::Absent { KeyboardInfo::Unknown } else { tree.keyboard };
         Ok(RawSnapshot {
             nodes: tree.nodes,
@@ -334,19 +370,32 @@ impl State {
         const ALL: SnapshotParams = SnapshotParams { interactive_only: false, max_depth: None, max_children: None };
         let viewport = self.viewport(orientation);
         let (mut last, mut turned) = (None, false);
+        let mut missing: Option<Instant> = None;
+        let rests = self.screen.quiet_for() >= AT_REST;
+        // Nothing was drawn since the last snapshot, so the element is where that one found it.
+        let fresh = |seen: &LastLook| rests && seen.at.elapsed() < FRESH && seen.frames == self.screen.frames();
+        let mut known = self.seen.take().filter(fresh).map(|seen| seen.look);
         let mut read = |state: &mut Self| {
-            let look = state.look(None, call)?;
+            let look = match known.take() {
+                Some(look) => look,
+                None => state.look(None, call)?,
+            };
             turned = look.orientation != orientation;
             if turned {
                 return Err(DriverFailure::engine("the device turned"));
             }
             let seen = target.find(&tree::read(&look.list, viewport, &ALL).nodes).map(Seen::from);
             last = Some(look);
+            if seen.is_some() {
+                missing = None;
+            } else if missing.get_or_insert_with(Instant::now).elapsed() >= GONE {
+                return Err(DriverFailure::new(DriverErrorCode::ElementNotFound, format!("{}: the element is gone from the screen", call.label())));
+            }
             Ok(seen)
         };
-        let still = self.screen.quiet_for() >= AT_REST || {
+        let still = rests || {
             let params = SettleParams { quiet_ms: 50, timeout_ms: MOTION_LIMIT };
-            self.screen.settle(&params, call)?.settled
+            self.screen.settle(&params, Duration::ZERO, call)?.settled
         };
         let first = if still { read(self) } else { Ok(None) };
         let rect = first.and_then(|first| match BoundsTracker::new(viewport).observe(first, Instant::now(), true) {
@@ -597,7 +646,7 @@ impl State {
 
     fn answer(&mut self, button: &Element, call: &Call) -> Outcome<()> {
         // It takes no touch while it still grows into place.
-        self.screen.settle(&SettleParams { quiet_ms: 50, timeout_ms: 600 }, call)?;
+        self.screen.settle(&SettleParams { quiet_ms: 50, timeout_ms: 600 }, Duration::ZERO, call)?;
         let mut look = self.look(None, call)?;
         // The alert may have moved, or turned with the device, since it was found.
         if tree::same_button(&look.list, button).is_none() {
@@ -652,7 +701,7 @@ impl State {
             if self.device.notify_state(SCREEN_OFF)? != 0 {
                 self.hid.click(hid::HOME, call)?;
                 self.until(Duration::from_secs(2), call, |state, _| Ok(state.device.notify_state(SCREEN_OFF)? == 0))?;
-                self.screen.settle(&SettleParams { quiet_ms: 100, timeout_ms: 1000 }, call)?;
+                self.screen.settle(&SettleParams { quiet_ms: 100, timeout_ms: 1000 }, Duration::ZERO, call)?;
             }
             if !self.is_locked()? {
                 return Ok(());
@@ -686,11 +735,17 @@ impl State {
         // The app may be up already, and then needs no time to start.
         let warm =
             !params.relaunch && self.accessibility.frontmost(call)?.and_then(|app| self.describe(app.pid)).is_some_and(|app| app.bundle_id == *bundle_id);
-        let pid = change(&self.touched, call, || self.device.launch(bundle_id, &params.arguments, &params.environment, params.relaunch))?;
-        let info = ForegroundAppInfo { bundle_id: bundle_id.clone(), name: app.info.name, pid: u32::try_from(pid).ok() };
+        let launch = |state: &Self| change(&state.touched, call, || state.device.launch(bundle_id, &params.arguments, &params.environment, params.relaunch));
+        let mut pid = launch(self)?;
         if !warm {
             self.wait_for_launch(pid, bundle_id, call)?;
+            // On a busy Mac the request that found the app up can come too early for it, and then none gets an answer.
+            if params.relaunch && self.never_answers(pid, call)? {
+                pid = launch(self)?;
+                self.wait_for_launch(pid, bundle_id, call)?;
+            }
         }
+        let info = ForegroundAppInfo { bundle_id: bundle_id.clone(), name: app.info.name, pid: u32::try_from(pid).ok() };
         self.app = Some((pid, info.clone()));
         if let Some(url) = &params.url {
             self.open_url(url, call)?;
@@ -720,6 +775,23 @@ impl State {
                 }
                 _ => failure,
             })?;
+        }
+    }
+
+    /// Whether the app that just started has no answer to a request for its elements, however long it gets.
+    fn never_answers(&self, pid: i32, call: &Call) -> Outcome<bool> {
+        let patience = Call::new(call.label(), call.remaining().min(FIRST_ANSWER), call.token().clone());
+        loop {
+            let Some(app) = self.accessibility.frontmost(&patience).or_else(|failure| timed_out(failure, call))?.filter(|app| app.pid == pid) else {
+                return Ok(false);
+            };
+            if self.accessibility.elements(&app, Some(1), &patience).or_else(|failure| timed_out(failure, call))?.is_some() {
+                return Ok(false);
+            }
+            if patience.wait(POLL).is_err() {
+                call.check()?;
+                return Ok(is_running(pid));
+            }
         }
     }
 
@@ -825,7 +897,7 @@ impl State {
         change(&self.touched, call, || self.device.rotate(orientation))?;
         // An app that allows only some orientations stays as it is, as it does on a real device.
         if self.until(Duration::from_millis(1000), call, |state, _| Ok(state.screen.orientation() == orientation))? {
-            self.screen.settle(&SettleParams { quiet_ms: 60, timeout_ms: 1000 }, call)?;
+            self.screen.settle(&SettleParams { quiet_ms: 60, timeout_ms: 1000 }, Duration::ZERO, call)?;
         }
         Ok(())
     }
@@ -908,6 +980,12 @@ fn ms(duration: u32) -> Duration {
     Duration::from_millis(duration.into())
 }
 
+/// No answer, when it was only the shorter budget of one step that ran out, and not the call's.
+fn timed_out<T>(failure: DriverFailure, call: &Call) -> Outcome<Option<T>> {
+    call.check()?;
+    if failure.code == DriverErrorCode::Timeout { Ok(None) } else { Err(failure) }
+}
+
 /// Whether the process is the one that draws the home screen.
 fn is_home(pid: i32) -> bool {
     process_name(pid).is_some_and(|name| matches!(name.as_str(), "SpringBoard" | "PineBoard" | "HeadBoard"))
@@ -979,7 +1057,7 @@ macro_rules! act {
     ($session:expr, $call:expr, |$state:ident, $budget:ident| $work:expr) => {
         $session.0.act($call, move |$state, $budget| {
             $state.ready($budget)?;
-            $work
+            $state.acting(|$state| $work)
         })
     };
 }
@@ -1047,7 +1125,7 @@ impl MobileSession for Session {
 
     fn settle(&mut self, params: &SettleParams, call: &Call) -> Outcome<SettleResult> {
         let params = params.clone();
-        read!(self, call, |state, call| state.screen.settle(&params, call))
+        read!(self, call, |state, call| state.settle(&params, call))
     }
 
     fn tap(&mut self, params: &TapParams, call: &Call) -> Outcome<()> {

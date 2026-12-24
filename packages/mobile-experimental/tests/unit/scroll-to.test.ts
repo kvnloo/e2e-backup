@@ -98,13 +98,14 @@ describe('scrollTo on the device surface', () => {
     expect(phases).not.toContain('mobile.input');
   });
 
-  it('drags the screen until a drag moves nothing, sending more drags per read while it moves', async () => {
-    const h = await opened();
+  it.each([['ios', 60], ['android', 300]] as const)('drags the %s screen until a drag moves nothing, sending more drags per read while it moves', async (platform, durationMs) => {
+    const h = harness({ platform, transition: 0 });
+    await openHandle(h);
     const { root } = await h.handle.observe!({}, operation());
     screens(h, [scrolled(0), scrolled(300), scrolled(600), scrolled(600)]);
     const before = h.fake.calls.length;
     await h.handle.perform!(root.ref, { kind: 'scrollTo', edge: 'bottom' }, operation());
-    const calls = h.fake.calls.slice(before).filter((call) => call.method !== 'screenshot');
+    const calls = h.fake.calls.slice(before).filter((call) => call.method !== 'screenshot' && call.method !== 'settle');
     expect(calls.map((call) => call.method)).toEqual([
       'snapshot',
       'swipe',
@@ -118,7 +119,7 @@ describe('scrollTo on the device surface', () => {
       'snapshot',
     ]);
     const swipes = h.fake.of('swipe', before);
-    expect(swipes).toEqual(swipes.map(() => ({ from: { x: 195, y: 633 }, to: { x: 195, y: 211 }, durationMs: 300 })));
+    expect(swipes).toEqual(swipes.map(() => ({ from: { x: 195, y: 633 }, to: { x: 195, y: 211 }, durationMs })));
   });
 
   it('waits out the bounce at the edge, so reads that catch it at different heights still end the scroll', async () => {
@@ -134,6 +135,19 @@ describe('scrollTo on the device surface', () => {
     h.fake.respond('snapshot', () => scrolled(600 + (bounce.shift() ?? 0)));
     await h.handle.perform!(root.ref, { kind: 'scrollTo', edge: 'bottom' }, operation(5_000));
     expect(drags).toBe(1);
+  });
+
+  it('drags once more when a drag moved nothing while the list still reports rows past the edge', async () => {
+    const h = await opened();
+    const { root } = await h.handle.observe!({}, operation());
+    const list = (offset: number, hiddenBelow: boolean): ScreenFixture => {
+      const base = scrolled(offset);
+      return { ...base, nodes: base.nodes.map((node) => (node.label === 'Scroller' ? { ...node, scrollable: true, hiddenBelow } : node)) };
+    };
+    screens(h, [list(0, true), list(0, true), list(90, false)]);
+    const before = h.fake.calls.length;
+    await h.handle.perform!(root.ref, { kind: 'scrollTo', edge: 'bottom' }, operation());
+    expect(h.fake.of('swipe', before)).toHaveLength(5);
   });
 
   it('never reads a truncated capture as unchanged, so a capped tree does not end the scroll', async () => {
@@ -152,7 +166,7 @@ describe('scrollTo on the device surface', () => {
     const scroller = named(root, 'Scroller');
     await h.handle.perform!(scroller.ref, { kind: 'scrollTo', edge: 'top' }, operation());
     const swipes = h.fake.of('swipe');
-    expect(swipes).toEqual([{ from: { x: 195, y: 420 }, to: { x: 195, y: 620 }, durationMs: 300 }]);
+    expect(swipes).toEqual([{ from: { x: 195, y: 420 }, to: { x: 195, y: 620 }, durationMs: 60 }]);
   });
 
   it('keeps dragging the box it measured when the node\'s own label changes as it scrolls', async () => {

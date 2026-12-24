@@ -655,6 +655,28 @@ describe('deterministic actions', () => {
     expect(h.fake.tapped().at(-1)).toBe('About');
   });
 
+  it.each([
+    ['650 ms after its last change was read, once frames stop', true, 0, 850],
+    ['650 ms after a later read of another change', true, 500, 1_250],
+    ['after another round when the read that follows the wait shows another change', true, 700, 1_500],
+    ['no sooner than the whole transition while frames still change', false, 0, 2_000],
+  ] as const)('taps on a changed simulator screen %s', async (_name, settled, changesAt, expected) => {
+    const h = harness({ transition: 2_000 });
+    await openHandle(h);
+    h.fake.respond('settle', () => ({ settled, waitedMs: 0, frames: 0 }));
+    await sleep(2_100);
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    const tappedAt = Date.now();
+    await sleep(200);
+    h.fake.respond('snapshot', () => (changesAt > 0 && Date.now() - tappedAt >= changesAt ? settingsWith({ ...SHEET_BUTTON, identifier: 'moved' }) : settingsWith(SHEET_BUTTON)));
+    await observed(h, 'About');
+    await sleep(400);
+
+    await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
+
+    expect(Date.now() - tappedAt).toBe(expected);
+  });
+
   it('waits out the transition when a read right after the last action still listed the screen before it', async () => {
     const h = harness({ transition: 120 });
     await openHandle(h);
@@ -1064,7 +1086,7 @@ describe('deterministic actions', () => {
   it('fills, goes back, and taps at a point without settling; the agent keeps the settle path', async () => {
     const h = harness();
     await openHandle(h);
-    await sleep(0);
+    await sleep(500);
     const search = await observed(h, 'Search');
     await h.handle.perform!(search.ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
     expect(h.fake.lastArgs('fill')).toMatchObject({ target: { label: 'Search' }, text: 'blue' });
