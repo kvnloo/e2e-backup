@@ -39,8 +39,10 @@ mod attribute {
     pub const BASE_TYPE: i64 = 5004;
     pub const IDENTIFIER: i64 = 5019;
     pub const PLACEHOLDER: i64 = 5043;
+    /// Where the element is in the app's memory, which tells it from another that looks the same.
+    pub const ADDRESS: i64 = 5046;
     pub const AUTOMATION_TYPE: i64 = 5058;
-    pub const ALL: [i64; 8] = [AUTOMATION_TYPE, BASE_TYPE, LABEL, VALUE, IDENTIFIER, FRAME, TRAITS, PLACEHOLDER];
+    pub const ALL: [i64; 9] = [ADDRESS, AUTOMATION_TYPE, BASE_TYPE, LABEL, VALUE, IDENTIFIER, FRAME, TRAITS, PLACEHOLDER];
 }
 
 /// UIKit builds an element for every row of a table, on screen or not, so a very long list needs an end.
@@ -380,6 +382,7 @@ fn element(attributes: &Dict, depth: u32) -> Element {
         identifier: read(attribute::IDENTIFIER),
         value: read(attribute::VALUE),
         placeholder: read(attribute::PLACEHOLDER),
+        address: read(attribute::ADDRESS),
     }
 }
 

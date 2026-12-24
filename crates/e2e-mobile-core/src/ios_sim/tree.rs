@@ -2,6 +2,7 @@
 
 use super::device::LinkPrompt;
 use crate::types::*;
+use std::ops::Range;
 
 /// Raw values of `XCUIElementType`.
 pub mod kind {
@@ -144,6 +145,13 @@ mod trait_bit {
 
 const SCROLL_INDICATOR: &str = "_UIScrollViewScrollIndicator";
 const KEYBOARD_WINDOW: &str = "UIRemoteKeyboardWindow";
+/// Holds one view controller that is presented over others, such as a sheet, and stands right under the window.
+const PRESENTATION: &str = "UITransitionView";
+/// Holds the view of each view controller that a container, such as a navigation controller, shows. During a push it holds
+/// two, and it stays the same one afterwards.
+const CONTROLLER_HOLDER: &str = "UIViewControllerWrapperView";
+/// What a presentation draws and takes touches on, without the dimmed rest of the screen.
+const PRESENTED: &str = "UIDropShadowView";
 
 /// A bar taller than this share of the screen is a container of floating ones, and hides nothing by itself.
 const TALLEST_BAR: f64 = 0.4;
@@ -161,6 +169,8 @@ pub struct Element {
     pub identifier: String,
     pub value: String,
     pub placeholder: String,
+    /// The same for as long as the element lives. Empty when the system does not say.
+    pub address: String,
 }
 
 impl Element {
@@ -327,13 +337,27 @@ fn on_screen(elements: &[Element], screen: Rect) -> Vec<bool> {
 
 /// Something in front of other elements.
 struct Cover {
+    kind: CoverKind,
     at: usize,
     end: usize,
     rect: Rect,
-    /// A bar or the keyboard is in front of all its app shows, an alert only of what comes before it.
-    over_all: bool,
+    /// What it can be in front of. For an alert or a sheet that is what comes before it, for a bar all that is presented with
+    /// it as well, and for the keyboard everything.
+    over: Range<usize>,
+}
+
+#[derive(PartialEq)]
+enum CoverKind {
     /// Nothing beside it takes a touch either.
-    modal: bool,
+    Alert,
+    Panel,
+    /// A view controller that is presented over others.
+    Presented,
+    /// A navigation bar is in front of the other bars in what it stands above, which ends here.
+    Bar {
+        above: usize,
+    },
+    Keyboard,
 }
 
 pub struct Tree {
@@ -353,24 +377,25 @@ pub fn read(elements: &[Element], viewport: ViewportSize, params: &SnapshotParam
 
     let mut nodes: Vec<RawNode> = Vec::with_capacity(elements.len());
     let mut truncated = false;
-    // Per open ancestor: its depth here, whether it was kept, and what it clips its content to.
-    let mut open: Vec<(u32, bool, Rect)> = Vec::new();
+    // Per open ancestor: its position, whether it was kept, and what it clips its content to.
+    let mut open: Vec<(usize, bool, Rect)> = Vec::new();
     for (at, element) in elements.iter().enumerate() {
-        while open.pop_if(|(depth, ..)| *depth >= element.depth).is_some() {}
+        while open.pop_if(|(last, ..)| elements[*last].depth >= element.depth).is_some() {}
+        // The view of a view controller, whose address says which screen this is, when nothing else may.
+        let is_held = || open.last().is_some_and(|(parent, ..)| elements[*parent].class == CONTROLLER_HOLDER);
+        let is_controller = element.class == PRESENTATION || is_held();
         let clip = open.last().map_or(screen, |(.., clip)| *clip);
         let depth = open.iter().filter(|(_, kept, _)| *kept).count() as u32;
         let too_deep = params.max_depth.is_some_and(|max| depth > max);
         truncated |= too_deep && on_screen[at];
         let kept = !too_deep && on_screen[at] && element.class != SCROLL_INDICATOR && (!params.interactive_only || is_interactive(element));
         let clips = element.is_scroller() && !element.frame.is_empty();
-        open.push((element.depth, kept, if clips { overlap(&clip, &element.frame) } else { clip }));
+        open.push((at, kept, if clips { overlap(&clip, &element.frame) } else { clip }));
         if !kept {
             continue;
         }
         let (above, below) = if clips { hidden(elements, at, ends[at]) } else { (false, false) };
-        let center = element.frame.center();
-        let reachable = !element.frame.is_empty() && contains(&clip, center);
-        let covered = || covers.iter().any(|cover| cover.hides(at, on_keyboard[at], center, &element.frame, elements, &ends));
+        let reachable = !element.frame.is_empty() && contains(&clip, element.frame.center());
         let role = described_role(element);
         let secure = element.is_secure();
         let text = |text: &str| Some(text.to_owned()).filter(|text| !text.is_empty());
@@ -393,8 +418,9 @@ pub fn read(elements: &[Element], viewport: ViewportSize, params: &SnapshotParam
             scrollable: element.is_scroller(),
             hidden_above: above,
             hidden_below: below,
-            hittable: enabled && reachable && !covered(),
+            hittable: enabled && reachable && !is_covered(at, on_keyboard[at], elements, &ends, &covers),
             on_keyboard: on_keyboard[at],
+            window_id: text(&element.address).filter(|_| is_controller),
             ..RawNode::new(nodes.len() as u32, depth, name(element.kind))
         });
     }
@@ -495,33 +521,74 @@ fn keyboard(elements: &[Element], on_keyboard: &[bool], screen: &Rect) -> Keyboa
     KeyboardInfo::Visible { frame: overlap(&band, screen) }
 }
 
-fn covers(elements: &[Element], ends: &[usize], viewport: ViewportSize, keyboard: &KeyboardInfo) -> Vec<Cover> {
-    let mut covers: Vec<Cover> = Vec::new();
+/// For each element, where the presentation it is in ends. The ones after it in the same window are in front of it.
+fn presentation_ends(elements: &[Element], ends: &[usize]) -> Vec<usize> {
+    let mut within = vec![elements.len(); elements.len()];
+    let mut window: Option<usize> = None;
     for (at, element) in elements.iter().enumerate() {
-        let (rect, end) = (element.frame, ends[at]);
-        let bar = matches!(element.kind, NAVIGATION_BAR | TAB_BAR | TOOLBAR) && rect.height <= viewport.height * TALLEST_BAR;
-        let panel = matches!(element.kind, ALERT | SHEET | POPOVER);
-        if (bar || panel) && !rect.is_empty() {
-            covers.push(Cover { at, end, rect, over_all: bar, modal: element.kind == ALERT });
+        if element.kind == WINDOW {
+            window = Some(at);
+        } else if let Some(window) = window.filter(|window| element.class == PRESENTATION && elements[*window].depth + 1 == element.depth) {
+            within[window..at].iter_mut().for_each(|end| *end = (*end).min(at));
+            within[at..ends[at]].fill(ends[at]);
         }
     }
+    within
+}
+
+fn covers(elements: &[Element], ends: &[usize], viewport: ViewportSize, keyboard: &KeyboardInfo) -> Vec<Cover> {
+    let presentation_ends = presentation_ends(elements, ends);
+    let mut covers: Vec<Cover> = Vec::new();
+    // The position of each open ancestor.
+    let mut open: Vec<usize> = Vec::new();
+    for (at, element) in elements.iter().enumerate() {
+        while open.pop_if(|last| elements[*last].depth >= element.depth).is_some() {}
+        let (rect, end, parent) = (element.frame, ends[at], open.last().copied());
+        let (kind, over) = match element.kind {
+            ALERT => (Some(CoverKind::Alert), 0..at),
+            SHEET | POPOVER => (Some(CoverKind::Panel), 0..at),
+            NAVIGATION_BAR | TAB_BAR | TOOLBAR if rect.height <= viewport.height * TALLEST_BAR => {
+                let above = parent.filter(|_| element.kind == NAVIGATION_BAR).map_or(end, |parent| ends[parent]);
+                (Some(CoverKind::Bar { above }), 0..presentation_ends[at])
+            }
+            _ if element.class == PRESENTED && parent.is_some_and(|parent| elements[parent].class == PRESENTATION) => {
+                // A page may embed another app's screen, as a contact does its poster. That one covers nothing outside it.
+                let holder = open.iter().rev().nth(1);
+                (holder.map(|_| CoverKind::Presented), holder.copied().unwrap_or(at)..at)
+            }
+            _ => (None, 0..0),
+        };
+        if let Some(kind) = kind.filter(|_| !rect.is_empty()) {
+            covers.push(Cover { kind, at, end, rect, over });
+        }
+        open.push(at);
+    }
     if let KeyboardInfo::Visible { frame } = keyboard {
-        covers.push(Cover { at: elements.len(), end: elements.len(), rect: *frame, over_all: true, modal: false });
+        let end = elements.len();
+        covers.push(Cover { kind: CoverKind::Keyboard, at: end, end, rect: *frame, over: 0..end });
     }
     covers
 }
 
-impl Cover {
-    fn hides(&self, at: usize, on_keyboard: bool, center: Point, frame: &Rect, elements: &[Element], ends: &[usize]) -> bool {
-        let inside = (self.at..self.end).contains(&at);
-        let is_ancestor = at < self.at && ends[at] > self.at;
-        // The system lists some elements twice, once in the bar they are on and once beside it.
-        let twin = || elements.get(self.at..self.end).is_some_and(|parts| parts.iter().any(|part| part.frame == *frame));
-        if inside || is_ancestor || (on_keyboard && self.at == elements.len()) || (!self.over_all && at > self.at) {
+/// Whether something is in front of an element where a tap would land.
+fn is_covered(at: usize, on_keyboard: bool, elements: &[Element], ends: &[usize], covers: &[Cover]) -> bool {
+    let frame = elements[at].frame;
+    let bar_of = covers.iter().find(|cover| matches!(cover.kind, CoverKind::Bar { .. }) && (cover.at..cover.end).contains(&at));
+    covers.iter().any(|cover| {
+        let inside = (cover.at..cover.end).contains(&at);
+        let is_ancestor = at < cover.at && ends[at] > cover.at;
+        let is_behind = match (&cover.kind, bar_of.map(|bar| (bar.end, &bar.kind))) {
+            (CoverKind::Keyboard, _) => on_keyboard,
+            (CoverKind::Bar { .. }, Some((end, CoverKind::Bar { above }))) => (end..*above).contains(&cover.at),
+            _ => false,
+        };
+        if inside || is_ancestor || is_behind || !cover.over.contains(&at) {
             return false;
         }
-        (self.modal || contains(&self.rect, center)) && !twin()
-    }
+        // The system lists some elements twice, once in the bar they are on and once beside it.
+        let twin = || cover.kind != CoverKind::Presented && elements.get(cover.at..cover.end).is_some_and(|parts| parts.iter().any(|part| part.frame == frame));
+        (cover.kind == CoverKind::Alert || contains(&cover.rect, frame.center())) && !twin()
+    })
 }
 
 /// Whether a vertical scroller has content above and below what it shows. Its indicator says how far it is scrolled and
@@ -552,14 +619,6 @@ fn hidden(elements: &[Element], at: usize, end: usize) -> (bool, bool) {
 
 /// Turns the frames of the home screen's process into the interface's, as an app's are.
 pub fn face_user(elements: &mut [Element], orientation: Orientation, upright: ViewportSize) {
-    // Upside down, which only an iPad turns, all of its windows are listed as on the screen held upright, and their shape
-    // does not tell.
-    if orientation == Orientation::PortraitUpsideDown {
-        for Element { frame, .. } in elements {
-            (frame.x, frame.y) = (upright.width - frame.x - frame.width, upright.height - frame.y - frame.height);
-        }
-        return;
-    }
     crate::facing::face_user(elements.iter_mut().map(|element| (element.depth, &mut element.frame)), orientation, upright);
 }
 
@@ -769,6 +828,75 @@ mod tests {
         let tree = read(&elements, SCREEN, &ALL);
         let hittable: Vec<_> = tree.nodes.iter().filter(|node| node.hittable && node.role == "Button").filter_map(|node| node.label.as_deref()).collect();
         assert_eq!(hittable, ["back", "shown", "back twin"]);
+    }
+
+    /// Frames and classes of New Contact in Contacts on iOS 27: a sheet over a list, whose own bar is where the sheet's is.
+    #[test]
+    fn a_sheet_is_in_front_of_the_bars_of_the_screen_behind_it() {
+        let full = [0.0, 0.0, 390.0, 844.0];
+        let sheet = [0.0, 47.0, 390.0, 797.0];
+        let of = |class: &str, element: Element| Element { class: class.into(), ..element };
+        let mut elements = app();
+        elements.extend([
+            of(PRESENTATION, el(2, OTHER, "", full)),
+            of(PRESENTED, el(3, OTHER, "", full)),
+            el(4, NAVIGATION_BAR, "Contacts", [0.0, 47.0, 390.0, 54.0]),
+            el(5, BUTTON, "Back", [16.0, 47.0, 44.0, 44.0]),
+            el(4, COLLECTION_VIEW, "", full),
+            el(5, BUTTON, "Kate Bell", [2.0, 242.0, 372.0, 65.0]),
+            of(PRESENTATION, el(2, OTHER, "", full)),
+            el(3, OTHER, "dimming", [-390.0, -844.0, 1170.0, 2532.0]),
+            of(PRESENTED, el(3, OTHER, "", sheet)),
+            el(4, BUTTON, "Sheet Grabber", [145.0, 43.0, 100.0, 24.0]),
+            el(4, OTHER, "", sheet),
+            el(5, NAVIGATION_BAR, "New Contact", [0.0, 63.0, 390.0, 54.0]),
+            el(6, BUTTON, "close", [20.0, 67.0, 36.0, 36.0]),
+            el(6, BUTTON, "Done", [334.0, 67.0, 36.0, 36.0]),
+            el(5, OTHER, "", sheet),
+            el(6, TABLE, "", sheet),
+            el(7, BUTTON, "add address", [16.0, 63.0, 358.0, 51.0]),
+            el(7, BUTTON, "add date", [2.0, 242.0, 372.0, 65.0]),
+            // Empty, and behind the navigation bar.
+            el(6, TOOLBAR, "Toolbar", [0.0, 68.0, 390.0, 48.0]),
+        ]);
+        let hittable = |elements: &[Element]| -> Vec<String> {
+            let tree = read(elements, SCREEN, &ALL);
+            tree.nodes.into_iter().filter(|node| node.hittable && node.role == "Button").filter_map(|node| node.label).collect()
+        };
+        assert_eq!(hittable(&elements), ["Sheet Grabber", "close", "Done", "add date"]);
+        // Without the sheet the list is in front again.
+        assert_eq!(hittable(&elements[..8]), ["Back", "Kate Bell"]);
+        // A window over the app may let touches through, so its views hide nothing in the window before.
+        let overlay = [el(1, WINDOW, "", full), of(PRESENTATION, el(2, OTHER, "", full)), of(PRESENTED, el(3, OTHER, "", full))];
+        assert_eq!(hittable(&[&elements[..8], &overlay].concat()), ["Back", "Kate Bell"]);
+        // The poster on a contact's card is a scene of its own, with the same views as a sheet.
+        let poster = [of("_UIScenePresentationView", el(5, OTHER, "", full)), of(PRESENTATION, el(6, OTHER, "", full)), of(PRESENTED, el(7, OTHER, "", full))];
+        assert_eq!(hittable(&[&elements[..8], &poster].concat()), ["Back", "Kate Bell"]);
+        // A sheet of half the height leaves what it does not reach.
+        elements[10].frame = Rect { y: 422.0, height: 422.0, ..elements[10].frame };
+        assert!(hittable(&elements).contains(&"Kate Bell".to_owned()));
+    }
+
+    #[test]
+    fn a_push_shows_by_the_view_that_a_navigation_controller_holds() {
+        let full = [0.0, 0.0, 390.0, 844.0];
+        let at = |address: &str, class: &str, element: Element| Element { address: address.into(), class: class.into(), ..element };
+        let holder = || at("holder", CONTROLLER_HOLDER, el(2, OTHER, "", full));
+        // The first screen has a navigation controller of its own.
+        let first = || {
+            vec![
+                at("first", "UIView", el(3, OTHER, "", full)),
+                at("inner", CONTROLLER_HOLDER, el(4, OTHER, "", full)),
+                at("tab", "UIView", el(5, OTHER, "", full)),
+            ]
+        };
+        let second = || vec![at("second", "UIView", el(3, OTHER, "", full)), at("button", "UIButton", el(4, BUTTON, "Continue", full))];
+        let screens = |views: Vec<Element>| -> Vec<String> {
+            read(&[app(), vec![holder()], views].concat(), SCREEN, &ALL).nodes.into_iter().filter_map(|node| node.window_id).collect()
+        };
+        assert_eq!(screens(first()), ["first", "tab"]);
+        assert_eq!(screens([first(), second()].concat()), ["first", "tab", "second"]);
+        assert_eq!(screens(second()), ["second"]);
     }
 
     #[test]

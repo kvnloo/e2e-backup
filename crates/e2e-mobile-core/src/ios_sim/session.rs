@@ -13,6 +13,7 @@ use crate::driver::{Claim, MobileSession, OpenedSession};
 use crate::settle::{self, BoundsTracker, Placement, Seen};
 use crate::types::*;
 use crate::typing::{Kept, incomplete, kept};
+use std::cmp::Ordering;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -27,10 +28,21 @@ const POLL: Duration = Duration::from_millis(40);
 const AT_REST: Duration = Duration::from_millis(100);
 
 /// How long an aimed touch waits for motion on the screen to end, when the element itself holds still.
-const MOTION_LIMIT: u32 = 400;
+const MOTION_LIMIT: Duration = Duration::from_millis(400);
+
+/// How long a list may coast on after a fling. A touch meanwhile only stops it, and WebKit reports where its elements are
+/// too seldom to tell from that whether they move.
+const COAST: Duration = Duration::from_millis(3000);
 
 /// How old a snapshot may be for a touch to rely on it. An element can go without anything being drawn.
 const FRESH: Duration = Duration::from_millis(500);
+
+/// How old the last read may be for a snapshot to be made of it, when nothing was drawn since. A caller that finds an element
+/// and then acts on it takes two in a row.
+const SAME_MOMENT: Duration = Duration::from_millis(60);
+
+/// How long after an input an app may show what it did without a frame that tells.
+const REACTION: Duration = Duration::from_millis(100);
 
 /// How long an element may be missing before it counts as gone. A screen that comes in can drop its elements for a moment.
 const GONE: Duration = Duration::from_secs(1);
@@ -93,6 +105,8 @@ struct State {
     /// When the last operation that acts on the device ended. What it set off may not have been drawn yet.
     acted: Instant,
     seen: Option<LastLook>,
+    /// When a finger last let go at full speed, until a touch waited for what that set in motion.
+    flung: Option<Instant>,
 }
 
 /// What the last snapshot read, when it began, and how many frames had been drawn before it.
@@ -157,6 +171,7 @@ impl State {
             link_prompts: None,
             acted: Instant::now(),
             seen: None,
+            flung: None,
         };
         state.test_input(call)?;
         Ok(state)
@@ -295,12 +310,17 @@ impl State {
     fn snapshot(&mut self, params: &SnapshotParams, call: &Call) -> Outcome<RawSnapshot> {
         let started = Instant::now();
         let frames = self.screen.frames();
-        let look = self.look(params.max_children, call)?;
+        let holds = |seen: &LastLook| seen.frames == frames && seen.at.elapsed() < SAME_MOMENT && seen.at.saturating_duration_since(self.acted) >= REACTION;
+        let known = self.seen.take().filter(|seen| params.max_children.is_none() && holds(seen));
+        let (look, at) = match known {
+            Some(seen) => (seen.look, seen.at),
+            None => (self.look(params.max_children, call)?, started),
+        };
         let Look { orientation, viewport, .. } = look;
         let tree = tree::read(&look.list, viewport, params);
         let info = self.describe(look.app.pid);
         let truncated = look.truncated || tree.truncated;
-        self.seen = params.max_children.is_none().then_some(LastLook { look, at: started, frames });
+        self.seen = params.max_children.is_none().then_some(LastLook { look, at, frames });
         let keyboard = if truncated && tree.keyboard == KeyboardInfo::Absent { KeyboardInfo::Unknown } else { tree.keyboard };
         Ok(RawSnapshot {
             nodes: tree.nodes,
@@ -385,6 +405,7 @@ impl State {
         let (mut last, mut turned) = (None, false);
         let mut missing: Option<Instant> = None;
         let rests = self.screen.quiet_for() >= AT_REST;
+        let flung = self.flung.take();
         // Nothing was drawn since the last snapshot, so the element is where that one found it.
         let fresh = |seen: &LastLook| rests && seen.at.elapsed() < FRESH && seen.frames == self.screen.frames();
         let mut known = self.seen.take().filter(fresh).map(|seen| seen.look);
@@ -407,7 +428,9 @@ impl State {
             Ok(seen)
         };
         let still = rests || {
-            let params = SettleParams { quiet_ms: 50, timeout_ms: MOTION_LIMIT };
+            let coasts = COAST.saturating_sub(flung.map_or(COAST, |flung| flung.elapsed()));
+            let quiet = if coasts.is_zero() { AT_REST / 2 } else { AT_REST };
+            let params = SettleParams { quiet_ms: quiet.as_millis() as u32, timeout_ms: coasts.max(MOTION_LIMIT).as_millis() as u32 };
             self.screen.settle(&params, Duration::ZERO, call)?.settled
         };
         let first = if still { read(self) } else { Ok(None) };
@@ -425,8 +448,14 @@ impl State {
         let from = self.aim(params.from, None, call)?;
         let to = self.aim_within(params.to, from.orientation)?;
         let over = ms(params.duration_ms);
-        let ending = if over < STEP { Ending::Flung } else { Ending::Slowed };
-        self.hid.drag(from.upright, to, Duration::ZERO, over, ending, call)
+        let (over, ending) = match over.cmp(&STEP) {
+            Ordering::Less => (over, Ending::Flung),
+            Ordering::Equal => (STEP_PACE, Ending::Slowed),
+            Ordering::Greater => (over, Ending::Slowed),
+        };
+        self.hid.drag(from.upright, to, Duration::ZERO, over, ending, call)?;
+        self.flung = matches!(ending, Ending::Flung).then(Instant::now);
+        Ok(())
     }
 
     fn drag(&mut self, params: &DragParams, call: &Call) -> Outcome<()> {
@@ -483,10 +512,24 @@ impl State {
         }
         self.hid.type_keys(keys, pace, call)?;
         let Some(named) = named.filter(|_| !text.is_empty()) else { return Ok(()) };
+        let mut old = field.as_ref().filter(|field| field.is_filled()).map(|field| field.value.clone()).unwrap_or_default();
+        let mut unsure = None;
         let mut slowly = false;
         loop {
-            match self.wait_for_text(text, &named, call)? {
+            match self.wait_for_text(text, &old, &named, call)? {
                 Typed::Whole => return Ok(()),
+                // The app shows the same again, though Shift surely counted, so that is the form it gives the text.
+                Typed::Unsure(now) if unsure.as_ref() == Some(&now) => return Ok(()),
+                Typed::Unsure(now) if unsure.is_none() => {
+                    unsure = Some(now);
+                    slowly = true;
+                    self.with_hardware_keyboard(call, |state| {
+                        state.hid.select_all(call)?;
+                        state.hid.type_keys(text.chars(), pace.max(SLOW_PACE), call)?;
+                        call.wait(READ)
+                    })?;
+                    continue;
+                }
                 Typed::Start(rest) => {
                     let mut rest = rest.chars();
                     if !self.takes_more(rest.by_ref().take(1), &named, pace, call)? {
@@ -495,14 +538,15 @@ impl State {
                     // It had room for more, so it lost keys. A password does not tell which.
                     if named.kind != tree::kind::SECURE_TEXT_FIELD {
                         self.hid.type_keys(rest, pace.max(SLOW_PACE), call)?;
-                        return if self.wait_for_text(text, &named, call)? == Typed::Whole { Ok(()) } else { Err(incomplete(call.label())) };
+                        return if self.wait_for_text(text, "", &named, call)? == Typed::Whole { Ok(()) } else { Err(incomplete(call.label())) };
                     }
                 }
-                Typed::Garbled | Typed::Nothing => {}
+                Typed::Garbled | Typed::Nothing | Typed::Unsure(_) => {}
             }
             if std::mem::replace(&mut slowly, true) {
                 return Err(incomplete(call.label()));
             }
+            old.clear();
             self.with_shift(true, call, |state| {
                 state.hid.select_all(call)?;
                 state.clear(call)?;
@@ -513,8 +557,6 @@ impl State {
 
     /// Runs `work`, whose keys need Shift if `shifts` says so, with what the system takes for Shift to count.
     fn with_shift<T>(&mut self, shifts: bool, call: &Call, work: impl FnOnce(&mut Self) -> Outcome<T>) -> Outcome<T> {
-        /// The last keys are lost when the keyboard they came from is gone before the app reads them.
-        const READ: Duration = Duration::from_millis(100);
         if !shifts || !self.drops_shift || self.attached {
             return work(self);
         }
@@ -616,7 +658,7 @@ impl State {
     }
 
     /// Waits until the field holds what was typed, or no longer changes.
-    fn wait_for_text(&mut self, text: &str, named: &Naming, call: &Call) -> Outcome<Typed> {
+    fn wait_for_text(&mut self, text: &str, old: &str, named: &Naming, call: &Call) -> Outcome<Typed> {
         const UNCHANGED: Duration = Duration::from_millis(300);
         const EMPTY: Duration = Duration::from_millis(1000);
         let mut last: Option<(String, Instant)> = None;
@@ -628,7 +670,7 @@ impl State {
                 typed = Typed::Whole;
                 return Ok(true);
             };
-            typed = compare(text, field);
+            typed = compare(text, old, field);
             let since = match &last {
                 Some((value, since)) if *value == field.value => *since,
                 _ => Instant::now(),
@@ -1067,11 +1109,14 @@ const TAP: Duration = Duration::from_millis(30);
 /// Between two keys that nothing checks afterwards. Slow enough for an app that handles each on another thread.
 const BLIND_PACE: Duration = Duration::from_millis(16);
 
-/// Between two keys while an app brings up the keyboard.
-const BUSY_PACE: Duration = Duration::from_millis(20);
+/// Between two keys while an app brings up the keyboard. Right after a launch, a React Native app lost some at 8 ms.
+const BUSY_PACE: Duration = Duration::from_millis(12);
 
 /// Between two keys for an app that lost some.
 const SLOW_PACE: Duration = Duration::from_millis(40);
+
+/// How long an app may take to read the keys of a keyboard. The last ones are lost when it is gone before that.
+const READ: Duration = Duration::from_millis(100);
 
 /// What a field holds, next to what was typed into it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1082,10 +1127,13 @@ enum Typed {
     Start(String),
     /// Only some of it, or in another order.
     Garbled,
+    /// This, which is either the form the app gives the text or what is left of it.
+    Unsure(String),
     Nothing,
 }
 
-fn compare(text: &str, field: &Element) -> Typed {
+/// `old` is what the field held before.
+fn compare(text: &str, old: &str, field: &Element) -> Typed {
     // A line break at the end may have sent the text off.
     let expected = text.trim_end_matches('\n');
     let sent = expected.len() < text.len();
@@ -1097,8 +1145,9 @@ fn compare(text: &str, field: &Element) -> Typed {
         let rest: String = expected.chars().skip(value.chars().count()).collect();
         return if rest.is_empty() { Typed::Whole } else { Typed::Start(rest) };
     }
-    match kept(value, expected) {
+    match kept(value, old, expected) {
         Kept::Whole => Typed::Whole,
+        Kept::Unsure => Typed::Unsure(value.to_owned()),
         Kept::Start(rest) => Typed::Start(rest.to_owned()),
         Kept::Part => Typed::Garbled,
     }
@@ -1137,6 +1186,10 @@ fn focused(elements: &[Element]) -> Option<&Element> {
 /// From this long on a swipe is a step through a list, not a fling. A list that coasts goes further than the step, and a
 /// row can go past between two of them.
 const STEP: Duration = Duration::from_millis(800);
+
+/// What a swipe of just that length takes, which is a step of `scrollUntilVisible` unless its caller chose another. The finger
+/// goes as far and stops as softly, so the list rests where it would after the full time. From about 250 ms down it coasts.
+const STEP_PACE: Duration = Duration::from_millis(400);
 
 fn ms(duration: u32) -> Duration {
     Duration::from_millis(duration.into())
@@ -1560,7 +1613,7 @@ mod tests {
     #[test]
     fn only_text_that_lost_characters_is_typed_again() {
         let field = |kind, value: &str| Element { kind, value: value.into(), placeholder: "Name".into(), ..Default::default() };
-        let read = |text: &str, value: &str| compare(text, &field(tree::kind::TEXT_FIELD, value));
+        let read = |text: &str, value: &str| compare(text, "", &field(tree::kind::TEXT_FIELD, value));
         assert_eq!(read("q -- 42", "q -- 42"), Typed::Whole);
         assert_eq!(read("q -- 42", "q -- 2"), Typed::Garbled);
         assert_eq!(read("q -- 42", "q --42 "), Typed::Garbled);
@@ -1569,9 +1622,13 @@ mod tests {
         assert_eq!(read("5551234", "555-1234"), Typed::Whole);
         assert_eq!(read("ab1", "AB1"), Typed::Whole);
         assert_eq!(read("hello\n", ""), Typed::Whole);
+        assert_eq!(
+            (read("Ada", "ada"), compare("Ada", "Bob", &field(tree::kind::TEXT_FIELD, "Bob"))),
+            (Typed::Unsure("ada".into()), Typed::Unsure("Bob".into()))
+        );
         // A field that is full, unless keys are still on their way.
         assert_eq!(read("123456", "1234"), Typed::Start("56".into()));
-        let secret = |value: &str| compare("1234", &field(tree::kind::SECURE_TEXT_FIELD, value));
+        let secret = |value: &str| compare("1234", "", &field(tree::kind::SECURE_TEXT_FIELD, value));
         assert_eq!((secret("••••"), secret("•••"), secret("")), (Typed::Whole, Typed::Start("4".into()), Typed::Nothing));
     }
 }

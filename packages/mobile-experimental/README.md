@@ -71,6 +71,17 @@ Keyboard in the Simulator menu. On iOS 26, text with capitals or symbols such as
 `@` needs that keyboard, as does replacing what a field holds, so the software
 keyboard leaves and comes back during such a fill, which takes about a second.
 
+### What a session changes on a simulator
+
+A session turns on two accessibility settings, `ApplicationAccessibilityEnabled`
+and `AutomationEnabled` in `com.apple.Accessibility`, and leaves them on. Xcode's
+own UI tests set the second one too. Without it, the switches in Apple's Settings
+have no name and no state. An app that was open before picks it up when it starts
+again.
+
+A swipe of 800 ms, the default for scrolling, takes 400 ms on a simulator. It
+ends just as slowly, so the content stops where it would have.
+
 ## Move from `@e2e-dev/mobile`
 
 Change the import. `mobile()` takes the same options for local devices, and

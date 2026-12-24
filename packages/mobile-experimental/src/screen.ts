@@ -21,6 +21,7 @@ export interface ScreenRead {
   readonly action: number;
   readonly complete: boolean;
   readonly layout: string;
+  readonly stage: Stage | undefined;
   readonly keyboardVisible: boolean;
   readonly keyboardTop: number | undefined;
 }
@@ -45,10 +46,51 @@ export function readScreen(capture: Capture, mintId: () => string): Screen {
       action,
       complete: !raw.truncated,
       layout: layoutOf(projection.index),
+      stage: stageOf(raw),
       keyboardVisible: keyboardShownIn(raw) === true,
       keyboardTop: keyboardTop(viewport, frame, drawn),
     },
   };
+}
+
+const KEYBOARD_WINDOWS: ReadonlySet<string | undefined> = new Set(['UITextEffectsWindow', 'UIRemoteKeyboardWindow']);
+
+const CONTROLLER_HOLDER = 'UIViewControllerWrapperView';
+
+export interface Stage {
+  readonly controllers: string;
+  readonly windows: string;
+  readonly presented: boolean;
+  readonly changing: boolean;
+}
+
+function stageOf({ nodes, unit }: RawSnapshot): Stage | undefined {
+  if (unit !== 'pt') return undefined;
+  const controllers: string[] = [];
+  const windows: string[] = [];
+  const open: { readonly depth: number; readonly holdsControllers: boolean; children: number }[] = [];
+  let presented = false;
+  let changing = false;
+  for (const { depth, role, subrole, windowId } of nodes) {
+    while ((open.at(-1)?.depth ?? -1) >= depth) open.pop();
+    const parent = open.at(-1);
+    const isFirst = (parent?.children ?? 0) === 0;
+    if (parent !== undefined) parent.children += 1;
+    if (windowId !== undefined && parent?.holdsControllers === true) {
+      controllers.push(windowId);
+      changing ||= !isFirst;
+    } else if (role === 'Alert') {
+      presented = true;
+    } else if (role === 'Window' && !KEYBOARD_WINDOWS.has(subrole)) {
+      windows.push(role);
+      presented ||= windows.length > 1;
+    } else if (windowId !== undefined) {
+      if (isFirst) windows.push(windowId);
+      else presented = true;
+    }
+    open.push({ depth, holdsControllers: subrole === CONTROLLER_HOLDER, children: 0 });
+  }
+  return controllers.length + windows.length === 0 ? undefined : { controllers: controllers.join(' '), windows: windows.join(' '), presented, changing };
 }
 
 function keyboardTop({ height }: ViewportSize, ...bands: readonly (Rect | undefined)[]): number | undefined {

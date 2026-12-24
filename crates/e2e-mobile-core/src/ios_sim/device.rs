@@ -570,13 +570,18 @@ impl Device {
         self.post("AppleKeyboardsSettingsChangedNotification")
     }
 
-    /// Lets the apps that start from now on tell what they show. A test runner of Xcode's turns that off when it ends, for
-    /// all apps, also while this session runs.
+    /// Lets the apps that start from now on tell all they show. A test runner of Xcode's turns the first switch off when it
+    /// ends, for all apps, also while this session runs. The second it turns on and leaves so: without it, some of Apple's
+    /// own screens, such as the switches in Settings, have rows with no name and no state.
     pub fn keep_accessible(&self, call: &Call) -> Outcome<()> {
         const DOMAIN: &str = "com.apple.Accessibility";
-        const SWITCH: &str = "ApplicationAccessibilityEnabled";
-        if self.switches(DOMAIN, &[SWITCH]) == [Some(false)] {
-            self.run_tool(DEFAULTS, &["write", DOMAIN, SWITCH, "-bool", "YES"], call)?;
+        const ACCESSIBLE: &str = "ApplicationAccessibilityEnabled";
+        const AUTOMATED: &str = "AutomationEnabled";
+        let set = self.switches(DOMAIN, &[ACCESSIBLE, AUTOMATED]);
+        for (key, is_off) in [(ACCESSIBLE, set[0] == Some(false)), (AUTOMATED, set[1] != Some(true))] {
+            if is_off {
+                self.run_tool(DEFAULTS, &["write", DOMAIN, key, "-bool", "YES"], call)?;
+            }
         }
         Ok(())
     }

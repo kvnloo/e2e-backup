@@ -429,6 +429,7 @@ impl Session {
         let old = found.map(shown_text).unwrap_or_default();
         let erase = old.chars().count();
         let mut delay = *key_delay_ms;
+        let mut unsure = None;
         if erase <= MOST_BACKSPACES {
             self.enter_text(text, erase, *sensitive, delay, call)?;
             match after_input(self.typed(text, old, &field, call))? {
@@ -436,6 +437,7 @@ impl Session {
                 Typed::Start(held) => return after_input(self.complete(text, &held, &field, params, call)),
                 Typed::KeptOld => {}
                 Typed::LostKeys => delay = slowly,
+                Typed::Unsure(now) => (unsure, delay) = (Some(now), slowly),
             }
         }
         after_input((|| {
@@ -445,8 +447,11 @@ impl Session {
                 match self.typed(text, "", &field, call)? {
                     Typed::Whole => return Ok(()),
                     Typed::Start(held) => return self.complete(text, &held, &field, params, call),
+                    // The app shows the same again, so that is the form it gives the text.
+                    Typed::Unsure(now) if unsure.as_ref() == Some(&now) => return Ok(()),
+                    Typed::Unsure(now) if unsure.is_none() => (unsure, delay) = (Some(now), slowly),
                     Typed::KeptOld | Typed::LostKeys if delay != slowly => delay = slowly,
-                    Typed::KeptOld | Typed::LostKeys => return Err(incomplete(call.label())),
+                    Typed::KeptOld | Typed::LostKeys | Typed::Unsure(_) => return Err(incomplete(call.label())),
                 }
             }
         })())
@@ -493,7 +498,7 @@ impl Session {
     /// Goes on with a text whose start alone the field shows. A field that is full takes not one character more, and then
     /// has all it is going to.
     fn complete(&mut self, text: &str, held: &str, field: &Filled, params: &FillParams, call: &Call) -> Outcome<()> {
-        let Kept::Start(rest) = kept(held, text) else { return Ok(()) };
+        let Kept::Start(rest) = kept(held, "", text) else { return Ok(()) };
         let (next, rest) = rest.split_at(rest.chars().next().map_or(0, char::len_utf8));
         self.enter_text(next, 0, params.sensitive, params.key_delay_ms, call)?;
         let changed = |screen: &RawSnapshot| field.find(screen).is_none_or(|found| shown_text(found) != held).then(|| field.find(screen).is_some());
@@ -662,6 +667,8 @@ enum Typed {
     KeptOld,
     /// Only some of the text, or all of it in another order.
     LostKeys,
+    /// This, which is either the form the app gives the text or what is left of it.
+    Unsure(String),
 }
 
 fn compare(now: &str, old: &str, text: &str) -> Typed {
@@ -673,8 +680,9 @@ fn compare(now: &str, old: &str, text: &str) -> Typed {
     if now == old || now.strip_prefix(text).is_some_and(|rest| old.ends_with(rest)) {
         return Typed::KeptOld;
     }
-    match kept(now, text) {
+    match kept(now, old, text) {
         Kept::Whole => Typed::Whole,
+        Kept::Unsure => Typed::Unsure(now.to_owned()),
         Kept::Start(_) => Typed::Start(now.to_owned()),
         Kept::Part => Typed::LostKeys,
     }
@@ -1186,6 +1194,7 @@ mod tests {
         // The app formats what was typed.
         assert_eq!(compare("(555) 123", "777", "555123"), Typed::Whole);
         assert_eq!((compare("tster", "", "tester"), compare("test", "", "tester")), (Typed::LostKeys, Typed::Start("test".into())));
+        assert_eq!(compare("ada", "", "Ada"), Typed::Unsure("ada".into()));
     }
 
     #[test]

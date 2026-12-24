@@ -7,6 +7,9 @@ use crate::types::DriverFailure;
 pub enum Kept<'a> {
     /// All of the text, or the form the app gives it.
     Whole,
+    /// Either a form the app gives it, such as all lowercase, or what is left after keys or their Shift were lost. Typing it
+    /// again tells: an app does the same twice.
+    Unsure,
     /// Its start, and what did not follow: the field is full, or lost the last keys.
     Start(&'a str),
     /// Only some of it, or all of it in another order.
@@ -30,11 +33,44 @@ fn kind(char: char) -> Kind {
     }
 }
 
-pub fn kept<'a>(shown: &str, text: &'a str) -> Kept<'a> {
-    let mut rest: Vec<char> = text.chars().collect();
-    // A character that nobody typed is the app's own, and so is the form of the whole text.
-    if !shown.chars().all(|char| rest.iter().position(|typed| *typed == char).map(|at| rest.remove(at)).is_some()) {
+/// What the key of a shifted character types on a US keyboard when its Shift is lost.
+fn without_shift(char: char) -> char {
+    const SHIFTED: &str = "!@#$%^&*()_+{}|:\"~<>?";
+    const PLAIN: &str = "1234567890-=[]\\;'`,./";
+    let sign = SHIFTED.chars().zip(PLAIN.chars()).find_map(|(shifted, plain)| (shifted == char).then_some(plain));
+    sign.unwrap_or_else(|| char.to_ascii_lowercase())
+}
+
+/// Whether `shown` is some of `text` in its order, by what counts as the same character, and all pairs that differ.
+fn picked(shown: impl Iterator<Item = char>, text: impl Iterator<Item = char>, same: impl Fn(char, char) -> bool) -> Option<Vec<(char, char)>> {
+    let mut text = text;
+    let mut changed = Vec::new();
+    for shown in shown {
+        let typed = text.find(|typed| same(shown, *typed))?;
+        if shown != typed {
+            changed.push((shown, typed));
+        }
+    }
+    Some(changed)
+}
+
+/// Whether a field still has its old text next to the new one, or instead of it, so that nothing was selected.
+fn keeps_old(shown: &str, old: &str, text: &str) -> bool {
+    let is_typed = |rest: &str| picked(rest.chars(), text.chars(), |shown, typed| shown == typed || shown == without_shift(typed)).is_some();
+    !old.is_empty() && [shown.strip_prefix(old), shown.strip_suffix(old)].into_iter().flatten().any(is_typed)
+}
+
+/// `old` is what the field held before, and empty for one that was cleared.
+pub fn kept<'a>(shown: &str, old: &str, text: &'a str) -> Kept<'a> {
+    if shown == text {
         return Kept::Whole;
+    }
+    if keeps_old(shown, old, text) {
+        return Kept::Unsure;
+    }
+    let mut rest: Vec<char> = text.chars().collect();
+    if !shown.chars().all(|char| rest.iter().position(|typed| *typed == char).map(|at| rest.remove(at)).is_some()) {
+        return changed(shown, text);
     }
     // A field for digits drops every space and sign, and a lost key is one of a kind that is still there.
     let takes = |char: char| shown.chars().any(|other| kind(other) == kind(char));
@@ -48,6 +84,23 @@ pub fn kept<'a>(shown: &str, text: &'a str) -> Kept<'a> {
         }
     }
     Kept::Whole
+}
+
+/// What to make of a text that has characters nobody typed.
+fn changed(shown: &str, text: &str) -> Kept<'static> {
+    if let Some(changed) = picked(shown.chars(), text.chars(), |shown, typed| shown == typed || shown == without_shift(typed)) {
+        // An app may show capitals small, but none turns `@` into `2`.
+        return if changed.iter().all(|(_, typed)| typed.is_alphabetic()) { Kept::Unsure } else { Kept::Part };
+    }
+    // The spaces and signs are the app's own, and it leaves out no letter or digit of the text.
+    let said = |text: &str| text.chars().filter(|char| char.is_alphanumeric()).collect::<Vec<_>>();
+    let (shown, text) = (said(shown), said(text));
+    let folded = |shown: char, typed: char| shown.to_lowercase().eq(typed.to_lowercase());
+    match picked(shown.iter().copied(), text.iter().copied(), folded) {
+        Some(changed) if shown.len() < text.len() || changed.iter().any(|(_, typed)| typed.is_uppercase()) => Kept::Unsure,
+        // All of it, or a text of the app's own, such as another way to write a date.
+        _ => Kept::Whole,
+    }
 }
 
 /// The text did not arrive whole, though it was typed slowly too.
@@ -65,11 +118,32 @@ mod tests {
     fn a_lost_key_is_told_from_a_full_field_and_from_the_form_an_app_gives_the_text() {
         let whole = [("tester", "tester"), ("(555) 123", "555123"), ("NEW", "new"), ("555123", "(555) 123"), ("123", "abc 1-2-3"), ("anna", "anna  ")];
         for (shown, text) in whole {
-            assert_eq!(kept(shown, text), Kept::Whole, "{shown} of {text}");
+            assert_eq!(kept(shown, "", text), Kept::Whole, "{shown} of {text}");
         }
-        assert_eq!([kept("1234", "123456"), kept("555123", "(555) 123-45")], [Kept::Start("56"), Kept::Start("45")]);
+        assert_eq!([kept("1234", "", "123456"), kept("555123", "", "(555) 123-45")], [Kept::Start("56"), Kept::Start("45")]);
         for (shown, text) in [("tster", "tester"), ("ester", "tester"), ("tesetr", "tester"), ("124", "1234"), ("ab c", "a b c")] {
-            assert_eq!(kept(shown, text), Kept::Part, "{shown} of {text}");
+            assert_eq!(kept(shown, "", text), Kept::Part, "{shown} of {text}");
         }
+    }
+
+    #[test]
+    fn text_that_lost_its_shift_is_never_taken_for_the_form_an_app_gives_it() {
+        for (shown, text) in [("ada", "Ada"), ("grace hopper", "Grace Hopper"), ("ada Lovelace", "Ada Lovelace"), ("ada", "A da")] {
+            assert_eq!(kept(shown, "", text), Kept::Unsure, "{shown} of {text}");
+        }
+        for (shown, text) in [("ad", "Ada"), ("jane2shop.com", "jane@shop.com"), ("jane2shop.com", "Jane@Shop.com"), ("hi1", "Hi!"), ("a-b", "a_b")] {
+            assert_eq!(kept(shown, "", text), Kept::Part, "{shown} of {text}");
+        }
+    }
+
+    #[test]
+    fn a_format_hides_neither_a_lost_key_nor_the_old_text() {
+        assert_eq!([kept("555-123", "", "5551234"), kept("$1,00", "", "1000"), kept("555-1234", "", "5551234")], [Kept::Unsure, Kept::Unsure, Kept::Whole]);
+        assert_eq!(kept("Dec 24, 2026", "", "2026-12-24"), Kept::Whole, "a text of the app's own");
+        let old = "grace hopper";
+        for shown in ["grace hopperAda", "grace hopperada", "Adagrace hopper", old] {
+            assert_eq!(kept(shown, old, "Ada"), Kept::Unsure, "{shown}");
+        }
+        assert_eq!(kept("Ada", old, "Ada"), Kept::Whole);
     }
 }
