@@ -474,7 +474,6 @@ export class StepTraceSession {
     const start = await this.captureStart();
     const trace = entry.payload;
     this.recordedBy = trace.recordedBy;
-    this.recordedChecks = trace.verify;
     if (!this.host.traceEligible) {
       this.info = this.missed('truncated', trace.actions.length);
       this.unreadableScreen = true;
@@ -574,6 +573,7 @@ export class StepTraceSession {
       this.guardInAction = undefined;
     }
     this.consumedReplay = outcome.summaries.length > 0 || outcome.uncertainAction !== undefined || outcome.stoppedMidAction === true;
+    if (this.consumedReplay) this.recordedChecks = trace.verify;
     if (!this.consumedReplay && !this.host.traceEligible) this.unreadableScreen = true;
     this.actionsCompleted = outcome.completed;
     this.toolStop = outcome.toolStop;

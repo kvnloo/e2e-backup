@@ -1,6 +1,6 @@
 import { canonicalDigest } from '../internal/ids.ts';
 import type { JsonValue } from '../types.ts';
-import { droppedStepValue, isLiteral } from '../agent/derived.ts';
+import { droppedStepValue, isLiteral, sameWording } from '../agent/derived.ts';
 import type { RecordedAction } from './trace.ts';
 import { priorScopeLabel, resultScopeLabel, scopeBeforeTap } from '../agent/container-label.ts';
 import { redactNode, type NodeRedaction, type RedactedNode } from '../agent/observation.ts';
@@ -272,12 +272,12 @@ export function lostStepValue(
   params: Readonly<Record<string, JsonValue>> | undefined,
 ): string | undefined {
   const worded = (checks: readonly ReplayCheck[]) => checks.filter(({ check }) => check !== 'count');
-  const shown = (checks: readonly ReplayCheck[]) =>
-    checks.flatMap(({ expected, name, text, withinLabel }) => [expected, name, text, withinLabel]).filter((part) => part !== undefined).join(' ');
+  const shown = ({ expected, name, text, withinLabel }: ReplayCheck) => [expected, name, text, withinLabel].filter((part) => part !== undefined).join(' ');
+  const said = ({ expected, name, text }: ReplayCheck) => expected ?? text ?? name ?? '';
   const after = worded(next);
   for (const prior of worded(recorded)) {
-    const same = after.filter((check) => LOCATOR_FIELDS.every((field) => check[field] === prior[field]));
-    const dropped = droppedStepValue(shown([prior]), shown(same.length ? same : after), instruction, params);
+    const same = after.filter((check) => LOCATOR_FIELDS.every((field) => check[field] === prior[field]) || sameWording(said(check), said(prior)));
+    const dropped = droppedStepValue(shown(prior), (same.length ? same : after).map(shown).join(' '), instruction, params);
     if (dropped !== undefined) return dropped;
   }
   return undefined;

@@ -70,14 +70,19 @@ export function droppedStepValue(
   instruction: string,
   params: Readonly<Record<string, JsonValue>> | undefined,
 ): string | undefined {
+  const shown = normalize(before);
   const kept = normalize(after);
-  const step = [instruction, ...paramStrings(params)].map(normalize);
-  const named = (word: string) => isDataShaped(word) && step.some((text) => hasWord(text, word));
-  return normalize(before)
-    .split(' ')
-    .map((chunk) => chunk.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
-    .flatMap((chunk) => (named(chunk) ? [chunk] : chunk.split(/[^\p{L}\p{N}]+/u).filter(named)))
-    .find((value) => !hasWord(kept, value));
+  return [instruction, ...paramStrings(params)]
+    .flatMap((text) => normalize(text).split(' '))
+    .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+    .flatMap((word) => [word, ...word.split(/[^\p{L}\p{N}]+/u)])
+    .filter(isDataShaped)
+    .find((value) => hasWord(shown, value) && !hasWord(kept, value));
+}
+
+export function sameWording(left: string, right: string): boolean {
+  const words = (text: string) => normalize(text).split(' ').filter((word) => !isDataShaped(word)).join(' ');
+  return words(left) !== '' && words(left) === words(right);
 }
 
 export function hasWord(text: string, needle: string): boolean {

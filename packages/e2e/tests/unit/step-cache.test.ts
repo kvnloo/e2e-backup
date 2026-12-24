@@ -832,9 +832,10 @@ describe('StepTraceSession', () => {
   it.each([
     { repaired: 'another number', step: 'open customer 41', was: 'Customer 41 opened', verify: [{ ...savedCheck, expected: 'Customer 42 opened' }], writes: 0 },
     { repaired: 'the number in new wording', step: 'open customer 41', was: 'Customer 41 opened', verify: [{ ...savedCheck, expected: 'Opened customer 41' }], writes: 1 },
-    { repaired: 'the parts of the ID swapped', step: 'open customer 41-17', was: 'Customer 41-17 opened', verify: [{ ...savedCheck, expected: 'Customer 17-41 opened' }], writes: 0 },
-    { repaired: 'another number while another text has the digit', step: 'open customer 1', was: 'Customer 1 opened', verify: [{ ...savedCheck, expected: 'Customer 2 opened' }, { text: '1 invoice', check: 'visible' }], writes: 0 },
-    { repaired: 'another number in a new place beside a count of 1', step: 'open customer 1', was: 'Customer 1 opened', verify: [{ text: 'Customer 2 opened', check: 'visible' }, { testId: 'row', withinTestId: 'rows', check: 'count', expected: '1' }], writes: 0 },
+    { repaired: 'the parts of the ID swapped after a label', step: 'open customer 41-17', was: 'Customer:41-17 opened', verify: [{ ...savedCheck, expected: 'Customer:17-41 opened' }], writes: 0 },
+    { repaired: 'another number in new wording while another text has the digit', step: 'open customer 1', was: 'Customer 1 opened', verify: [{ ...savedCheck, expected: 'Opened customer 2' }, { text: '1 invoice', check: 'visible' }], writes: 0 },
+    { repaired: 'another number in a new place while another text has the digit', step: 'open customer 1', was: 'Customer 1 opened', verify: [{ text: 'Customer 2 opened', check: 'visible' }, { text: '1 invoice', check: 'visible' }], writes: 0 },
+    { repaired: 'another number in a new place and new wording beside a count of 1', step: 'open customer 1', was: 'Customer 1 opened', verify: [{ text: 'Opened customer 2', check: 'visible' }, { testId: 'row', withinTestId: 'rows', check: 'count', expected: '1' }], writes: 0 },
   ] as const)('stages $writes recordings when the check repaired after an end-mismatch shows $repaired', async ({ step, was, verify, writes }) => {
     const [result] = verify;
     const note: SemanticNode = { ref: { id: 'note', revision: 'r1' }, role: 'paragraph', text: '1 invoice' };
@@ -846,6 +847,20 @@ describe('StepTraceSession', () => {
     expect(session.replayedPrefix?.stopReason).toBe('end-mismatch');
     await session.conclude('passed', 'the customer page is open', undefined, verify);
     expect(context.staged.filter(({ kind }) => kind === 'write')).toHaveLength(writes);
+  });
+
+  it('stages a live recording whose check drops a number the step names when no recorded action ran', async () => {
+    const context = entryContext({
+      startPath: '/form',
+      actions: [{ name: 'tap', summary: 'tap button "Open"', target: { role: 'button', name: 'Open' } }],
+      verify: [{ ...savedCheck, expected: 'Customer 41 opened' }],
+    });
+    const session = recordingSession(context, ['/pricing', '/customers', '/customers'], [[], [savedMarker]], { instruction: 'open customer 41' });
+    expect(await session.begin()).toBeUndefined();
+    expect(session.cacheInfo?.reason).toBe('wrong-context');
+    session.record({ name: 'navigate', url: '/customers' });
+    await session.conclude('passed', 'the customer page is open', undefined, [savedCheck]);
+    expect(stagedTrace(context).verify).toEqual([savedCheck]);
   });
 
   it('awaits eviction when a read-only handoff cannot validate a replacement check', async () => {
