@@ -229,6 +229,8 @@ pub struct Tree {
     pub display: Display,
     /// How long nothing was drawn and no input went out; `None` while nothing watches the screen.
     pub quiet_ms: Option<u32>,
+    /// How long ago the picture last changed, when it did since the last input and frames may still come that look the same.
+    pub unseen_ms: Option<u32>,
     /// A window forbids captures of itself (`FLAG_SECURE`).
     pub content_hidden: bool,
     pub windows: Vec<Window>,
@@ -354,10 +356,11 @@ impl<'a> Reader<'a> {
     pub fn tree(&mut self) -> Outcome<Tree> {
         let display = self.display()?;
         let quiet_ms = u32::try_from(self.int()?).ok();
+        let unseen_ms = u32::try_from(self.int()?).ok();
         let content_hidden = self.flag()?;
         let count = self.short()?;
         let windows = (0..count).map(|_| self.window()).collect::<Outcome<_>>()?;
-        Ok(Tree { display, quiet_ms, content_hidden, windows })
+        Ok(Tree { display, quiet_ms, unseen_ms, content_hidden, windows })
     }
 
     fn window(&mut self) -> Outcome<Window> {

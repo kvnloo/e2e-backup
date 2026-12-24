@@ -10,6 +10,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -28,8 +29,6 @@ import java.util.concurrent.TimeoutException;
 final class Nodes {
   private static final int PREFETCH =
       AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_DEPTH_FIRST | AccessibilityNodeInfo.FLAG_PREFETCH_UNINTERRUPTIBLE;
-  /** A node of the cache comes well under this, and one the app is asked for well over it. */
-  private static final long ASKED_NANOS = 1_000_000;
   private static final int HELPERS = 8;
   /** Android gives an app 5 s to answer for one node, so a child that takes longer never comes. */
   private static final long CHILD_SECONDS = 10;
@@ -43,6 +42,10 @@ final class Nodes {
   private final SparseLongArray scrolled;
   /** The client's own way to a node, which the public ones wrap. Null when this Android does not have it. */
   private Method find;
+  /** A look into the client's cache that asks no app. Null when this Android does not have it. */
+  private Method held;
+  private Method childId;
+  private Object cache;
   private int connection;
   private long rootId;
   private final ExecutorService helpers = Executors.newFixedThreadPool(HELPERS, task -> {
@@ -64,14 +67,31 @@ final class Nodes {
     } catch (ReflectiveOperationException missing) {
       find = null;
     }
+    try {
+      Object shared = Class.forName(CLIENT).getMethod("getCache", int.class).invoke(null, connection);
+      childId = AccessibilityNodeInfo.class.getMethod("getChildId", int.class);
+      held = shared.getClass().getMethod("getNode", int.class, long.class);
+      cache = shared;
+    } catch (ReflectiveOperationException | RuntimeException missing) {
+      held = null;
+    }
   }
 
   /**
    * Runs a read on the thread that takes accessibility events, so that none is handled meanwhile. An event drops what the
    * cache has of the view it is about, and a list that scrolls sends one with each frame.
+   *
+   * What was read does not stay in the cache. An event about a cached node has Android ask the app for it again, on the same
+   * thread, and an app that was stopped in the meantime holds that thread, and the next read, for 5 s.
    */
   void undisturbed(Callable<Void> read) throws Exception {
-    FutureTask<Void> task = new FutureTask<>(read);
+    FutureTask<Void> task = new FutureTask<>(() -> {
+      try {
+        return read.call();
+      } finally {
+        dropCache(ui);
+      }
+    });
     if (events == null || !events.postAtFrontOfQueue(task)) task.run();
     result(task, READ_SECONDS);
   }
@@ -87,8 +107,17 @@ final class Nodes {
     return ui.getWindows();
   }
 
+  /** The root of each window, in order, or null for one whose app does not answer. The apps are asked at the same time. */
+  List<AccessibilityNodeInfo> roots(List<AccessibilityWindowInfo> windows) throws Exception {
+    List<Future<AccessibilityNodeInfo>> asked = new ArrayList<>(windows.size());
+    for (AccessibilityWindowInfo window : windows) asked.add(helpers.submit(() -> root(window)));
+    List<AccessibilityNodeInfo> roots = new ArrayList<>(windows.size());
+    for (Future<AccessibilityNodeInfo> root : asked) roots.add(result(root, CHILD_SECONDS));
+    return roots;
+  }
+
   /** The root and the nodes below it. A window's own `getRoot` goes around the cache, and so brings the root alone. */
-  AccessibilityNodeInfo root(AccessibilityWindowInfo window) {
+  private AccessibilityNodeInfo root(AccessibilityWindowInfo window) {
     if (find != null) {
       try {
         Object client = Class.forName(CLIENT).getMethod("getInstance").invoke(null);
@@ -100,29 +129,61 @@ final class Nodes {
     return Build.VERSION.SDK_INT >= 33 ? window.getRoot(PREFETCH) : window.getRoot();
   }
 
-  /**
-   * The first `wanted` children. A fetch brings the nodes below the one it is for, and not the ones beside it. So once the app
-   * had to be asked for a child, it is asked for the rest at once.
-   */
-  List<AccessibilityNodeInfo> children(AccessibilityNodeInfo node, int wanted) throws Exception {
-    List<AccessibilityNodeInfo> children = new ArrayList<>(wanted);
-    int next = 0;
-    for (boolean asked = false; next < wanted && !asked; next++) {
-      long started = System.nanoTime();
-      keep(children, child(node, next));
-      asked = System.nanoTime() - started > ASKED_NANOS;
-    }
-    List<Future<AccessibilityNodeInfo>> rest = new ArrayList<>(wanted - next);
-    for (; next < wanted; next++) {
-      int at = next;
-      rest.add(helpers.submit(() -> child(node, at)));
-    }
-    for (Future<AccessibilityNodeInfo> child : rest) keep(children, result(child, CHILD_SECONDS));
-    return children;
+  /** Runs `work` next to a read. */
+  <T> Future<T> aside(Callable<T> work) {
+    return helpers.submit(work);
   }
 
-  private static void keep(List<AccessibilityNodeInfo> children, AccessibilityNodeInfo child) {
-    if (child != null) children.add(child);
+  /** A node and the children it was read with, which are null where the app did not give one. */
+  static final class Branch {
+    final AccessibilityNodeInfo node;
+    final Branch[] children;
+
+    Branch(AccessibilityNodeInfo node, int wanted) {
+      this.node = node;
+      children = new Branch[wanted];
+    }
+  }
+
+  /** A child the app was asked for. */
+  private static final class Gap {
+    final Branch parent;
+    final int at, depth;
+    final Future<AccessibilityNodeInfo> answer;
+
+    Gap(Branch parent, int at, int depth, Future<AccessibilityNodeInfo> answer) {
+      this.parent = parent;
+      this.at = at;
+      this.depth = depth;
+      this.answer = answer;
+    }
+  }
+
+  /** One tree for each root, which is null where the root is. */
+  List<Branch> trees(List<AccessibilityNodeInfo> roots, int maxDepth, int maxChildren) throws Exception {
+    ArrayDeque<Gap> gaps = new ArrayDeque<>();
+    List<Branch> trees = new ArrayList<>(roots.size());
+    for (AccessibilityNodeInfo root : roots) trees.add(root == null ? null : grow(root, 0, maxDepth, maxChildren, gaps));
+    for (Gap gap; (gap = gaps.poll()) != null; ) {
+      AccessibilityNodeInfo node = result(gap.answer, CHILD_SECONDS);
+      if (node != null) gap.parent.children[gap.at] = grow(node, gap.depth, maxDepth, maxChildren, gaps);
+    }
+    return trees;
+  }
+
+  /**
+   * The part of a tree that is here already. What is missing is asked for on the way, all of it at once: an answer brings the
+   * nodes below the one it is for, and not the ones beside it.
+   */
+  private Branch grow(AccessibilityNodeInfo node, int depth, int maxDepth, int maxChildren, ArrayDeque<Gap> gaps) throws ReflectiveOperationException {
+    Branch branch = new Branch(node, depth >= maxDepth ? 0 : Math.min(node.getChildCount(), maxChildren));
+    for (int i = 0; i < branch.children.length; i++) {
+      int at = i;
+      AccessibilityNodeInfo child = held == null ? null : (AccessibilityNodeInfo) held.invoke(cache, node.getWindowId(), childId.invoke(node, at));
+      if (child != null) branch.children[at] = grow(child, depth + 1, maxDepth, maxChildren, gaps);
+      else gaps.add(new Gap(branch, at, depth + 1, helpers.submit(() -> child(node, at))));
+    }
+    return branch;
   }
 
   private static AccessibilityNodeInfo child(AccessibilityNodeInfo node, int at) {
@@ -134,7 +195,7 @@ final class Nodes {
     else ui.setServiceInfo(ui.getServiceInfo());
   }
 
-  private static <T> T result(Future<T> future, long seconds) throws Exception {
+  static <T> T result(Future<T> future, long seconds) throws Exception {
     try {
       return future.get(seconds, TimeUnit.SECONDS);
     } catch (TimeoutException stuck) {

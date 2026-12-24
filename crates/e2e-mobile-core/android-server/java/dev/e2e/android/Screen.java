@@ -16,10 +16,13 @@ import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 
 /** The pixels of the default display: captures of it, and whether it holds still. */
 final class Screen {
   private static final int MIRROR_WIDTH = 270, MIRROR_HEIGHT = 600;
+  /** The columns along each side that a scroll bar takes, which fades for a while after a list came to rest. */
+  private static final int SCROLL_BAR = 3;
   /** One pixel in this many is compared, along each side of the mirror. */
   private static final int STEP = 2;
   /** The limits of `src/settle.rs`: a caret or a spinner stays under them, and anything that moves passes them. */
@@ -27,6 +30,11 @@ final class Screen {
   private static final double STILL_SHARE = 0.005, STILL_MEAN = 2;
   /** A screen that changed no more than a spinner for this long is still, although frames keep coming. */
   private static final long SPINNER_MS = 1000;
+  /**
+   * Apps go on drawing frames that look the same after a move is over, some 260 ms after a launch. They say that a move is on
+   * only while it shows nothing yet. Within a move the longest time that nothing visible changes is some 50 ms.
+   */
+  private static final long UNSEEN_MS = 200;
   private static final long POLL_MS = 32;
 
   private final UiAutomation ui;
@@ -38,6 +46,11 @@ final class Screen {
   private long changedAt;
   private long movedAt;
   private long stirredAt = SystemClock.uptimeMillis();
+  /** When a frame last differed from the one before it, as `differs` tells. */
+  private long seenAt;
+  private byte[] picture = new byte[0], before = new byte[0];
+  /** The rows of the mirror that the status bar takes. Its icons fade for a while after an app comes up. */
+  private volatile int barRows;
   private byte[] still;
   private Capture capture;
   private boolean captureMissing;
@@ -51,11 +64,25 @@ final class Screen {
     stirredAt = SystemClock.uptimeMillis();
   }
 
-  /** How long nothing has been drawn, or -1 when nothing watches. */
-  int quietFor() {
+  /** Takes note of the status bar of a display that fills the mirror. In any other the bar is left to count as content. */
+  void statusBar(int width, int height, int bar) {
+    double scale = Math.min((double) MIRROR_WIDTH / width, (double) MIRROR_HEIGHT / height);
+    double above = (MIRROR_HEIGHT - height * scale) / 2;
+    barRows = height > width && above < MIRROR_HEIGHT / 20.0 ? (int) Math.ceil(above + bar * scale) : 0;
+  }
+
+  /** How long nothing had been drawn at `then`, 0 when something was since, or -1 when nothing watches. */
+  int quietBefore(long then) {
     if (reader == null) return -1;
     synchronized (lock) {
-      return (int) Math.min(Integer.MAX_VALUE, SystemClock.uptimeMillis() - Math.max(changedAt, stirredAt));
+      return (int) Math.max(0, Math.min(Integer.MAX_VALUE, then - Math.max(changedAt, stirredAt)));
+    }
+  }
+
+  /** How long the picture had been the same at `then`, or -1 when it did not change since the last input. */
+  int unseenBefore(long then) {
+    synchronized (lock) {
+      return seenAt > stirredAt ? (int) Math.max(0, Math.min(Integer.MAX_VALUE, then - seenAt)) : -1;
     }
   }
 
@@ -82,6 +109,7 @@ final class Screen {
         long untilQuiet = Math.max(changedAt, floor) + quiet - now;
         long untilSpinner = Math.max(movedAt, floor) + Math.max(quiet, SPINNER_MS) - now;
         long left = Math.min(untilQuiet, untilSpinner);
+        if (seenAt > floor) left = Math.min(left, seenAt + Math.max(quiet, UNSEEN_MS) - now);
         settled = left <= 0;
         if (settled || now >= deadline) break;
         long wait = Math.max(1, Math.min(left, deadline - now));
@@ -125,16 +153,34 @@ final class Screen {
 
   private void frame(ImageReader source) {
     byte[] cells;
+    boolean seen;
     try (Image image = source.acquireLatestImage()) {
       if (image == null) return;
       Image.Plane plane = image.getPlanes()[0];
       cells = cells(plane.getBuffer(), plane.getRowStride(), MIRROR_WIDTH, MIRROR_HEIGHT);
+      seen = differs(plane.getBuffer(), plane.getRowStride());
     }
     synchronized (lock) {
       compare(cells);
       changedAt = SystemClock.uptimeMillis();
+      if (seen) seenAt = changedAt;
       lock.notifyAll();
     }
+  }
+
+  /** Whether any pixel changed since the last frame, but for the status bar and the scroll bars. */
+  private boolean differs(ByteBuffer pixels, int stride) {
+    byte[] last = picture;
+    picture = before.length == stride * MIRROR_HEIGHT ? before : new byte[stride * MIRROR_HEIGHT];
+    before = last;
+    pixels.position(0);
+    pixels.get(picture, 0, Math.min(picture.length, pixels.remaining()));
+    if (last.length != picture.length) return true;
+    for (int y = barRows; y < MIRROR_HEIGHT; y++) {
+      int at = y * stride + SCROLL_BAR * 4, end = y * stride + (MIRROR_WIDTH - SCROLL_BAR) * 4;
+      if (!Arrays.equals(picture, at, end, last, at, end)) return true;
+    }
+    return false;
   }
 
   /** Compares with the first frame of the still stretch, not the last one, so a slow fade counts as motion too. */

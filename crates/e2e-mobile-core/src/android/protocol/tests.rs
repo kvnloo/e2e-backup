@@ -56,7 +56,7 @@ fn a_reply_is_read_once_all_of_it_arrived() {
 /// Two windows: one whose root has two children, the second with text the first already sent, and one that did not answer.
 fn tree() -> Vec<u8> {
     let node = |wire: Wire, bits: u32, bounds: [i32; 4]| wire.int(bits as i32).ints(bounds).short(0);
-    let mut wire = Wire::default().ints([1080, 2400, 420, 0]).int(12).byte(1).short(2);
+    let mut wire = Wire::default().ints([1080, 2400, 420, 0]).int(12).int(-1).byte(1).short(2);
     wire = wire.int(7).byte(1).byte(1).int(3).ints([0, 0, 1080, 2400]).ints([0, 0, 1080, 2400]).text("App").byte(1);
     wire = node(wire, bits::VISIBLE, [0, 0, 1080, 2400]).text("android.view.View").text("dev.app").nulls(4).short(2);
     wire = node(wire, bits::VISIBLE | bits::EXTRAS, [0, 0, 10, 10]).short(1).short(2).nulls(1).text("Zażółć").nulls(2);
@@ -71,7 +71,7 @@ fn a_tree_is_read_with_its_depths_and_repeated_strings() {
     let mut reader = Reader::new(&bytes);
     let tree = reader.tree().unwrap();
     assert!(reader.bytes.is_empty());
-    assert_eq!((tree.quiet_ms, tree.content_hidden), (Some(12), true));
+    assert_eq!((tree.quiet_ms, tree.unseen_ms, tree.content_hidden), (Some(12), None, true));
     let [app, silent] = &tree.windows[..] else { panic!("two windows") };
     assert_eq!((app.id, app.active, app.title.as_deref(), silent.nodes.len()), (7, true, Some("App"), 0));
     let read: Vec<_> = app.nodes.iter().map(|node| (node.depth, node.class.as_deref(), node.package.as_deref(), node.text.as_deref())).collect();

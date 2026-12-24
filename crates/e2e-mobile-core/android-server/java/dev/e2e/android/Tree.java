@@ -10,6 +10,7 @@ import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Future;
 
 /** The accessibility tree of every window. `src/android/tree.rs` gives it its meaning. */
 final class Tree {
@@ -24,6 +25,7 @@ final class Tree {
   private static final long ROOT_MS = 500;
   /** Deeper than any layout, and shallow enough for the stack. */
   private static final int DEEPEST = 256;
+  private static final long CAPTURE_SECONDS = 10;
 
   private final UiAutomation ui;
   private final Screen screen;
@@ -45,24 +47,26 @@ final class Tree {
   }
 
   private void read(Writer reply, int maxDepth, int maxChildren) throws Exception {
-    long deadline = SystemClock.uptimeMillis() + ROOT_MS;
+    long started = SystemClock.uptimeMillis();
+    long deadline = started + ROOT_MS;
     List<AccessibilityWindowInfo> windows;
     List<AccessibilityNodeInfo> roots;
     while (true) {
       windows = nodes.windows();
-      roots = new ArrayList<>(windows.size());
+      roots = nodes.roots(windows);
       boolean ready = false;
-      for (AccessibilityWindowInfo window : windows) {
-        AccessibilityNodeInfo root = nodes.root(window);
-        roots.add(root);
-        ready |= root != null && window.isActive();
-      }
+      for (int i = 0; i < roots.size(); i++) ready |= roots.get(i) != null && windows.get(i).isActive();
       if (ready || SystemClock.uptimeMillis() >= deadline) break;
       SystemClock.sleep(16);
     }
-    int quiet = screen.quietFor();
+    List<AccessibilityWindowInfo> shown = windows;
+    Future<Boolean> hidden = nodes.aside(() -> contentHidden(shown));
+    Rect display = Device.displayBounds();
+    int depth = maxDepth < 0 ? DEEPEST : Math.min(maxDepth, DEEPEST);
+    List<Nodes.Branch> trees = nodes.trees(roots, depth, maxChildren < 0 ? Integer.MAX_VALUE : maxChildren);
     Device.display(reply);
-    reply.number(quiet).flag(contentHidden(windows));
+    screen.statusBar(display.width(), display.height(), statusBar(windows, display));
+    reply.number(screen.quietBefore(started)).number(screen.unseenBefore(started)).flag(Nodes.result(hidden, CAPTURE_SECONDS));
     reply.out.writeShort(windows.size());
     for (int i = 0; i < windows.size(); i++) {
       AccessibilityWindowInfo window = windows.get(i);
@@ -72,10 +76,21 @@ final class Tree {
       reply.out.writeByte(window.getType());
       reply.flag(window.isActive()).number(window.getLayer());
       reply.rect(bounds).rect(touchable(window, bounds)).text(window.getTitle());
-      AccessibilityNodeInfo root = roots.get(i);
-      reply.flag(root != null);
-      if (root != null) node(reply, root, maxDepth < 0 ? DEEPEST : Math.min(maxDepth, DEEPEST), maxChildren < 0 ? Integer.MAX_VALUE : maxChildren, 0);
+      Nodes.Branch tree = trees.get(i);
+      reply.flag(tree != null);
+      if (tree != null) node(reply, tree);
     }
+  }
+
+  /** The height of the status bar, or 0 when none is up. */
+  private static int statusBar(List<AccessibilityWindowInfo> windows, Rect display) {
+    for (AccessibilityWindowInfo window : windows) {
+      Rect bounds = new Rect();
+      window.getBoundsInScreen(bounds);
+      boolean across = bounds.top == 0 && bounds.left == 0 && bounds.right == display.right && bounds.bottom < display.bottom / 10;
+      if (window.getType() == AccessibilityWindowInfo.TYPE_SYSTEM && across) return bounds.bottom;
+    }
+    return 0;
   }
 
   /** Asked again only when other windows are up, since the answer takes a capture. */
@@ -111,18 +126,19 @@ final class Tree {
   String activePackage() {
     Nodes.dropCache(ui);
     AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+    Nodes.dropCache(ui);
     return root == null || root.getPackageName() == null ? null : root.getPackageName().toString();
   }
 
-  private void node(Writer reply, AccessibilityNodeInfo node, int maxDepth, int maxChildren, int depth) throws Exception {
-    int all = node.getChildCount();
-    int wanted = depth >= maxDepth ? 0 : Math.min(all, maxChildren);
-    List<AccessibilityNodeInfo> children = nodes.children(node, wanted);
+  private void node(Writer reply, Nodes.Branch branch) throws Exception {
+    AccessibilityNodeInfo node = branch.node;
+    int came = 0;
+    for (Nodes.Branch child : branch.children) came += child == null ? 0 : 1;
     boolean password = node.isPassword();
     CharSequence role = node.getExtras().getCharSequence(ROLE_DESCRIPTION);
     CharSequence state = state(node);
     List<CharSequence> actions = new ArrayList<>();
-    int bits = bits(node, actions) | (children.size() < all ? PARTIAL : 0);
+    int bits = bits(node, actions) | (came < node.getChildCount() ? PARTIAL : 0);
     if (role != null || state != null || !actions.isEmpty()) bits |= EXTRAS;
     Rect bounds = new Rect();
     node.getBoundsInScreen(bounds);
@@ -137,8 +153,8 @@ final class Tree {
       reply.out.writeByte(Math.min(actions.size(), 255));
       for (int i = 0; i < Math.min(actions.size(), 255); i++) reply.text(actions.get(i));
     }
-    reply.out.writeShort(children.size());
-    for (AccessibilityNodeInfo child : children) node(reply, child, maxDepth, maxChildren, depth + 1);
+    reply.out.writeShort(came);
+    for (Nodes.Branch child : branch.children) if (child != null) node(reply, child);
   }
 
   private static CharSequence state(AccessibilityNodeInfo node) {

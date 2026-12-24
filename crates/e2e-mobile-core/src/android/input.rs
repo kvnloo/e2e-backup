@@ -1,7 +1,7 @@
 //! Touches, keys, and text.
 
 use super::AndroidSession;
-use super::protocol::{Arguments, Operation, Reader, Refusal};
+use super::protocol::{Arguments, Operation, Reader, Refusal, Tree};
 use super::tree::{Geometry, alert_button, nodes};
 use crate::call::Call;
 use crate::settle::{BoundsTracker, Placement, Reach, Seen, in_place, wait_until_in_place};
@@ -10,6 +10,10 @@ use std::time::{Duration, Instant};
 
 /// A screen where nothing was drawn for this long is not in the middle of a move.
 const STILL: Duration = Duration::from_millis(100);
+
+/// Frames that look the same say nothing of a move for this long after the picture last changed. `UNSEEN_MS` of `Screen.java`
+/// is the same limit.
+const UNSEEN: Duration = Duration::from_millis(200);
 
 /// A screen that draws on for longer than any transition has an animation of its own. A dialog takes some 450 ms to come in, and
 /// Android tells where it ended up a few frames after the last one, so a wait cut short finds it where it was.
@@ -151,8 +155,16 @@ impl AndroidSession {
     /// The target's box and whether a tap there reaches it, and whether nothing on the screen moves.
     fn place_of(&mut self, target: &NodeTarget, call: &Call) -> Outcome<(Option<Seen>, bool)> {
         let tree = self.read_tree(call)?;
-        let quiet = tree.quiet_ms.is_some_and(|quiet| Duration::from_millis(quiet.into()) >= STILL) && self.changed_at.elapsed() >= STILL;
+        let quiet = self.is_quiet(&tree);
         Ok((target.find(&nodes(&tree, &self.geometry)).map(Seen::from), quiet))
+    }
+
+    fn is_quiet(&self, tree: &Tree) -> bool {
+        let since_change = self.changed_at.elapsed();
+        let lasted = |ms: Option<u32>| ms.map(|ms| Duration::from_millis(ms.into()));
+        let drew_nothing = since_change >= STILL && lasted(tree.quiet_ms).is_some_and(|quiet| quiet >= STILL);
+        // A picture as old as the last change says that what it leads to did not show yet.
+        drew_nothing || lasted(tree.unseen_ms).is_some_and(|unseen| unseen >= UNSEEN && unseen < since_change)
     }
 
     fn touch(&mut self, at: Point, count: u32, interval_ms: u32, hold_ms: u32, call: &Call) -> Outcome<()> {
@@ -322,7 +334,7 @@ impl AndroidSession {
         self.touch(at, 1, 0, 0, call)
     }
 
-    pub(super) fn read_tree(&mut self, call: &Call) -> Outcome<super::protocol::Tree> {
+    pub(super) fn read_tree(&mut self, call: &Call) -> Outcome<Tree> {
         let tree = self.agent.tree(None, None, call)?;
         self.measure(tree.display);
         Ok(tree)

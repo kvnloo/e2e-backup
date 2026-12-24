@@ -89,7 +89,7 @@ fn screen(density: i32, buttons: &[(&str, [i32; 4])]) -> Vec<u8> {
     let ints = |wire: Wire, values: [i32; 4]| values.into_iter().fold(wire, Wire::int);
     let null = 0xffff;
     let whole = [0, 0, 1080, 2400];
-    let mut wire = ints(Wire::default(), [1080, 2400, density, 0]).int(1000).byte(0).short(1);
+    let mut wire = ints(Wire::default(), [1080, 2400, density, 0]).int(1000).int(-1).byte(0).short(1);
     wire = ints(ints(wire.int(1).byte(1).byte(1).int(1), whole), whole).text("App").byte(1);
     let node = |wire: Wire, bits: u32, bounds, order: u16| ints(wire.int((bits | bits::VISIBLE | bits::ENABLED) as i32), bounds).short(order);
     wire = node(wire, 0, whole, 0).text("android.view.View").text("dev.app").short(null).short(null).short(null).short(null).short(buttons.len() as u16);
@@ -184,6 +184,37 @@ fn a_tap_at_a_covered_element_waits_until_it_is_uncovered() {
     assert_eq!((failure.code, failure.delivered), (DriverErrorCode::ElementNotFound, false));
     assert!(patient.remaining() > Duration::from_secs(60), "the engine needs time to look for the element anew");
     assert_eq!(touches.load(Ordering::SeqCst), 1);
+}
+
+/// An app that came up goes on drawing frames nobody can tell apart, and so does one that is about to show another screen.
+#[test]
+fn frames_that_look_the_same_hold_a_tap_only_until_the_last_change_showed() {
+    let waits = Arc::new(AtomicUsize::new(0));
+    let waited = waits.clone();
+    let (_adb, mut session) = phone(
+        |_, _| false,
+        move |operation, _| match operation {
+            _ if operation == Operation::Tree as u8 => {
+                let mut tree = screen(420, &[("Submit", [0, 1000, 1080, 1100])]);
+                tree[16..24].copy_from_slice(&[0i32.to_be_bytes(), 900i32.to_be_bytes()].concat());
+                tree
+            }
+            _ if operation == Operation::Settle as u8 => {
+                waited.fetch_add(1, Ordering::SeqCst);
+                Wire::default().byte(1).int(1).0
+            }
+            _ => Vec::new(),
+        },
+    );
+    let tree = session.agent.tree(None, None, &call(5000)).unwrap();
+    let node = tree::nodes(&tree, &session.geometry).into_iter().find(|node| node.label.as_deref() == Some("Submit")).unwrap();
+    let target = NodeTarget { role: node.role, identifier: node.identifier, label: node.label, rect: node.rect };
+    let tap = TapParams { point: node.rect.center(), target: Some(target) };
+    session.changed_at = Instant::now() - Duration::from_secs(60);
+    session.tap(&tap, &call(5000)).unwrap();
+    assert_eq!(waits.load(Ordering::SeqCst), 0, "the change showed, and nothing moved since");
+    session.tap(&tap, &call(5000)).unwrap();
+    assert_eq!(waits.load(Ordering::SeqCst), 1, "what the first tap leads to did not show yet");
 }
 
 #[test]

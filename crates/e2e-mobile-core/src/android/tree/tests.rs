@@ -14,7 +14,7 @@ fn window(kind: u8, layer: i32, package: &str, bounds: Bounds, mut nodes: Vec<No
 }
 
 fn tree(windows: Vec<Window>) -> Tree {
-    Tree { display: PHONE, quiet_ms: None, content_hidden: false, windows }
+    Tree { display: PHONE, quiet_ms: None, unseen_ms: None, content_hidden: false, windows }
 }
 
 fn read(tree: &Tree, interactive_only: bool) -> RawSnapshot {
