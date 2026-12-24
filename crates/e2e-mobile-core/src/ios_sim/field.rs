@@ -84,24 +84,32 @@ pub struct Naming {
 }
 
 impl Naming {
-    fn of_focused(elements: &[Element]) -> Option<Self> {
-        let at = elements.iter().position(|element| element.is_field() && element.is_focused())?;
-        let name = |element: &Element| Self {
+    fn called(element: &Element) -> Self {
+        Self {
             kind: element.kind,
             secure: element.is_secure(),
             identifier: element.identifier.clone(),
             label: element.label.clone(),
             placeholder: element.placeholder.clone(),
             position: 0,
-        };
-        let named = name(&elements[at]);
-        let position = elements[..at].iter().filter(|element| name(element) == named).count();
+        }
+    }
+
+    fn of_focused(elements: &[Element]) -> Option<Self> {
+        let at = elements.iter().position(|element| element.is_field() && element.is_focused())?;
+        let named = Self::called(&elements[at]);
+        let position = elements[..at].iter().filter(|element| Self::called(element) == named).count();
         Some(Self { position, ..named })
     }
 
     /// The field on a later screen, and `None` once another one has the focus, or none, or it hides its text no longer.
     fn find<'a>(&self, elements: &'a [Element]) -> Option<&'a Element> {
         focused(elements).filter(|_| Self::of_focused(elements).as_ref() == Some(self))
+    }
+
+    /// The field on another screen, whether it has the focus there or not.
+    fn place<'a>(&self, elements: &'a [Element]) -> Option<&'a Element> {
+        elements.iter().filter(|element| Self { position: self.position, ..Self::called(element) } == *self).nth(self.position)
     }
 }
 
@@ -200,10 +208,41 @@ pub struct Start<'a> {
     newly: bool,
 }
 
+/// A tap that is to give a field the focus.
+pub struct Touch<'a> {
+    /// What the screen showed before it.
+    pub before: &'a [Element],
+    pub at: Point,
+    /// Whether the field gets a secret, which may go to no other.
+    pub sensitive: bool,
+}
+
+impl Touch<'_> {
+    fn is_on(&self, field: &Element) -> bool {
+        let Rect { x, y, width, height } = field.frame;
+        (x - 1.0..=x + width + 1.0).contains(&self.at.x) && (y - 1.0..=y + height + 1.0).contains(&self.at.y)
+    }
+
+    fn is_for(&self, target: &Target) -> bool {
+        matches!(target, Target::Named(named) if named.place(self.before).is_some_and(|field| self.is_on(field)))
+    }
+}
+
+/// What has the focus after a tap.
+pub struct Focused {
+    /// How the field looked then. `None` when it hides from accessibility, and shows only by its keyboard that it has the focus.
+    pub field: Option<Element>,
+    pub target: Target,
+    /// Whether it needed the tap.
+    pub newly: bool,
+}
+
 /// A simulator as far as typing goes, and how a field is filled with that.
 pub trait Keyboard: Sized {
     /// Everything the app in front shows.
     fn shown(&mut self, call: &Call) -> Outcome<Vec<Element>>;
+    /// Whether the software keyboard is among what is shown.
+    fn shows_keyboard(&self, shown: &[Element]) -> bool;
     /// Needs Shift.
     fn select_all(&mut self, call: &Call) -> Outcome<()>;
     /// Deletes the last line. Needs no Shift.
@@ -221,6 +260,37 @@ pub trait Keyboard: Sized {
     /// Looks until `done`, or for `limit`, and answers which of them ended it.
     fn until(&mut self, limit: Duration, call: &Call, mut done: impl FnMut(&mut Self, &Call) -> Outcome<bool>) -> Outcome<bool> {
         Ok(call.until(limit, POLL, || Ok(done(self, call)?.then_some(())))?.is_some())
+    }
+
+    /// Taps a field unless it has the focus, and answers what has it then, or `None` when no field took it within `limit`. The
+    /// app may move the focus on before the first look after the tap, so a secret is refused when that finds it elsewhere.
+    fn take_focus(&mut self, touch: &Touch<'_>, limit: Duration, call: &Call, tap: impl FnOnce(&mut Self) -> Outcome<()>) -> Outcome<Option<Focused>> {
+        let earlier = focused(touch.before);
+        let was = Target::of_focused(touch.before);
+        if let Some(field) = earlier.filter(|field| touch.is_on(field)) {
+            return Ok(Some(Focused { field: Some(field.clone()), target: was, newly: false }));
+        }
+        let keyboard_was = self.shows_keyboard(touch.before);
+        tap(self)?;
+        // A tap on a field's label may focus a field that is beside the point.
+        let is_new = |field: &Element| {
+            earlier.is_none_or(|earlier| (&field.identifier, &field.label, field.frame) != (&earlier.identifier, &earlier.label, earlier.frame))
+        };
+        let (mut field, mut target, mut keyboard_is) = (None, Target::Hidden, false);
+        self.until(limit, call, |state, call| {
+            let elements = state.shown(call)?;
+            keyboard_is = state.shows_keyboard(&elements);
+            let Some(now) = focused(&elements).filter(|field| touch.is_on(field) || is_new(field)) else { return Ok(false) };
+            let has_it = Target::of_focused(&elements);
+            if touch.sensitive && !touch.is_for(&has_it) {
+                // The field that had the focus before may only have moved.
+                return if has_it == was { Ok(false) } else { Err(lost_focus(call)) };
+            }
+            (field, target) = (Some(now.clone()), has_it);
+            Ok(true)
+        })?;
+        let took = field.is_some() || (!touch.sensitive && keyboard_is && !keyboard_was);
+        Ok(took.then_some(Focused { field, target, newly: true }))
     }
 
     /// Refuses to go on once the focus is not in the target. An app that redraws may have none for a moment.
@@ -368,11 +438,12 @@ pub trait Keyboard: Sized {
         Ok(true)
     }
 
-    /// Types a password, each key only once the field shows the one before, so none reaches a field that the app moved on to.
-    /// Stops at a key that does not show, since the field is full or the app lost it, and leaves it to the caller to tell.
+    /// Types a password, each key only once the field has the focus and shows the one before, so none reaches a field that the
+    /// app moved on to. Stops at a key that does not show, since the field is full or the app lost it, and leaves it to the
+    /// caller to tell.
     fn enter_secret(&mut self, text: &str, named: &Naming, pace: Duration, call: &Call) -> Outcome<bool> {
         for (typed, key) in text.chars().enumerate() {
-            if typed > 0 && !self.shows_secret(typed, named, call)? {
+            if !self.shows_secret(typed, named, call)? {
                 return Ok(false);
             }
             self.type_keys(std::iter::once(key), pace, call)?;
@@ -582,6 +653,7 @@ mod tests {
                     kind: if secure { kind::SECURE_TEXT_FIELD } else { kind::TEXT_FIELD },
                     traits: if at == self.focus { EDITING } else { 0 },
                     identifier: at.to_string(),
+                    frame: Rect { x: 0.0, y: 100.0 * at as f64, width: 200.0, height: 50.0 },
                     value: if secure { "•".repeat(self.values[at].chars().count()) } else { self.values[at].clone() },
                     ..Default::default()
                 }
@@ -606,6 +678,22 @@ mod tests {
             let target = Target::of_focused(&elements);
             self.fill_field(text, &params, focused(&elements), &target, false, &call)
         }
+
+        /// Fills the first field after a tap on it, which moves the focus as `tap` does.
+        fn tap_and_fill(&mut self, text: &str, sensitive: bool, tap: fn(&mut Self)) -> Outcome<()> {
+            let call = Call::new("fill", Duration::from_secs(60), CancelToken::default());
+            let (before, at) = (self.elements(), Point { x: 100.0, y: 25.0 });
+            let params = FillParams { point: at, target: None, text: text.into(), sensitive, key_delay_ms: None };
+            let touch = Touch { before: &before, at, sensitive };
+            let taps = |form: &mut Self| {
+                tap(form);
+                Ok(())
+            };
+            match self.take_focus(&touch, Duration::ZERO, &call, taps)? {
+                Some(Focused { field, target, newly }) => self.fill_field(text, &params, field.as_ref(), &target, newly, &call),
+                None => Err(DriverFailure::engine("no field took the focus")),
+            }
+        }
     }
 
     impl Keyboard for Form {
@@ -617,6 +705,10 @@ mod tests {
                 self.values[0].clone_from(value);
             }
             Ok(elements)
+        }
+
+        fn shows_keyboard(&self, _shown: &[Element]) -> bool {
+            true
         }
 
         fn select_all(&mut self, _call: &Call) -> Outcome<()> {
@@ -678,6 +770,23 @@ mod tests {
             assert_eq!((failure.code, form.switches, form.keys), (DriverErrorCode::ElementNotActionable, 1, 0));
             assert_eq!((form.values, form.selected), (["old".to_owned(), String::new()], false));
             assert!(!failure.message.contains("Secret1!"));
+        }
+    }
+
+    #[test]
+    fn a_password_whose_focus_moved_on_before_the_first_look_goes_nowhere() {
+        let moves_on: fn(&mut Form) = |form| form.focus = 1;
+        let reveals: fn(&mut Form) = |form| (form.focus, form.secure) = (0, false);
+        for tap in [moves_on, reveals] {
+            let mut form = Form { secure: true, focus: 9, ..Form::holding("") };
+            let failure = form.tap_and_fill("secret12", true, tap).expect_err("the field it was for has no focus");
+            assert_eq!((failure.code, form.keys, form.values), (DriverErrorCode::ElementNotActionable, 0, [String::new(), String::new()]));
+        }
+        // Either field may get a secret when it is the one that was tapped.
+        for secure in [true, false] {
+            let mut form = Form { secure, focus: 1, ..Form::holding("") };
+            form.tap_and_fill("secret12", true, |form| form.focus = 0).expect("the tapped field has the focus");
+            assert_eq!(form.values, ["secret12".to_owned(), String::new()]);
         }
     }
 

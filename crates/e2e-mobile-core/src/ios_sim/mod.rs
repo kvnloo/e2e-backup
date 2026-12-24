@@ -22,6 +22,8 @@ mod pasteboard;
 #[cfg(target_os = "macos")]
 mod probe;
 #[cfg(target_os = "macos")]
+mod pulse;
+#[cfg(target_os = "macos")]
 mod screen;
 #[cfg(target_os = "macos")]
 mod session;

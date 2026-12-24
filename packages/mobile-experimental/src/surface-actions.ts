@@ -28,8 +28,6 @@ export class SurfaceActions {
     if (action.kind === 'multiTap' && action.count > MAX_TAP_COUNT) {
       throw unsupported(`a device surface taps at most ${MAX_TAP_COUNT} times in a row; got a count of ${action.count}`);
     }
-    this.host.link.requireDriver();
-    if ((action.kind === 'check' || action.kind === 'uncheck') && entry.node.states?.checked === (action.kind === 'check')) return;
     await new NodeAction(this.host, this.scroll, this.resolveRef, entry, action, operation, input).perform();
   }
 

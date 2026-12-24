@@ -2,9 +2,10 @@
 
 use super::ax::{Accessibility, App};
 use super::device::{Build, Device, Family, LinkPrompt, LocaleSetting, Simulators, bundle_info, bundle_of_process, is_running, privacy_services, process_name};
-use super::field::{Keyboard, POLL, Target, check_typeable, focused, needs_paste, needs_shift};
+use super::field::{Focused, Keyboard, POLL, Target, Touch, check_typeable, focused, needs_paste, needs_shift};
 use super::hid::{self, Ending, Hid};
 use super::pasteboard::Pasteboard;
+use super::pulse::Pulse;
 use super::screen::Screen;
 use super::tree::{self, Element};
 use super::video::{Recording, Touches};
@@ -13,7 +14,7 @@ use crate::call::Call;
 use crate::driver::{Claim, MobileSession, OpenedSession};
 use crate::settle::{self, BoundsTracker, Placement, Seen, Thumbnail};
 use crate::types::*;
-use std::cmp::Ordering;
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -30,6 +31,19 @@ const MOTION_LIMIT: Duration = Duration::from_millis(400);
 /// How long a list may coast on after a fling. A touch meanwhile only stops it, and WebKit reports where its elements are
 /// too seldom to tell from that whether they move.
 const COAST: Duration = Duration::from_millis(3000);
+
+/// The same after a slow swipe, which sets a list in motion only when it dragged it past its end. It springs back for about
+/// 650 ms.
+const SPRINGS_BACK: Duration = Duration::from_millis(1000);
+
+/// How long an app may take to answer when nothing holds it up.
+const AT_ONCE: Duration = Duration::from_millis(50);
+
+/// The same for `Pulse`, which has no work of its own to finish first.
+const PULSE_AT_ONCE: Duration = Duration::from_millis(8);
+
+/// How long one that is held up is waited for.
+const HELD_UP: Duration = Duration::from_secs(3);
 
 /// How old a snapshot may be for a touch to rely on it. An element can go without anything being drawn.
 const FRESH: Duration = Duration::from_millis(500);
@@ -92,6 +106,7 @@ struct State {
     touched: Arc<AtomicBool>,
     hid: Hid,
     accessibility: Accessibility,
+    pulse: Pulse,
     screen: Arc<Screen>,
     pasteboard: Option<Pasteboard>,
     video: Option<Recording>,
@@ -113,8 +128,10 @@ struct State {
     seen: Option<LastLook>,
     /// The screen as it last came to rest, and when that was seen, until the next operation that acts on the device.
     rested: Option<(Thumbnail, Instant)>,
-    /// When a finger last let go at full speed, until a touch waited for what that set in motion.
-    flung: Option<Instant>,
+    /// When the simulator last answered after it was held up.
+    resumed: Cell<Option<Instant>>,
+    /// Until when what the last swipe set in motion may go on, until a touch waited for that.
+    in_motion: Option<Instant>,
 }
 
 /// What the last snapshot read, when it began, and how many frames had been drawn before it.
@@ -157,6 +174,7 @@ impl State {
         let hid = Hid::connect(&device, touched.clone(), call)?;
         let screen = Arc::new(Screen::connect(&device, call)?);
         let accessibility = Accessibility::connect(&device)?;
+        let pulse = Pulse::connect(&device, call)?;
         let boot = device.boot_id();
         let drops_shift = !tv && device.os_version().is_some_and(|version| drops_shift(&version));
         let mut state = Self {
@@ -168,6 +186,7 @@ impl State {
             touched,
             hid,
             accessibility,
+            pulse,
             screen,
             pasteboard: None,
             video: None,
@@ -181,7 +200,8 @@ impl State {
             acted: Instant::now(),
             seen: None,
             rested: None,
-            flung: None,
+            resumed: Cell::new(None),
+            in_motion: None,
         };
         state.test_input(call)?;
         Ok(state)
@@ -239,17 +259,75 @@ impl State {
     }
 
     fn settle(&mut self, params: &SettleParams, call: &Call) -> Outcome<SettleResult> {
-        let result = self.screen.settle(params, self.screen.quiet_for().min(self.acted.elapsed()), call)?;
+        let result = self.come_to_rest(params, self.quiet_for().min(self.acted.elapsed()), call)?;
         let rests = result.settled && ms(params.quiet_ms) >= AT_REST;
         self.rested = if rests { Some((self.screen.thumbnail()?, Instant::now())) } else { None };
         Ok(result)
     }
 
+    /// Waits as `Screen::settle` does, but for the time in which the app was held up.
+    fn come_to_rest(&self, params: &SettleParams, mut still: Duration, call: &Call) -> Outcome<SettleResult> {
+        let started = Instant::now();
+        let (mut held, mut frames) = (Duration::ZERO, 0);
+        loop {
+            let left = (ms(params.timeout_ms) + held).saturating_sub(started.elapsed());
+            let params = SettleParams { quiet_ms: params.quiet_ms, timeout_ms: left.as_millis() as u32 };
+            let result = self.screen.settle_unless(&params, still, || self.stalls(call), call)?;
+            frames += result.frames;
+            let asked = Instant::now();
+            let sure = !result.settled || params.quiet_ms == 0 || self.keeps_up(call)?;
+            held += asked.elapsed();
+            if sure || held > HELD_UP {
+                return Ok(SettleResult { settled: sure && result.settled, waited_ms: started.elapsed().as_secs_f64() * 1000.0, frames });
+            }
+            still = Duration::ZERO;
+        }
+    }
+
+    /// Whether the app in front and what draws it answer at once. When one is held up, as on a busy Mac, nothing is drawn, and
+    /// what was in motion goes on afterwards, so the screen was not at rest until then.
+    fn keeps_up(&self, call: &Call) -> Outcome<bool> {
+        let app = match self.accessibility.frontmost(&call.capped(HELD_UP)).or_else(|failure| timed_out(failure, call))? {
+            Some(app) => self.answers_at_once(&app, call)?,
+            None => true,
+        };
+        // Last, so that a finger that lifts next does so while touches are passed on.
+        Ok(self.stalls(call)?.is_zero() && app)
+    }
+
+    fn answers_at_once(&self, app: &App, call: &Call) -> Outcome<bool> {
+        Ok(self.held_up(AT_ONCE, call, |patience| self.accessibility.answers(app, patience))?.is_zero())
+    }
+
+    /// How long what draws the screen kept this waiting, if at all.
+    fn stalls(&self, call: &Call) -> Outcome<Duration> {
+        self.held_up(PULSE_AT_ONCE, call, |patience| self.pulse.wait(patience))
+    }
+
+    /// Waits for an answer, and tells how long it took when that was longer than `limit`.
+    fn held_up<T>(&self, limit: Duration, call: &Call, ask: impl FnOnce(&Call) -> Outcome<T>) -> Outcome<Duration> {
+        let asked = Instant::now();
+        ask(&call.capped(HELD_UP)).map(Some).or_else(|failure| timed_out(failure, call))?;
+        let took = asked.elapsed();
+        if took <= limit {
+            return Ok(Duration::ZERO);
+        }
+        self.resumed.set(Some(Instant::now()));
+        Ok(took)
+    }
+
+    /// How long nothing was drawn, by an app that could.
+    fn quiet_for(&self) -> Duration {
+        self.resumed.get().map_or(Duration::MAX, |resumed| resumed.elapsed()).min(self.screen.quiet_for())
+    }
+
     /// Whether nothing on the screen moves. What is too small to count as motion, such as a caret, still draws frames.
     fn is_at_rest(&self) -> Outcome<bool> {
-        Ok(self.screen.quiet_for() >= AT_REST
+        Ok(self.quiet_for() >= AT_REST
             || match &self.rested {
-                Some((rested, at)) if at.elapsed() < FRESH => rested.difference(&self.screen.thumbnail()?).is_still(),
+                Some((rested, at)) if at.elapsed() < FRESH && self.resumed.get().is_none_or(|resumed| resumed <= *at) => {
+                    rested.difference(&self.screen.thumbnail()?).is_still()
+                }
                 _ => false,
             })
     }
@@ -284,7 +362,8 @@ impl State {
     fn elements(&mut self, max_children: Option<u32>, call: &Call) -> Outcome<(App, super::ax::Elements)> {
         loop {
             let app = self.accessibility.front(call)?;
-            let elements = self.accessibility.elements(&app, max_children, call).and_then(|elements| match elements {
+            let answer = self.answers_at_once(&app, call).and_then(|_| self.accessibility.elements(&app, max_children, call));
+            let elements = answer.and_then(|elements| match elements {
                 None => call.wait(POLL).map(|()| None),
                 elements => Ok(elements),
             });
@@ -413,8 +492,9 @@ impl State {
         let viewport = self.viewport(orientation);
         let (mut last, mut turned) = (None, false);
         let mut missing: Option<Instant> = None;
-        let flung = self.flung.take();
-        let rests = if flung.is_some() { self.screen.quiet_for() >= AT_REST } else { self.is_at_rest()? };
+        let in_motion = self.in_motion.take();
+        // Nobody watched whether the screen could be drawn on since a swipe, so it has to be still from here on.
+        let rests = in_motion.is_none() && self.is_at_rest()? && self.keeps_up(call)?;
         // Nothing was drawn since the last snapshot, so the element is where that one found it.
         let fresh = |seen: &LastLook| rests && seen.at.elapsed() < FRESH && seen.frames == self.screen.frames();
         let mut known = self.seen.take().filter(fresh).map(|seen| seen.look);
@@ -437,10 +517,10 @@ impl State {
             Ok(seen)
         };
         let still = rests || {
-            let coasts = COAST.saturating_sub(flung.map_or(COAST, |flung| flung.elapsed()));
-            let quiet = if coasts.is_zero() { AT_REST / 2 } else { AT_REST };
-            let params = SettleParams { quiet_ms: quiet.as_millis() as u32, timeout_ms: coasts.max(MOTION_LIMIT).as_millis() as u32 };
-            self.screen.settle(&params, Duration::ZERO, call)?.settled
+            let moves = in_motion.map_or(Duration::ZERO, |end| end.saturating_duration_since(Instant::now()));
+            let quiet = if moves.is_zero() { AT_REST / 2 } else { AT_REST };
+            let params = SettleParams { quiet_ms: quiet.as_millis() as u32, timeout_ms: moves.max(MOTION_LIMIT).as_millis() as u32 };
+            self.come_to_rest(&params, Duration::ZERO, call)?.settled
         };
         let first = if still { read(self) } else { Ok(None) };
         let rect = first.and_then(|first| match BoundsTracker::new(viewport).observe(first, Instant::now(), true) {
@@ -457,13 +537,14 @@ impl State {
         let from = self.aim(params.from, None, call)?;
         let to = self.aim_within(params.to, from.orientation)?;
         let over = ms(params.duration_ms);
-        let (over, ending) = match over.cmp(&STEP) {
-            Ordering::Less => (over, Ending::Flung),
-            Ordering::Equal => (STEP_PACE, Ending::Slowed),
-            Ordering::Greater => (over, Ending::Slowed),
+        let stays = if over < STEP {
+            self.hid.drag(from.upright, to, Duration::ZERO, over, Ending::Flung, call)?;
+            false
+        } else {
+            let over = if over == STEP { STEP_PACE } else { over };
+            self.hid.step(from.upright, to, over, &self.screen, || self.keeps_up(call), call)?
         };
-        self.hid.drag(from.upright, to, Duration::ZERO, over, ending, call)?;
-        self.flung = matches!(ending, Ending::Flung).then(Instant::now);
+        self.in_motion = Some(Instant::now() + if stays { SPRINGS_BACK } else { COAST });
         Ok(())
     }
 
@@ -489,14 +570,14 @@ impl State {
     fn fill(&mut self, params: &FillParams, call: &Call) -> Outcome<()> {
         let text = params.text.replace("\r\n", "\n");
         check_typeable(&text, params.sensitive)?;
-        let (look, seen, upright) = self.aim_at_field(params, call)?;
-        let in_page = tree::is_field_of_page(&look.list, seen);
-        let mut focused = self.focus(&look, seen, upright, if in_page { PAGE_TAKES_FOCUS } else { TAKES_FOCUS }, call)?;
+        let field = self.aim_at_field(params, call)?;
+        let in_page = tree::is_field_of_page(&field.0.list, field.1);
+        let mut focused = self.focus(&field, params.sensitive, if in_page { PAGE_TAKES_FOCUS } else { TAKES_FOCUS }, call)?;
         if focused.is_none() && in_page {
-            let (look, seen, upright) = self.aim_at_field(params, call)?;
-            focused = self.focus(&look, seen, upright, TAKES_FOCUS, call)?;
+            let field = self.aim_at_field(params, call)?;
+            focused = self.focus(&field, params.sensitive, TAKES_FOCUS, call)?;
         }
-        let Some((field, target, newly)) = focused else {
+        let Some(Focused { field, target, newly }) = focused else {
             return Err(DriverFailure::new(DriverErrorCode::ElementNotActionable, "a tap on the element did not focus a text field")
                 .with_hint("check that the element is an enabled text field"));
         };
@@ -512,36 +593,10 @@ impl State {
         Ok((look, seen, upright))
     }
 
-    /// Taps the field at a point unless it has the focus, and answers it once it does, what tells it from other fields, and
-    /// whether it needed the tap. The field is `None` when it hides from accessibility, and shows only by its keyboard that
-    /// it has the focus. The answer is `None` when no field took the focus within `limit`.
-    fn focus(&mut self, look: &Look, seen: Point, upright: Point, limit: Duration, call: &Call) -> Outcome<Option<(Option<Element>, Target, bool)>> {
-        let is_here = |field: &Element| {
-            let Rect { x, y, width, height } = field.frame;
-            (x - 1.0..=x + width + 1.0).contains(&seen.x) && (y - 1.0..=y + height + 1.0).contains(&seen.y)
-        };
-        let earlier = focused(&look.list);
-        if let Some(field) = earlier.filter(|field| is_here(field)) {
-            return Ok(Some((Some(field.clone()), Target::of_focused(&look.list), false)));
-        }
-        let keyboard_was = look.shows_keyboard();
-        self.hid.press(upright, TAP, call)?;
-        let (mut field, mut target, mut keyboard_is) = (None, Target::Hidden, false);
-        self.until(limit, call, |state, call| {
-            let look = state.look(None, call)?;
-            keyboard_is = look.shows_keyboard();
-            // A tap on a field's label may focus a field that is beside the point.
-            let is_new = |field: &Element| {
-                earlier.is_none_or(|earlier| (&field.identifier, &field.label, field.frame) != (&earlier.identifier, &earlier.label, earlier.frame))
-            };
-            field = focused(&look.list).filter(|field| is_here(field) || is_new(field)).cloned();
-            if field.is_some() {
-                target = Target::of_focused(&look.list);
-            }
-            Ok(field.is_some())
-        })?;
-        let focused = field.is_some() || (keyboard_is && !keyboard_was);
-        Ok(focused.then_some((field, target, true)))
+    /// Gives the focus to the field at a point, which `aim_at_field` found there.
+    fn focus(&mut self, (look, seen, upright): &(Look, Point, Point), sensitive: bool, limit: Duration, call: &Call) -> Outcome<Option<Focused>> {
+        let touch = Touch { before: &look.list, at: *seen, sensitive };
+        self.take_focus(&touch, limit, call, |state| state.hid.press(*upright, TAP, call))
     }
 
     fn type_text(&mut self, params: &TypeParams, call: &Call) -> Outcome<()> {
@@ -964,6 +1019,10 @@ impl State {
 impl Keyboard for State {
     fn shown(&mut self, call: &Call) -> Outcome<Vec<Element>> {
         Ok(self.look(None, call)?.list)
+    }
+
+    fn shows_keyboard(&self, shown: &[Element]) -> bool {
+        tree::shows_keyboard(shown, self.viewport(self.screen.orientation()))
     }
 
     fn select_all(&mut self, call: &Call) -> Outcome<()> {

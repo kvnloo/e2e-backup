@@ -9,7 +9,7 @@ import type { Rect } from './wire.ts';
 
 type MaskedShot = { readonly data: Uint8Array; readonly problem?: undefined } | { readonly problem: 'density-changed' | 'size-mismatch' | 'unreadable' };
 
-export interface ScreenPixels {
+interface ScreenPixels {
   readonly pixels?: ObservationPixels;
   readonly masked: number;
 }

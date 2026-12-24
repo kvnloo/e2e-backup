@@ -4,7 +4,7 @@
 //! `AXPAttributeUserTestingSnapshot`, makes the bridge take XCTest's own snapshot, so one request answers the whole tree
 //! and nothing has to be installed or started on the simulator.
 
-use super::device::{Device, TICK};
+use super::device::{Device, SERVICE_STARTS, TICK};
 use super::objc::*;
 use super::tree::{Element, element_kind, kind};
 use crate::call::Call;
@@ -61,7 +61,7 @@ const BRIDGE_PATIENCE: Duration = Duration::from_secs(2);
 pub struct Accessibility {
     device: Device,
     keys: Keys,
-    /// The bridge was restarted once on this boot. If that did not help, another time will not either.
+    /// The bridge was ended once on this boot. If that did not help, another time will not either.
     restarted: bool,
 }
 
@@ -160,8 +160,8 @@ impl Accessibility {
         if self.restarted || silent.elapsed() <= BRIDGE_PATIENCE {
             return Ok(());
         }
-        self.restarted = true;
-        self.device.restart_service("com.apple.CoreSimulator.bridge", "CoreSimulatorBridge", call)
+        self.restarted = self.device.end_service("com.apple.CoreSimulator.bridge", "CoreSimulatorBridge", call)?;
+        if self.restarted { call.wait(SERVICE_STARTS) } else { Ok(()) }
     }
 
     /// The app of a process, in front or not. `None` until it answers, which an app does from about its first frame on.
@@ -180,10 +180,15 @@ impl Accessibility {
         Ok(Some(elements))
     }
 
-    fn raw_tree(&self, element: &AnyObject, attributes: &[i64], max_children: u32, call: &Call) -> Outcome<Option<Id>> {
+    /// Whether the app answers at all. Its main thread does that, so an app that is held up takes as long as it is.
+    pub fn answers(&self, app: &App, call: &Call) -> Outcome<bool> {
+        Ok(self.raw_tree(&app.element, &[attribute::BASE_TYPE], 0, 1, call)?.is_some())
+    }
+
+    fn raw_tree(&self, element: &AnyObject, attributes: &[i64], max_depth: u32, max_children: u32, call: &Call) -> Outcome<Option<Id>> {
         let attributes: Vec<_> = attributes.iter().map(|attribute| NSNumber::new_i64(*attribute)).collect();
         let attributes = NSArray::from_retained_slice(&attributes);
-        let depth = NSNumber::new_i32(MAX_DEPTH as i32);
+        let depth = NSNumber::new_i32(max_depth as i32);
         // One more than is wanted tells a full list from a cut one.
         let children = NSNumber::new_i32(max_children as i32 + 1);
         let options = dict(&[
@@ -197,7 +202,7 @@ impl Accessibility {
     }
 
     fn tree(&self, element: &AnyObject, max_children: u32, call: &Call) -> Outcome<Option<Elements>> {
-        let Some(root) = self.raw_tree(element, &attribute::ALL, max_children, call)? else { return Ok(None) };
+        let Some(root) = self.raw_tree(element, &attribute::ALL, MAX_DEPTH, max_children, call)? else { return Ok(None) };
         guard("reading the accessibility tree", || {
             let mut read = Elements { list: Vec::with_capacity(256), truncated: false };
             if let Some(root) = as_dict(&root) {
@@ -228,7 +233,9 @@ impl Accessibility {
     /// element has to be asked for its tree in turn.
     fn with_remote(&self, from: &AnyObject, elements: Elements, max_children: u32, nesting: u32, call: &Call) -> Outcome<Elements> {
         // An element of the tree is no reference. Only the `children` attribute of its parent has one.
-        let Some(references) = self.raw_tree(from, &[attribute::CHILDREN, attribute::AUTOMATION_TYPE], max_children, call)? else { return Ok(elements) };
+        let Some(references) = self.raw_tree(from, &[attribute::CHILDREN, attribute::AUTOMATION_TYPE], MAX_DEPTH, max_children, call)? else {
+            return Ok(elements);
+        };
         let mut remotes = Vec::new();
         guard("reading the accessibility tree", || {
             if let Some(references) = as_dict(&references) {

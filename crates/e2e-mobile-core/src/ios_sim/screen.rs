@@ -165,8 +165,13 @@ impl Screen {
 
     /// Waits until the screen holds still for `quiet_ms`. `still` is how long it is known to have done so already.
     pub fn settle(&self, params: &SettleParams, still: Duration, call: &Call) -> Outcome<SettleResult> {
+        self.settle_unless(params, still, || Ok(Duration::ZERO), call)
+    }
+
+    /// The same, but starts over, with that much more time, whenever `held_up` tells how long nothing could be drawn.
+    pub fn settle_unless(&self, params: &SettleParams, still: Duration, mut held_up: impl FnMut() -> Outcome<Duration>, call: &Call) -> Outcome<SettleResult> {
         let started = Instant::now();
-        let (quiet, limit) = (Duration::from_millis(params.quiet_ms.into()), Duration::from_millis(params.timeout_ms.into()));
+        let (quiet, mut limit) = (Duration::from_millis(params.quiet_ms.into()), Duration::from_millis(params.timeout_ms.into()));
         let answer = |settled, frames| SettleResult { settled, waited_ms: started.elapsed().as_secs_f64() * 1000.0, frames };
         call.check()?;
         if still >= quiet {
@@ -191,6 +196,11 @@ impl Screen {
                 return Ok(answer(settled, frames));
             }
             call.wait(FRAME.min(limit - waited))?;
+            let held = held_up()?;
+            if !held.is_zero() {
+                limit += held;
+                tracker = FrameTracker::new(quiet);
+            }
             taken = Instant::now();
         }
     }

@@ -5,6 +5,7 @@
 
 use super::device::Device;
 use super::objc::*;
+use super::screen::Screen;
 use crate::call::Call;
 use crate::types::*;
 use objc2::rc::Retained;
@@ -33,9 +34,9 @@ const EDGE_REACH: f64 = 6.0;
 
 unsafe extern "C" {
     fn xpc_mach_send_get_right(object: *const AnyObject) -> u32;
-    static mach_task_self_: u32;
+    pub static mach_task_self_: u32;
     fn mach_port_deallocate(task: u32, name: u32) -> i32;
-    fn mach_msg(message: *mut u8, option: i32, send: u32, receive: u32, receive_name: u32, timeout: u32, notify: u32) -> i32;
+    pub fn mach_msg(message: *mut u8, option: i32, send: u32, receive: u32, receive_name: u32, timeout: u32, notify: u32) -> i32;
 }
 
 const GONE: &str = "the simulator's input port is gone; did it shut down?";
@@ -79,9 +80,6 @@ pub enum Ending {
     Flung,
     /// After it stood still for this long.
     Rested(Duration),
-    /// From a slow stop, so that a list stays where it was dragged. Standing still is not enough: UIKit goes by the last
-    /// move it saw, and adds speed to every flick that follows another.
-    Slowed,
 }
 
 /// How far along a finger is that keeps one speed for the first half of the time and then slows down to a stop.
@@ -439,23 +437,46 @@ impl Hid {
         if !hold.is_zero() {
             call.wait(hold)?;
         }
-        let started = Instant::now();
-        let mut next = started;
-        loop {
-            next += MOVE;
-            call.wait(next.saturating_duration_since(Instant::now()))?;
-            let share = if over.is_zero() { 1.0 } else { (started.elapsed().as_secs_f64() / over.as_secs_f64()).min(1.0) };
-            let way = if matches!(ending, Ending::Slowed) { slowed(share) } else { share };
-            finger.go(Point { x: from.x + (to.x - from.x) * way, y: from.y + (to.y - from.y) * way })?;
-            if share >= 1.0 {
-                break;
-            }
-        }
+        finger.travel(from, to, over, |share| share, call, || {})?;
         if let Ending::Rested(rest) = ending {
             call.wait(rest)?;
             finger.go(to)?;
         }
         finger.lift()
+    }
+
+    /// Drags to a slow stop, so that a list stays where it was dragged. Standing still is not enough: UIKit goes by the last
+    /// move it saw, and adds speed to every flick that follows another. An app that was held up gets many moves at once,
+    /// which look like a flick, so the finger creeps on before it lifts. A drag that nothing was drawn for tells of that, and
+    /// so does `keeps_up`. Answers whether the list surely stays.
+    pub fn step(&self, from: Point, to: Point, over: Duration, screen: &Screen, keeps_up: impl Fn() -> Outcome<bool>, call: &Call) -> Outcome<bool> {
+        const CREEP: Duration = Duration::from_millis(120);
+        const CREEP_LENGTH: f64 = 3.0;
+        const CREEPS: usize = 3;
+        const GAP: Duration = Duration::from_millis(50);
+        call.check()?;
+        let mut finger = self.finger_down(from, edge_of(from, to, self.size))?;
+        let mut held_up: Option<Instant> = None;
+        let started = Instant::now();
+        finger.travel(from, to, over, slowed, call, || {
+            if screen.quiet_for().min(started.elapsed()) > GAP {
+                held_up = Some(Instant::now());
+            }
+        })?;
+        let (x, y) = (to.x - from.x, to.y - from.y);
+        let share = CREEP_LENGTH / x.hypot(y).max(CREEP_LENGTH);
+        let mut at = to;
+        let mut stays = keeps_up()? && held_up.is_none_or(|held_up| held_up.elapsed() > CREEP);
+        for _ in 0..CREEPS {
+            if stays {
+                break;
+            }
+            let next = Point { x: at.x + x * share, y: at.y + y * share };
+            finger.travel(at, next, CREEP, |share| share, call, || {})?;
+            (at, stays) = (next, keeps_up()?);
+        }
+        finger.lift()?;
+        Ok(stays)
     }
 
     fn key(&self, usage: u32, down: bool) -> Outcome<()> {
@@ -536,6 +557,23 @@ struct Finger<'a> {
 }
 
 impl Finger<'_> {
+    /// Moves along a line. `way` says how far along it is after each share of the time, and `moved` runs after each move.
+    fn travel(&mut self, from: Point, to: Point, over: Duration, way: impl Fn(f64) -> f64, call: &Call, mut moved: impl FnMut()) -> Outcome<()> {
+        let started = Instant::now();
+        let mut next = started;
+        loop {
+            next += MOVE;
+            call.wait(next.saturating_duration_since(Instant::now()))?;
+            let share = if over.is_zero() { 1.0 } else { (started.elapsed().as_secs_f64() / over.as_secs_f64()).min(1.0) };
+            let way = way(share);
+            self.go(Point { x: from.x + (to.x - from.x) * way, y: from.y + (to.y - from.y) * way })?;
+            moved();
+            if share >= 1.0 {
+                return Ok(());
+            }
+        }
+    }
+
     fn go(&mut self, to: Point) -> Outcome<()> {
         self.at = to;
         self.hid.touch(to, Phase::Move, self.edge)

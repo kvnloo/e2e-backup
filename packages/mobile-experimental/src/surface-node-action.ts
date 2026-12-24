@@ -63,7 +63,8 @@ export class NodeAction {
   }
 
   async perform(): Promise<void> {
-    const { action: { kind }, host: { link, rest }, input, operation: { signal } } = this;
+    const { action: { kind }, entry, host: { link, rest }, input, operation: { signal } } = this;
+    if ((kind === 'check' || kind === 'uncheck') && entry.node.states?.checked === (kind === 'check')) return;
     await link.track(this.untilUncovered());
     if (kind === 'check' || kind === 'uncheck' || !input.hasSent) return;
     const settles = kind === 'scrollIntoView' || (!this.deterministic && kind !== 'hover' && kind !== 'scrollTo');

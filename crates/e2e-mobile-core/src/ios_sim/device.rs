@@ -24,6 +24,9 @@ const CORE_SIMULATOR: &str = "/Library/Developer/PrivateFrameworks/CoreSimulator
 /// How often a wait looks for a cancel, and a poll at the device.
 pub const TICK: Duration = Duration::from_millis(25);
 
+/// How long a service that was ended takes to start again.
+pub const SERVICE_STARTS: Duration = Duration::from_millis(300);
+
 const SHUTDOWN: u64 = 1;
 const BOOTED: u64 = 3;
 
@@ -385,15 +388,12 @@ impl Device {
         Ok(row.and_then(|row| row.first()?.parse().ok()))
     }
 
-    /// Ends one of the simulator's services, by its label and the name of its process. The system starts it again when it
-    /// is needed.
-    pub fn restart_service(&self, label: &str, process: &str, call: &Call) -> Outcome<()> {
-        let Some(pid) = self.service_pid(label, call)? else { return Ok(()) };
-        if process_name(pid).is_some_and(|name| name == process) {
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-            call.wait(Duration::from_millis(300))?;
-        }
-        Ok(())
+    /// Ends one of the simulator's services, by its label and the name of its process, and answers whether it did. The system
+    /// starts it again when it is needed, which takes it `SERVICE_STARTS`.
+    pub fn end_service(&self, label: &str, process: &str, call: &Call) -> Outcome<bool> {
+        call.check()?;
+        let pid = self.service_pid(label, call)?;
+        pid.map_or(Ok(false), |pid| end_process(pid, process, call))
     }
 
     /// Empties the app's containers, which must not be running. The files of its preferences go through `defaults`,
@@ -442,7 +442,7 @@ impl Device {
     /// The location service keeps the last place it was given, and answers it to apps for good, until it starts again.
     pub fn clear_location(&self, call: &Call) -> Outcome<()> {
         attempt_plain!("clearing the location", self.object(), clearSimulatedLocationWithError)?;
-        self.restart_service("com.apple.locationd", "locationd", call)
+        if self.end_service("com.apple.locationd", "locationd", call)? { call.wait(SERVICE_STARTS) } else { Ok(()) }
     }
 
     /// Sets one of `privacy_services`.
@@ -859,6 +859,13 @@ pub fn process_name(pid: i32) -> Option<String> {
     Path::new(std::str::from_utf8(&path).ok()?).file_name()?.to_str().map(str::to_owned)
 }
 
+/// Ends a process that still has this name, unless the call ended first, and answers whether it did.
+fn end_process(pid: i32, name: &str, call: &Call) -> Outcome<bool> {
+    let is_it = process_name(pid).is_some_and(|now| now == name);
+    call.check()?;
+    Ok(is_it && unsafe { libc::kill(pid, libc::SIGKILL) == 0 })
+}
+
 pub fn is_running(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
@@ -872,6 +879,25 @@ pub fn new_uuid() -> Id {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CancelToken;
+
+    #[test]
+    fn a_call_that_ended_or_another_process_gets_no_signal() {
+        let mut sleeper = std::process::Command::new("/bin/sleep").arg("60").spawn().expect("a process to end");
+        let pid = i32::try_from(sleeper.id()).expect("a pid");
+        let (live, cancelled) = (CancelToken::default(), CancelToken::default());
+        cancelled.cancel();
+        let call = |token: &CancelToken| Call::new("openApp", Duration::from_secs(60), token.clone());
+        let refused = end_process(pid, "sleep", &call(&cancelled));
+        let other = end_process(pid, "CoreSimulatorBridge", &call(&live));
+        let spared = sleeper.try_wait().expect("its state").is_none();
+        let ended = end_process(pid, "sleep", &call(&live));
+        let _ = sleeper.kill();
+        let status = sleeper.wait().expect("it ends");
+        assert_eq!(refused.expect_err("the call was cancelled").code, DriverErrorCode::Cancelled);
+        assert_eq!((other, spared, ended), (Ok(false), true, Ok(true)));
+        assert_eq!(std::os::unix::process::ExitStatusExt::signal(&status), Some(libc::SIGKILL));
+    }
 
     #[test]
     fn accessibility_that_could_not_be_read_is_turned_on_where_it_is_off_by_default() {

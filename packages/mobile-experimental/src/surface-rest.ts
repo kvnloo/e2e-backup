@@ -58,7 +58,7 @@ const PUSH_MS = 800;
 
 const SETTLE_CAP_MS = 3_000;
 
-export type PickNode = (index: readonly ProjectedNode[]) => ProjectedNode | undefined;
+type PickNode = (index: readonly ProjectedNode[]) => ProjectedNode | undefined;
 
 type ReadScreen = (operation: Operation, input: InputBudget) => Promise<Screen>;
 
