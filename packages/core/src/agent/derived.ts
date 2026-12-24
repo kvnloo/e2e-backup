@@ -74,8 +74,10 @@ export function droppedStepValue(
   const kept = normalize(after);
   return [instruction, ...paramStrings(params)]
     .flatMap((text) => normalize(text).split(' '))
-    .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
-    .flatMap((word) => [word, ...word.split(/[^\p{L}\p{N}]+/u)])
+    .flatMap((word) => {
+      const parts = [...word.matchAll(/[\p{L}\p{N}]+/gu)];
+      return parts.flatMap((from, start) => parts.slice(start).toReversed().map((to) => word.slice(from.index, to.index + to[0].length)));
+    })
     .filter(isDataShaped)
     .find((value) => hasWord(shown, value) && !hasWord(kept, value));
 }

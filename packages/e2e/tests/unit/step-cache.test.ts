@@ -832,7 +832,7 @@ describe('StepTraceSession', () => {
   it.each([
     { repaired: 'another number', step: 'open customer 41', was: 'Customer 41 opened', verify: [{ ...savedCheck, expected: 'Customer 42 opened' }], writes: 0 },
     { repaired: 'the number in new wording', step: 'open customer 41', was: 'Customer 41 opened', verify: [{ ...savedCheck, expected: 'Opened customer 41' }], writes: 1 },
-    { repaired: 'the parts of the ID swapped after a label', step: 'open customer 41-17', was: 'Customer:41-17 opened', verify: [{ ...savedCheck, expected: 'Customer:17-41 opened' }], writes: 0 },
+    { repaired: 'the parts of the ID swapped where labels are glued to it', step: 'open customer no.41-17', was: 'Customer ID:41-17 opened', verify: [{ ...savedCheck, expected: 'Customer ID:17-41 opened' }], writes: 0 },
     { repaired: 'another number in new wording while another text has the digit', step: 'open customer 1', was: 'Customer 1 opened', verify: [{ ...savedCheck, expected: 'Opened customer 2' }, { text: '1 invoice', check: 'visible' }], writes: 0 },
     { repaired: 'another number in a new place while another text has the digit', step: 'open customer 1', was: 'Customer 1 opened', verify: [{ text: 'Customer 2 opened', check: 'visible' }, { text: '1 invoice', check: 'visible' }], writes: 0 },
     { repaired: 'another number while a hidden check names the old one', step: 'open customer 1', was: 'Customer 1 opened', verify: [{ ...savedCheck, expected: 'Customer 2 opened' }, { text: 'Customer 1 opened', check: 'hidden' }], writes: 0 },
