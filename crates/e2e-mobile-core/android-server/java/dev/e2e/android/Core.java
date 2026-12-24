@@ -45,8 +45,9 @@ final class Core {
         | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
     ui.setServiceInfo(info);
     screen = new Screen(ui);
-    input = new Input(ui, screen);
-    tree = new Tree(ui, screen);
+    Nodes nodes = new Nodes(ui);
+    input = new Input(ui, screen, nodes);
+    tree = new Tree(ui, screen, nodes);
     device = new Device(host, tree);
     input.clipboard = device;
   }

@@ -26,6 +26,7 @@ final class Input {
 
   private final UiAutomation ui;
   private final Screen screen;
+  private final Nodes nodes;
   Device clipboard;
   /** Input went out during the current request. */
   boolean sent;
@@ -34,9 +35,10 @@ final class Input {
   private Method inject;
   private boolean direct = true;
 
-  Input(UiAutomation ui, Screen screen) {
+  Input(UiAutomation ui, Screen screen, Nodes nodes) {
     this.ui = ui;
     this.screen = screen;
+    this.nodes = nodes;
   }
 
   void touch(float x, float y, int count, int interval, int hold) throws Exception {
@@ -193,14 +195,24 @@ final class Input {
   void focus(float x, float y, int timeout) throws Exception {
     AccessibilityNodeInfo before = field();
     if (before != null && covers(before, x, y)) return;
+    AccessibilityNodeInfo wanted = null;
+    for (AccessibilityNodeInfo field : nodes.fields()) if (field.isVisibleToUser() && covers(field, x, y)) wanted = field;
     touch(x, y, 1, 0, 0);
     long deadline = SystemClock.uptimeMillis() + timeout;
     while (true) {
       AccessibilityNodeInfo now = field();
-      if (now != null && (!now.equals(before) || covers(now, x, y))) return;
+      if (now != null && (covers(now, x, y) || now.equals(wanted) || !now.equals(before) && !isThere(wanted))) return;
       if (SystemClock.uptimeMillis() >= deadline) throw new Refusal(Refusal.NO_FIELD, "a tap there gave no text field the focus");
       SystemClock.sleep(MOVE_MS);
     }
+  }
+
+  /**
+   * Whether the field that was tapped is still up. As long as it is, a focus somewhere else is not its own: a web view that a
+   * tap brings the focus back to has it in the field that had it last, also when the page ignores the tap.
+   */
+  private static boolean isThere(AccessibilityNodeInfo field) {
+    return field != null && field.refresh() && field.isVisibleToUser();
   }
 
   /** A field that can be set still refuses while its screen is only coming in, so it is asked again for a moment. */
@@ -241,11 +253,23 @@ final class Input {
     }
   }
 
+  /**
+   * The field that has the focus, or null. A view that draws its own fields may name itself or the field that had the focus
+   * before: Chrome never names a field, and Compose names the last one that was read while it had the focus. The fields
+   * themselves know. Two that both claim the focus are no answer.
+   */
   private AccessibilityNodeInfo field() throws Exception {
     Nodes.dropCache(ui);
-    AccessibilityNodeInfo focused = ui.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+    AccessibilityNodeInfo named = ui.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
     Nodes.dropCache(ui);
-    return focused != null && focused.isEditable() ? focused : null;
+    if (named != null && named.isEditable() && named.isFocused()) return named;
+    AccessibilityNodeInfo focused = null;
+    for (AccessibilityNodeInfo field : nodes.fields()) {
+      if (!field.isFocused()) continue;
+      if (focused != null) return null;
+      focused = field;
+    }
+    return focused;
   }
 
   private static boolean covers(AccessibilityNodeInfo node, float x, float y) {

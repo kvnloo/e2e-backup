@@ -84,8 +84,8 @@ final class Nodes {
    * What was read does not stay in the cache. An event about a cached node has Android ask the app for it again, on the same
    * thread, and an app that was stopped in the meantime holds that thread, and the next read, for 5 s.
    */
-  void undisturbed(Callable<Void> read) throws Exception {
-    FutureTask<Void> task = new FutureTask<>(() -> {
+  <T> T undisturbed(Callable<T> read) throws Exception {
+    FutureTask<T> task = new FutureTask<>(() -> {
       try {
         return read.call();
       } finally {
@@ -93,7 +93,7 @@ final class Nodes {
       }
     });
     if (events == null || !events.postAtFrontOfQueue(task)) task.run();
-    result(task, READ_SECONDS);
+    return result(task, READ_SECONDS);
   }
 
   /** The windows as they are now. What was fetched before is dropped. */
@@ -127,6 +127,23 @@ final class Nodes {
       }
     }
     return Build.VERSION.SDK_INT >= 33 ? window.getRoot(PREFETCH) : window.getRoot();
+  }
+
+  /** The text fields of the window that has the input focus, in the order of the tree. */
+  List<AccessibilityNodeInfo> fields() throws Exception {
+    return undisturbed(() -> {
+      List<AccessibilityWindowInfo> focused = new ArrayList<>();
+      for (AccessibilityWindowInfo window : windows()) if (window.isFocused()) focused.add(window);
+      List<AccessibilityNodeInfo> fields = new ArrayList<>();
+      for (Branch tree : trees(roots(focused), Tree.DEEPEST, Integer.MAX_VALUE)) addFields(tree, fields);
+      return fields;
+    });
+  }
+
+  private static void addFields(Branch branch, List<AccessibilityNodeInfo> fields) {
+    if (branch == null) return;
+    if (branch.node.isEditable()) fields.add(branch.node);
+    for (Branch child : branch.children) addFields(child, fields);
   }
 
   /** Runs `work` next to a read. */

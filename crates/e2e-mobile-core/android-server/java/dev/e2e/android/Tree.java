@@ -24,7 +24,7 @@ final class Tree {
   /** The first read after a launch or a connect can come before the window has content. */
   private static final long ROOT_MS = 500;
   /** Deeper than any layout, and shallow enough for the stack. */
-  private static final int DEEPEST = 256;
+  static final int DEEPEST = 256;
   private static final long CAPTURE_SECONDS = 10;
 
   private final UiAutomation ui;
@@ -33,10 +33,10 @@ final class Tree {
   private String protectedKey = "";
   private boolean contentHidden;
 
-  Tree(UiAutomation ui, Screen screen) {
+  Tree(UiAutomation ui, Screen screen, Nodes nodes) {
     this.ui = ui;
     this.screen = screen;
-    nodes = new Nodes(ui);
+    this.nodes = nodes;
   }
 
   void write(Writer reply, int maxDepth, int maxChildren) throws Exception {
