@@ -274,8 +274,8 @@ export function lostStepValue(
   const worded = (checks: readonly ReplayCheck[]) => checks.filter(({ check }) => check !== 'count');
   const shown = ({ expected, name, text, withinLabel }: ReplayCheck) => [expected, name, text, withinLabel].filter((part) => part !== undefined).join(' ');
   const said = ({ expected, name, text }: ReplayCheck) => expected ?? text ?? name ?? '';
-  const after = worded(next);
   for (const prior of worded(recorded)) {
+    const after = worded(next).filter(({ check }) => check !== 'hidden' || prior.check === 'hidden');
     const same = after.filter((check) => LOCATOR_FIELDS.every((field) => check[field] === prior[field]) || sameWording(said(check), said(prior)));
     const dropped = droppedStepValue(shown(prior), (same.length ? same : after).map(shown).join(' '), instruction, params);
     if (dropped !== undefined) return dropped;

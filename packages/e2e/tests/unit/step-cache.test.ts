@@ -835,6 +835,7 @@ describe('StepTraceSession', () => {
     { repaired: 'the parts of the ID swapped after a label', step: 'open customer 41-17', was: 'Customer:41-17 opened', verify: [{ ...savedCheck, expected: 'Customer:17-41 opened' }], writes: 0 },
     { repaired: 'another number in new wording while another text has the digit', step: 'open customer 1', was: 'Customer 1 opened', verify: [{ ...savedCheck, expected: 'Opened customer 2' }, { text: '1 invoice', check: 'visible' }], writes: 0 },
     { repaired: 'another number in a new place while another text has the digit', step: 'open customer 1', was: 'Customer 1 opened', verify: [{ text: 'Customer 2 opened', check: 'visible' }, { text: '1 invoice', check: 'visible' }], writes: 0 },
+    { repaired: 'another number while a hidden check names the old one', step: 'open customer 1', was: 'Customer 1 opened', verify: [{ ...savedCheck, expected: 'Customer 2 opened' }, { text: 'Customer 1 opened', check: 'hidden' }], writes: 0 },
     { repaired: 'another number in a new place and new wording beside a count of 1', step: 'open customer 1', was: 'Customer 1 opened', verify: [{ text: 'Opened customer 2', check: 'visible' }, { testId: 'row', withinTestId: 'rows', check: 'count', expected: '1' }], writes: 0 },
   ] as const)('stages $writes recordings when the check repaired after an end-mismatch shows $repaired', async ({ step, was, verify, writes }) => {
     const [result] = verify;
