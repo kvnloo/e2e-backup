@@ -11,7 +11,7 @@ use crate::call::Call;
 use crate::types::*;
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, Imp, Sel};
 use objc2::{msg_send, sel};
 use objc2_foundation::{NSArray, NSNumber, NSRect, NSString, NSValue};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -83,6 +83,7 @@ impl Accessibility {
     pub fn connect(device: &Device) -> Outcome<Self> {
         load(FRAMEWORK)?;
         class(c"AXPTranslatorRequest")?;
+        drop_notifications()?;
         if !responds(device.object(), sel!(sendAccessibilityRequestAsync:completionQueue:completionHandler:)) {
             return Err(DriverFailure::engine("this version of CoreSimulator cannot read the accessibility tree").with_hint("install Xcode 26 or later"));
         }
@@ -296,6 +297,24 @@ impl Accessibility {
     }
 }
 
+/// Makes this process drop what a simulator reports on its own, such as that another app came to the front.
+///
+/// CoreSimulator passes each report to `AXPTranslator`, which queues it for the main thread. Node never runs that queue, so
+/// every report would stay for good, with its data and the Mach voucher it came with: one more port for each app that is
+/// launched. Nothing here reads them, and neither framework has a switch for them.
+fn drop_notifications() -> Outcome<()> {
+    extern "C-unwind" fn ignore(_: &AnyObject, _: Sel, _: u64, _: *mut AnyObject, _: *mut AnyObject) {}
+    // A version without the method has nothing to queue.
+    if let Some(handler) = class(c"AXPTranslator")?.instance_method(sel!(handleNotification:data:associatedObject:)) {
+        // SAFETY: `ignore` takes what the method takes, an integer and two objects, and answers nothing, as it does.
+        unsafe {
+            let ignore: Imp = std::mem::transmute(ignore as extern "C-unwind" fn(&AnyObject, Sel, u64, *mut AnyObject, *mut AnyObject));
+            handler.set_implementation(ignore);
+        }
+    }
+    Ok(())
+}
+
 fn is_remote(element: &Element) -> bool {
     element.kind == kind::REMOTE
 }
@@ -346,5 +365,26 @@ fn element(attributes: &Dict, depth: u32) -> Element {
         identifier: read(attribute::IDENTIFIER),
         value: read(attribute::VALUE),
         placeholder: read(attribute::PLACEHOLDER),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2::rc::{Weak, autoreleasepool};
+    use objc2_foundation::NSObject;
+
+    #[test]
+    fn a_notification_of_the_simulator_is_not_kept_for_a_main_queue_that_never_runs() {
+        load(FRAMEWORK).expect("part of macOS");
+        drop_notifications().expect("the class is there");
+        let data = NSObject::new();
+        let kept = Weak::from_retained(&data);
+        autoreleasepool(|_| unsafe {
+            let translator: Id = msg_send![class(c"AXPTranslator").expect("a class"), sharedInstance];
+            let _: () = msg_send![&*translator, handleNotification: 4u64, data: &*data, associatedObject: NIL];
+        });
+        drop(data);
+        assert!(kept.load().is_none(), "a block on the main queue still holds it");
     }
 }
