@@ -475,16 +475,28 @@ impl AndroidSession {
         };
         let wanted = locale.or(self.hello.factory_locale.as_deref()).unwrap_or("en-US").to_owned();
         if !is_set(&previous, &wanted) {
-            self.agent.request(Operation::WriteLocale, &Arguments::default().text(&wanted), call)?;
-            if let Err(failure) = self.confirm("the locale", call, |session| Ok(is_set(&read(session)?, &wanted))) {
-                // The caller never learns what it was before, so this alone can put it back.
-                if let Some(previous) = &previous {
-                    let _ = self.agent.request(Operation::WriteLocale, &Arguments::default().text(previous), &cleaning(call));
+            // Arm rollback before dispatch so a lost write reply cannot lose the device's original language list.
+            if self.locale_to_restore.is_none() {
+                self.locale_to_restore = previous.clone();
+            }
+            let write = self.agent.request(Operation::WriteLocale, &Arguments::default().text(&wanted), call);
+            let confirmed = write.and_then(|_| self.confirm("the locale", call, |session| Ok(is_set(&read(session)?, &wanted))));
+            if let Err(failure) = confirmed {
+                if let Err(rollback) = self.restore_locale(&cleaning(call)) {
+                    return Err(failure.with_hint(format!("restoring the previous locale also failed: {}", rollback.message)));
                 }
                 return Err(failure);
             }
+            self.locale_to_restore = None;
         }
         Ok(LocaleChange { previous })
+    }
+
+    pub(super) fn restore_locale(&mut self, call: &Call) -> Outcome<()> {
+        let Some(previous) = self.locale_to_restore.clone() else { return Ok(()) };
+        self.agent.request(Operation::WriteLocale, &Arguments::default().text(&previous), call)?;
+        self.locale_to_restore = None;
+        Ok(())
     }
 
     pub(super) fn turn(&mut self, orientation: Orientation, call: &Call) -> Outcome<()> {

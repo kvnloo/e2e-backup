@@ -163,6 +163,8 @@ struct AndroidSession {
     stand_in: StandIn,
     /// Location was turned on for a place that never was, and has to go off again.
     location_was_off: bool,
+    /// Original device language list armed before dispatch so a lost write reply still rolls back.
+    locale_to_restore: Option<String>,
 }
 
 impl AndroidSession {
@@ -196,6 +198,7 @@ impl AndroidSession {
             touches: Touches::default(),
             stand_in: StandIn::default(),
             location_was_off: false,
+            locale_to_restore: None,
         })
     }
 
@@ -251,6 +254,7 @@ impl AndroidSession {
             recording.discard(call);
         }
         self.touches.restore(&self.device, &cleaning(call));
+        let _ = self.restore_locale(&cleaning(call));
         let _ = self.stop_standing_in(&cleaning(call));
         let _ = self.give_back_location(&cleaning(call));
     }

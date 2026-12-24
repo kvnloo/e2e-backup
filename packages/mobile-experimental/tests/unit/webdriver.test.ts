@@ -266,6 +266,26 @@ describe('the WebDriver driver', () => {
     expect(server.sent()).toEqual(['POST actions']);
   });
 
+  it.each([
+    ['shifted active rectangle', { value: { x: 22, y: 100, width: 350, height: 40 } }],
+    ['unsupported rectangle query', { status: 404, value: { error: 'unknown command', message: 'unsupported' } }],
+  ])('sends no Backspace when WebDriver cannot confirm target focus (%s)', async (_name, rectReply) => {
+    const { server, driver } = await attached('ios', ({ url }) => {
+      if (url.includes('/source')) return { value: TWO_FIELDS };
+      if (url.includes('/rect') && !url.includes('/window/rect')) return rectReply;
+      return undefined;
+    });
+    const h = harness({ transition: 0, device: { name: 'farm', acquire: async () => ({ id: 'l-0', transport: { kind: 'custom', platform: 'ios', data: {} } }), connect: async () => driver, release: async () => undefined } });
+    const { resources } = await h.prepare();
+    await h.start({ resource: resources![0]! });
+    await h.open();
+    await h.handle.openApp!({}, operation());
+    const { root } = await h.handle.observe!({}, operation());
+    server.requests.length = 0;
+    await expect(h.handle.perform!(named(root, 'Name').ref, { kind: 'press', key: 'Backspace' }, { ...operation(), timeoutMs: 1_000 })).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+    expect(server.sent().filter((entry) => entry.includes('/value'))).toEqual([]);
+  });
+
   it('reports an app that is not installed without closing or starting anything', async () => {
     const { server, driver } = await attached('ios', ({ body }) => (body?.script === 'mobile: queryAppState' ? { value: 0 } : undefined));
     const before = server.requests.length;

@@ -97,7 +97,17 @@ describe('perform', () => {
   });
 
   it('presses Backspace on a field, tapping an unfocused field first', async () => {
+    let focused = false;
     const h = harness();
+    h.fake.respond('snapshot', () => ({
+      nodes: [
+        { depth: 0, role: 'Application' },
+        { depth: 1, role: 'TextField', label: 'Search', value: 'abc', focused, rect: { x: 0, y: 100, width: 390, height: 44 } },
+      ],
+    }));
+    h.fake.respond('tap', () => {
+      focused = true;
+    });
     await openHandle(h);
     const search = await observed(h, 'Search');
     const before = h.fake.calls.length;
@@ -184,13 +194,17 @@ describe('perform', () => {
     ['a searchbox', { role: 'searchbox', editable: true }],
     ['an editable combobox', { role: 'android.widget.Spinner', editable: true }],
   ] as const)('taps %s before Backspace, as it does a textbox', async (_name, field) => {
+    let focused = false;
     const h = harness();
     h.fake.respond('snapshot', () => ({
       nodes: [
         { depth: 0, role: 'Application' },
-        { depth: 1, label: 'Find', value: 'abc', ...field },
+        { depth: 1, label: 'Find', value: 'abc', focused, ...field },
       ],
     }));
+    h.fake.respond('tap', () => {
+      focused = true;
+    });
     await openHandle(h);
     const find = await observed(h, 'Find');
     const before = h.fake.calls.length;

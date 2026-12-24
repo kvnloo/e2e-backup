@@ -323,6 +323,67 @@ fn the_locale_is_put_back_with_every_language_the_device_had() {
     assert_eq!(*languages.lock().unwrap(), "en-US,pl-PL", "a change that did not show is taken back");
 }
 
+#[test]
+fn a_lost_locale_write_reply_still_restores_all_languages_on_close() {
+    let languages = Arc::new(Mutex::new("en-US,pl-PL".to_owned()));
+    let writes = Arc::new(AtomicUsize::new(0));
+    let (now, count) = (languages.clone(), writes.clone());
+    let adb = FakeAdb::new(move |asked, stream| {
+        if asked.contains("app_process") {
+            server::host_until_closed(stream);
+        } else if asked.starts_with("localabstract:") {
+            while let Some((id, operation, arguments)) = server::request(stream) {
+                if operation == Operation::Hello as u8 {
+                    server::answer(stream, id, 0, false, &server::hello());
+                } else if operation == Operation::ReadLocale as u8 {
+                    let body = Wire::default().text(&now.lock().unwrap()).0;
+                    server::answer(stream, id, 0, false, &body);
+                } else if operation == Operation::WriteLocale as u8 {
+                    let wanted = String::from_utf8(arguments).unwrap();
+                    let seen = count.fetch_add(1, Ordering::SeqCst);
+                    if seen == 0 {
+                        // First write applies fr-FR then drops the link before answering.
+                        *now.lock().unwrap() = wanted;
+                        return;
+                    }
+                    if seen == 1 {
+                        // Immediate rollback also fails so close() must finish the restore.
+                        server::answer(stream, id, 1, false, b"busy");
+                        continue;
+                    }
+                    *now.lock().unwrap() = wanted;
+                    server::answer(stream, id, 0, false, &[]);
+                } else {
+                    server::answer(stream, id, 0, false, &[]);
+                }
+            }
+        } else if asked == "sync:" {
+            server::take_push(stream);
+        } else if asked.starts_with("shell") {
+            let _ = stream.write_all(&packet(3, &[0]));
+        }
+    });
+    let config = DeviceSessionConfig {
+        platform: Platform::Android,
+        device_id: "R58M123".into(),
+        backend: None,
+        coordinates: None,
+        adb_host: None,
+        adb_port: None,
+        signing_team: None,
+        bundle_prefix: None,
+        allow_provisioning_updates: None,
+        runner: None,
+    };
+    let mut session = AndroidSession::open(&adb.server, &config, &call(5000)).unwrap();
+    let failure = session.set_locale(Some("fr-FR"), &call(5000)).unwrap_err();
+    assert!(failure.delivered);
+    assert!(failure.hint.as_deref().is_some_and(|hint| hint.contains("restoring the previous locale also failed")));
+    assert_eq!(*languages.lock().unwrap(), "fr-FR");
+    session.close(&call(5000)).unwrap();
+    assert_eq!(*languages.lock().unwrap(), "en-US,pl-PL");
+}
+
 fn video(name: &str, show_touches: bool) -> VideoStartParams {
     let path = std::env::temp_dir().join(format!("e2e-video-{name}-{}.mp4", std::process::id()));
     VideoStartParams { path: path.to_string_lossy().into_owned(), show_touches }

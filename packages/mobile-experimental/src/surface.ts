@@ -1642,7 +1642,7 @@ export class NativeMobileSurface {
       const aim = await reach();
       await input.send((call) => driver.tap(aim, call));
       if (operation.origin === 'agent') await this.settleScreen(input, operation.signal);
-      await this.tookFocus(entry, operation, input);
+      await this.tookFocus(entry, operation, input, sent.kind === 'delete');
     }
     return input.send((call) => sendSoftKey(driver, sent, call));
   }
@@ -1652,19 +1652,22 @@ export class NativeMobileSurface {
     return focusAfterTap(entry, (await this.fullScreen(operation, input)).index) === 'here';
   }
 
-  private async tookFocus(entry: NodeBinding, operation: EngineCall, input: InputBudget): Promise<void> {
+  private async tookFocus(entry: NodeBinding, operation: EngineCall, input: InputBudget, requirePositive: boolean): Promise<void> {
     const until = Date.now() + Math.min(FOCUS_WAIT_MS, input.remainingMs() / 2);
     for (;;) {
       let unreadable: unknown;
+      let state: 'here' | 'elsewhere' | 'unreported' = 'unreported';
       try {
-        if (focusAfterTap(entry, (await this.readScreen(operation, input)).index) !== 'elsewhere') return;
+        state = focusAfterTap(entry, (await this.readScreen(operation, input)).index);
+        if (state === 'here' || (!requirePositive && state === 'unreported')) return;
       } catch (cause) {
         if (!isUnreadableScreen(cause)) throw cause;
         unreadable = cause;
       }
       if (Date.now() + this.pollMs >= until) {
         if (unreadable instanceof Error) throw unreadable;
-        throw notActionable(`node ${entry.id} did not take the focus after a tap, and another field has it, so the key was not sent`);
+        const why = state === 'elsewhere' ? ', and another field has it' : '';
+        throw notActionable(`node ${entry.id} did not take the focus after a tap${why}, so the key was not sent`);
       }
       await sleep(this.pollMs, operation.signal);
     }
