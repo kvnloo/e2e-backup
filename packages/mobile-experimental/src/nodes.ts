@@ -523,12 +523,12 @@ export function screenTitle(snapshot: ProjectedSnapshot, platform: MobilePlatfor
     const identifier = textOf(bar.raw.identifier);
     const shown =
       identifier !== undefined &&
-      snapshot.index.some((entry) => entry.node.role === 'text' && entry.raw.label === identifier && isWithin(entry, bar));
+      snapshot.index.some((entry) => (entry.node.role === 'text' || entry.node.role === 'heading') && entry.raw.label === identifier && isWithin(entry, bar));
     return shown ? identifier : undefined;
   }
   const label = textOf(bar.raw.label);
   if (label !== undefined) return label;
-  const text = snapshot.index.find((entry) => entry.node.role === 'text' && textOf(entry.raw.label) !== undefined && isWithin(entry, bar));
+  const text = snapshot.index.find((entry) => (entry.node.role === 'text' || entry.node.role === 'heading') && textOf(entry.raw.label) !== undefined && isWithin(entry, bar));
   return text?.raw.label;
 }
 

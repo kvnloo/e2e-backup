@@ -508,6 +508,12 @@ describe('snapshot projection', () => {
       { depth: 1, role: 'StaticText', label: 'Today' },
     ]);
     expect(screenTitle(pushed, 'ios')).toBe('Today');
+    const headingTitle = project([
+      { depth: 0, role: 'NavigationBar', identifier: 'Login Form' },
+      { depth: 1, role: 'Button', label: 'Benchmark Examples' },
+      { depth: 1, role: 'StaticText', label: 'Login Form', heading: true },
+    ]);
+    expect(screenTitle(headingTitle, 'ios')).toBe('Login Form');
     expect(screenTitle(project([
       { depth: 0, role: 'NavigationBar', identifier: 'MyApp.InboxController' },
       { depth: 1, role: 'Button', label: 'Back' },
