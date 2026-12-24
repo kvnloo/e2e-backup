@@ -242,7 +242,7 @@ final class Input {
   }
 
   private AccessibilityNodeInfo field() throws Exception {
-    Tree.dropCache(ui);
+    Nodes.dropCache(ui);
     AccessibilityNodeInfo focused = ui.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
     return focused != null && focused.isEditable() ? focused : null;
   }

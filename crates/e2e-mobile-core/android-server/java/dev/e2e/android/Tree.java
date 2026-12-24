@@ -8,7 +8,6 @@ import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
 import android.view.accessibility.AccessibilityWindowInfo;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -28,30 +27,33 @@ final class Tree {
 
   private final UiAutomation ui;
   private final Screen screen;
+  private final Nodes nodes;
   private String protectedKey = "";
   private boolean contentHidden;
 
   Tree(UiAutomation ui, Screen screen) {
     this.ui = ui;
     this.screen = screen;
-  }
-
-  static void dropCache(UiAutomation ui) {
-    if (Build.VERSION.SDK_INT >= 34) ui.clearCache();
-    else ui.setServiceInfo(ui.getServiceInfo());
+    nodes = new Nodes(ui);
   }
 
   void write(Writer reply, int maxDepth, int maxChildren) throws Exception {
+    nodes.undisturbed(() -> {
+      read(reply, maxDepth, maxChildren);
+      return null;
+    });
+  }
+
+  private void read(Writer reply, int maxDepth, int maxChildren) throws Exception {
     long deadline = SystemClock.uptimeMillis() + ROOT_MS;
     List<AccessibilityWindowInfo> windows;
     List<AccessibilityNodeInfo> roots;
     while (true) {
-      dropCache(ui);
-      windows = ui.getWindows();
+      windows = nodes.windows();
       roots = new ArrayList<>(windows.size());
       boolean ready = false;
       for (AccessibilityWindowInfo window : windows) {
-        AccessibilityNodeInfo root = Build.VERSION.SDK_INT >= 33 ? window.getRoot(prefetch()) : window.getRoot();
+        AccessibilityNodeInfo root = nodes.root(window);
         roots.add(root);
         ready |= root != null && window.isActive();
       }
@@ -76,10 +78,6 @@ final class Tree {
     }
   }
 
-  private static int prefetch() {
-    return AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_DEPTH_FIRST | AccessibilityNodeInfo.FLAG_PREFETCH_UNINTERRUPTIBLE;
-  }
-
   /** Asked again only when other windows are up, since the answer takes a capture. */
   private boolean contentHidden(List<AccessibilityWindowInfo> windows) {
     StringBuilder key = new StringBuilder();
@@ -100,8 +98,7 @@ final class Tree {
 
   boolean keyboardShown() throws Exception {
     Rect display = Device.displayBounds();
-    dropCache(ui);
-    for (AccessibilityWindowInfo window : ui.getWindows()) {
+    for (AccessibilityWindowInfo window : nodes.windows()) {
       if (window.getType() != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
       Rect bounds = new Rect();
       window.getBoundsInScreen(bounds);
@@ -112,19 +109,15 @@ final class Tree {
 
   /** The package that owns the active window, or null. */
   String activePackage() {
-    dropCache(ui);
+    Nodes.dropCache(ui);
     AccessibilityNodeInfo root = ui.getRootInActiveWindow();
     return root == null || root.getPackageName() == null ? null : root.getPackageName().toString();
   }
 
-  private static void node(Writer reply, AccessibilityNodeInfo node, int maxDepth, int maxChildren, int depth) throws IOException {
+  private void node(Writer reply, AccessibilityNodeInfo node, int maxDepth, int maxChildren, int depth) throws Exception {
     int all = node.getChildCount();
     int wanted = depth >= maxDepth ? 0 : Math.min(all, maxChildren);
-    List<AccessibilityNodeInfo> children = new ArrayList<>(wanted);
-    for (int i = 0; i < wanted; i++) {
-      AccessibilityNodeInfo child = Build.VERSION.SDK_INT >= 33 ? node.getChild(i, prefetch()) : node.getChild(i);
-      if (child != null) children.add(child);
-    }
+    List<AccessibilityNodeInfo> children = nodes.children(node, wanted);
     boolean password = node.isPassword();
     CharSequence role = node.getExtras().getCharSequence(ROLE_DESCRIPTION);
     CharSequence state = state(node);

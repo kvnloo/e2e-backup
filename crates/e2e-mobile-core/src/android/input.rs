@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 /// A screen where nothing was drawn for this long is not in the middle of a move.
 const STILL: Duration = Duration::from_millis(100);
 
-/// A screen that draws on for longer than any transition has an animation of its own.
-const STOPS_DRAWING: SettleParams = SettleParams { quiet_ms: 64, timeout_ms: 400 };
+/// A screen that draws on for longer than any transition has an animation of its own. A dialog takes some 450 ms to come in, and
+/// Android tells where it ended up a few frames after the last one, so a wait cut short finds it where it was.
+const STOPS_DRAWING: SettleParams = SettleParams { quiet_ms: 64, timeout_ms: 1_000 };
 
 /// How long an element may be missing before it counts as gone. A window that comes in can drop its elements for a moment, and
 /// an answer with time to spare lets the engine look for the element anew.
