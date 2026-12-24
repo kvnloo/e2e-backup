@@ -157,6 +157,117 @@ fn a_relaunch_that_ended_the_app_and_did_not_start_it_is_delivered() {
     assert!(!session.open_app(&bring_back, &call(5000)).unwrap_err().delivered, "nothing was ended");
 }
 
+/// What the server says is in front.
+fn front(package: &str, pid: i32, home: bool) -> Vec<u8> {
+    Wire::default().text(package).text(package).int(pid).byte(home.into()).0
+}
+
+/// A phone on which every app starts, and which then has `shown` in front.
+fn shows_after_a_start(shown: impl Fn(usize) -> Vec<u8> + Send + Sync + 'static) -> (FakeAdb, AndroidSession) {
+    let looks = AtomicUsize::new(0);
+    let service = |asked: &str, stream: &mut TcpStream| {
+        let start = words(asked).is_some_and(|command| command.starts_with("package resolve-activity"));
+        start && stream.write_all(b"dev.app/.Main").is_ok()
+    };
+    phone(service, move |operation, _| if operation == Operation::Foreground as u8 { shown(looks.fetch_add(1, Ordering::SeqCst)) } else { Vec::new() })
+}
+
+#[test]
+fn an_app_is_open_once_it_is_in_front_or_under_a_prompt() {
+    let (_adb, mut session) = shows_after_a_start(|look| if look < 2 { front("dev.launcher", 5, true) } else { front("dev.app", 7, false) });
+    let opened = session.open_app(&relaunch(), &call(5000)).unwrap();
+    assert_eq!((opened.bundle_id.as_str(), opened.pid), ("dev.app", Some(7)));
+
+    let (_adb, mut session) = shows_after_a_start(|_| front("com.google.android.permissioncontroller", 9, false));
+    let opened = session.open_app(&relaunch(), &call(5000)).unwrap();
+    assert_eq!((opened.bundle_id.as_str(), opened.pid), ("dev.app", None));
+
+    let (_adb, mut session) = shows_after_a_start(|_| front("dev.launcher", 5, true));
+    let failure = session.open_app(&relaunch(), &call(60_000)).unwrap_err();
+    assert_eq!((failure.code, failure.delivered), (DriverErrorCode::AppNotOpen, true));
+    assert!(failure.message.contains("dev.launcher"), "{}", failure.message);
+    assert_eq!(session.foreground_app(&call(5000)).unwrap(), None, "no app was opened");
+}
+
+#[test]
+fn an_app_with_two_launcher_activities_starts_with_the_first_one() {
+    for category in ["android.intent.category.LAUNCHER", "android.intent.category.LEANBACK_LAUNCHER"] {
+        let service = move |asked: &str, stream: &mut TcpStream| {
+            let answer = match words(asked) {
+                Some(command) if !command.contains(&format!("-c {category} ")) => return false,
+                Some(command) if command.starts_with("package resolve-activity") => {
+                    "priority=0 preferredOrder=0 match=0x0 specificIndex=-1 isDefault=false\nandroid/com.android.internal.app.ResolverActivity\n"
+                }
+                Some(command) if command.starts_with("package query-activities") => {
+                    "2 activities found:\n  Activity #0:\n    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n    dev.app/.First\n  \
+                     Activity #1:\n    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n    dev.app/.Second\n"
+                }
+                _ => return false,
+            };
+            stream.write_all(answer.as_bytes()).is_ok()
+        };
+        let (adb, mut session) = phone(service, |operation, _| if operation == Operation::Foreground as u8 { front("dev.app", 7, false) } else { Vec::new() });
+        session.open_app(&relaunch(), &call(5000)).unwrap();
+        let start = commands(&adb).pop().unwrap();
+        assert_eq!(start, format!("activity start-activity -W -a android.intent.action.MAIN -c {category} -f 0x10208000 -n dev.app/.First"));
+    }
+}
+
+/// A device whose lock screen shows what `look` says after so many looks and dismissals: locked, awake, and with a credential.
+fn locks(serial: &str, look: impl Fn(usize, usize) -> [bool; 3] + Send + Sync + 'static) -> (Arc<AtomicUsize>, Arc<AtomicUsize>, FakeAdb, AndroidSession) {
+    let (looks, dismissals) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (looked, dismissed, sent) = (looks.clone(), dismissals.clone(), dismissals.clone());
+    let service = move |asked: &str, stream: &mut TcpStream| {
+        let answer = match words(asked).as_deref() {
+            Some("window dismiss-keyguard") => {
+                sent.fetch_add(1, Ordering::SeqCst);
+                ""
+            }
+            Some("device_state print-states") => "DeviceState{identifier=0, name='CLOSED'},\nDeviceState{identifier=2, name='OPENED'},\n",
+            Some("device_state print-state") => "0",
+            _ => return false,
+        };
+        stream.write_all(answer.as_bytes()).is_ok()
+    };
+    let (adb, session) = device(serial, service, move |operation, _| {
+        if operation != Operation::LockState as u8 {
+            return Vec::new();
+        }
+        let looks = looked.fetch_add(1, Ordering::SeqCst);
+        look(looks, dismissed.load(Ordering::SeqCst)).into_iter().fold(Wire::default(), |wire, flag| wire.byte(flag.into())).0
+    });
+    (looks, dismissals, adb, session)
+}
+
+/// Android drops one that comes while the display still turns on.
+#[test]
+fn a_dismissal_that_the_lock_screen_missed_is_sent_again() {
+    let (_, dismissals, _adb, mut session) = locks("R58M123", |_, dismissals| [dismissals < 3, dismissals > 0, false]);
+    session.unlock(&call(5000)).unwrap();
+    assert_eq!(dismissals.load(Ordering::SeqCst), 3);
+
+    let (_, dismissals, _adb, mut session) = locks("R58M123", |_, _| [true, true, true]);
+    assert_eq!(session.unlock(&call(5000)).unwrap_err().code, DriverErrorCode::UnsupportedCapability);
+    assert_eq!(dismissals.load(Ordering::SeqCst), 0, "a PIN is asked for");
+}
+
+#[test]
+fn a_fold_ends_only_after_the_lock_screen_that_comes_late() {
+    let console = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let serial = format!("emulator-{}", console.local_addr().unwrap().port());
+    std::thread::spawn(move || {
+        for mut stream in console.incoming().flatten() {
+            let _ = stream.write_all(b"OK\r\n");
+            for line in BufReader::new(stream.try_clone().unwrap()).lines().map_while(Result::ok) {
+                let _ = stream.write_all(if line == "sensor status" { b"hinge-angle0: enabled.\r\nOK\r\n" } else { b"OK\r\n" });
+            }
+        }
+    });
+    let (looks, dismissals, _adb, mut session) = locks(&serial, |looks, dismissals| [looks >= 2 && dismissals == 0, true, false]);
+    session.fold(FoldPose::Closed, &call(20_000)).unwrap();
+    assert_eq!((looks.load(Ordering::SeqCst), dismissals.load(Ordering::SeqCst)), (6, 1), "clear twice, locked, then clear three times");
+}
+
 #[test]
 fn a_reinstall_that_removed_the_app_and_failed_is_delivered() {
     let apk = std::env::temp_dir().join(format!("e2e-reinstall-{}.apk", std::process::id()));

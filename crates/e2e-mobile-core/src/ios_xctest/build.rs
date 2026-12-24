@@ -218,6 +218,8 @@ pub fn lock(path: &Path, call: &Call) -> Outcome<File> {
 fn arguments(project: &Path, output: &Path, signing: Option<&Signing>) -> Vec<String> {
     let mut arguments: Vec<String> = ["build-for-testing", "-quiet", "-scheme", TARGET, "-project"].map(Into::into).into();
     arguments.extend([project.display().to_string(), "-derivedDataPath".into(), output.display().to_string()]);
+    // The user's Xcode may put products in a folder of its own, and then not in the one above.
+    arguments.push("-IDEBuildLocationStyle=Unique".into());
     let platform = if signing.is_some() { "generic/platform=iOS" } else { "generic/platform=iOS Simulator" };
     arguments.extend(["-destination", platform, "COMPILER_INDEX_STORE_ENABLE=NO", "DEBUG_INFORMATION_FORMAT=dwarf"].map(Into::into));
     // A simulator runs on this Mac, whose chip may not be an iPhone's.
@@ -336,6 +338,12 @@ mod tests {
         assert!(!built(false).iter().any(|argument| argument.contains("rovisioning")));
         assert!(built(true).contains(&"-allowProvisioningUpdates".into()));
         assert!(built(false).contains(&"E2E_BUNDLE_PREFIX=dev.e2e.a".into()));
+    }
+
+    /// Xcode takes the setting only with its `=`.
+    #[test]
+    fn the_products_go_where_the_driver_looks_whatever_xcode_is_set_to() {
+        assert!(arguments(Path::new("/p"), Path::new("/o"), None).contains(&"-IDEBuildLocationStyle=Unique".into()));
     }
 
     #[test]

@@ -8,7 +8,8 @@ use crate::types::*;
 use std::fs::File;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::process::Child;
+use std::process::{Child, ExitStatus};
+use std::sync::{Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -19,6 +20,9 @@ const POLL: Duration = Duration::from_millis(250);
 
 /// How long to wait for word from the ADB server before looking whether the emulator itself still runs.
 const LOOK: Duration = Duration::from_secs(1);
+
+/// The ports of the boots that are under way. An emulator takes its own only a while after it started.
+static BOOTING: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Avd {
@@ -78,12 +82,25 @@ fn avds_in(home: &Path) -> Vec<Avd> {
 /// again only when the boot fails.
 pub fn boot(server: &Server, avd: &str, call: &Call) -> Outcome<DeviceInfo> {
     let taken: Vec<u16> = server.devices(call)?.iter().filter_map(|device| port_of(&device.serial)).collect();
-    let is_free = |port: u16| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok();
-    let port = PORTS.step_by(2).find(|port| !taken.contains(port) && is_free(*port) && is_free(port + 1));
-    let port = port.ok_or_else(|| {
+    let port = reserve_port(&taken).ok_or_else(|| {
         DriverFailure::engine(format!("{}: every emulator port of this machine is taken", call.label())).with_hint("shut an emulator down first")
     })?;
-    boot_on(server, avd, port, &[], call)
+    let booted = boot_on(server, avd, port, &[], call);
+    release_port(port);
+    booted
+}
+
+/// A free port that no other boot of this process gets until it is released.
+fn reserve_port(taken: &[u16]) -> Option<u16> {
+    let is_free = |port: u16| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok();
+    let mut booting = BOOTING.lock().unwrap_or_else(PoisonError::into_inner);
+    let port = PORTS.step_by(2).find(|port| !booting.contains(port) && !taken.contains(port) && is_free(*port) && is_free(port + 1))?;
+    booting.push(port);
+    Some(port)
+}
+
+fn release_port(port: u16) {
+    BOOTING.lock().unwrap_or_else(PoisonError::into_inner).retain(|booting| *booting != port);
 }
 
 fn boot_on(server: &Server, avd: &str, port: u16, options: &[&str], call: &Call) -> Outcome<DeviceInfo> {
@@ -110,7 +127,7 @@ fn boot_on(server: &Server, avd: &str, port: u16, options: &[&str], call: &Call)
     let booted = wait_until_booted(server, &serial, Some((&mut child, &log)), call);
     match booted {
         Ok(_) => drop(reap(child)),
-        Err(_) => end(&mut child, port, call),
+        Err(_) => end(&mut child, avd, port, call),
     }
     let _ = std::fs::remove_file(&log);
     booted
@@ -127,10 +144,17 @@ fn reap(mut child: Child) -> std::io::Result<JoinHandle<()>> {
     std::thread::Builder::new().name("e2e-emulator".into()).spawn(move || drop(child.wait()))
 }
 
-fn end(child: &mut Child, port: u16, call: &Call) {
-    // On Windows the child only launches the emulator, which the console ends.
-    let ending = call.cleanup(Duration::from_secs(2));
-    let _ = Console::open(port, &ending).and_then(|mut console| console.kill(&ending));
+/// How a started emulator ended, once it did. On Windows the child only launches it, and may be done while it runs.
+fn ended(child: &mut Child) -> Option<ExitStatus> {
+    child.try_wait().ok().flatten().filter(|status| !(cfg!(windows) && status.success()))
+}
+
+fn end(child: &mut Child, avd: &str, port: u16, call: &Call) {
+    // On Windows ending the child leaves the emulator, which its console ends. The port may be another emulator's by now.
+    if cfg!(windows) && ended(child).is_none() {
+        let ending = call.cleanup(Duration::from_secs(2));
+        let _ = Console::open(port, &ending).and_then(|mut console| if console.avd(&ending)? == avd { console.kill(&ending) } else { Ok(()) });
+    }
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -157,8 +181,7 @@ pub fn wait_until_booted(server: &Server, serial: &str, mut started: Option<(&mu
             }
         }
         if let Some((child, log)) = started.as_mut()
-            && let Ok(Some(status)) = child.try_wait()
-            && !(cfg!(windows) && status.success())
+            && let Some(status) = ended(child)
         {
             let output = std::fs::read(log).unwrap_or_default();
             let output = String::from_utf8_lossy(&output);

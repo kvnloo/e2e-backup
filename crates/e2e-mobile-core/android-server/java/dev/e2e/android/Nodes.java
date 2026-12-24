@@ -9,6 +9,7 @@ import android.util.SparseLongArray;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -122,11 +123,17 @@ final class Nodes {
       try {
         Object client = Class.forName(CLIENT).getMethod("getInstance").invoke(null);
         return (AccessibilityNodeInfo) find.invoke(client, connection, window.getId(), rootId, false, PREFETCH, null);
-      } catch (ReflectiveOperationException missing) {
+      } catch (ClassNotFoundException | NoSuchMethodException | IllegalAccessException missing) {
         find = null;
+      } catch (InvocationTargetException gone) {
+        // The window closed during this one read, and the next has every use for the method.
       }
     }
-    return Build.VERSION.SDK_INT >= 33 ? window.getRoot(PREFETCH) : window.getRoot();
+    try {
+      return Build.VERSION.SDK_INT >= 33 ? window.getRoot(PREFETCH) : window.getRoot();
+    } catch (RuntimeException gone) {
+      return null;
+    }
   }
 
   /** The text fields of the window that has the input focus, in the order of the tree. */
@@ -203,8 +210,13 @@ final class Nodes {
     return branch;
   }
 
+  /** Null for a child that is gone. Android throws instead when the window closes while it answers. */
   private static AccessibilityNodeInfo child(AccessibilityNodeInfo node, int at) {
-    return Build.VERSION.SDK_INT >= 33 ? node.getChild(at, PREFETCH) : node.getChild(at);
+    try {
+      return Build.VERSION.SDK_INT >= 33 ? node.getChild(at, PREFETCH) : node.getChild(at);
+    } catch (RuntimeException gone) {
+      return null;
+    }
   }
 
   static void dropCache(UiAutomation ui) {

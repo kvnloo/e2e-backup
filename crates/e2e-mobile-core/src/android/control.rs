@@ -4,6 +4,7 @@ use super::adb::{Device, Shell, said};
 use super::console::{Console, Posture, port_of};
 use super::input::keycode;
 use super::protocol::{Arguments, LockState, Operation, Reader};
+use super::tree::PROMPTS;
 use super::{AndroidSession, CLEANUP, confirm};
 use crate::call::Call;
 use crate::types::*;
@@ -24,6 +25,13 @@ const SHOWS: Duration = Duration::from_secs(20);
 const WIFI_FOLLOWS: Duration = Duration::from_millis(1500);
 
 const FOLDS: Duration = Duration::from_secs(15);
+
+/// The lock screen can come up a moment after an emulator folded, so it has to stay away for this many looks in a row.
+const CLEAR_LOOKS: u32 = 3;
+const CLEAR_LOOK_GAP: Duration = Duration::from_millis(250);
+
+/// How long an app may take to be in front once Android said that it started.
+const COMES_TO_FRONT: Duration = Duration::from_secs(5);
 
 /// How long an emulator's GPS takes to start once location is on. It drops a place that comes earlier.
 const GPS_STARTS: Duration = Duration::from_millis(250);
@@ -110,7 +118,7 @@ impl AndroidSession {
         }
         let bundle_id = params.bundle_id.as_deref();
         let mut command = vec!["activity", "start-activity", "-W"];
-        let component;
+        let (category, component);
         match (params.url.as_deref(), bundle_id) {
             (Some(url), _) => {
                 command.extend(["-a", "android.intent.action.VIEW", "-c", "android.intent.category.BROWSABLE", "-d", url]);
@@ -120,8 +128,7 @@ impl AndroidSession {
                 }
             }
             (None, Some(package)) => {
-                component = self.launcher_of(package, call)?;
-                let category = if self.is_tv() { LEANBACK } else { LAUNCHER };
+                (category, component) = self.launcher_of(package, call)?;
                 command.extend([
                     "-a",
                     "android.intent.action.MAIN",
@@ -146,20 +153,49 @@ impl AndroidSession {
             package.ok_or_else(|| said(call, "Android did not name the app it opened", &answer).delivered())
         });
         let package = started.map_err(|failure| if ended.is_some() { failure.delivered() } else { failure })?;
+        if params.url.is_none() {
+            let front = self.wait_for_front(&package, call).map_err(DriverFailure::delivered)?;
+            self.opened = Some(package);
+            return Ok(front);
+        }
         self.opened = Some(package.clone());
         let front = self.front(call).ok().flatten().filter(|front| front.bundle_id == package);
         Ok(front.unwrap_or(ForegroundAppInfo { bundle_id: package, name: None, pid: None }))
     }
 
-    /// The activity a launcher starts for the app.
-    fn launcher_of(&mut self, package: &str, call: &Call) -> Outcome<String> {
+    /// Waits until the app is in front, or under a prompt of the system.
+    fn wait_for_front(&mut self, package: &str, call: &Call) -> Outcome<ForegroundAppInfo> {
+        let mut other = None;
+        let front = call.until(COMES_TO_FRONT, POLL, || {
+            let front = self.foreground(call)?;
+            Ok(match front.package {
+                Some(shown) if shown == package => Some(ForegroundAppInfo { bundle_id: shown, name: front.label, pid: front.pid }),
+                Some(shown) if PROMPTS.contains(&shown.as_str()) => Some(ForegroundAppInfo { bundle_id: package.to_owned(), name: None, pid: None }),
+                shown => {
+                    other = shown;
+                    None
+                }
+            })
+        })?;
+        front.ok_or_else(|| {
+            let other = other.as_deref().unwrap_or("no app");
+            DriverFailure::new(DriverErrorCode::AppNotOpen, format!("{}: {package} did not come to the front, where {other} is", call.label()))
+                .with_hint("the app may have crashed as it started")
+        })
+    }
+
+    /// The activity a launcher starts for the app, after the category that has it.
+    fn launcher_of(&mut self, package: &str, call: &Call) -> Outcome<(&'static str, String)> {
         let categories = if self.is_tv() { [LEANBACK, LAUNCHER] } else { [LAUNCHER, LEANBACK] };
         let user = self.user(call)?;
         for category in categories {
-            let command = ["package", "resolve-activity", "--brief", "--user", &user, "-a", "android.intent.action.MAIN", "-c", category, package];
-            let answer = self.device.ask(&command, call)?;
-            if let Some(component) = answer.lines().map(str::trim).find(|line| line.starts_with(&format!("{package}/"))) {
-                return Ok(component.to_owned());
+            // An app with two such activities resolves to the system's chooser, and only the query names them.
+            for lookup in ["resolve-activity", "query-activities"] {
+                let command = ["package", lookup, "--brief", "--user", &user, "-a", "android.intent.action.MAIN", "-c", category, package];
+                let answer = self.device.ask(&command, call)?;
+                if let Some(component) = answer.lines().map(str::trim).find(|line| line.starts_with(&format!("{package}/"))) {
+                    return Ok((category, component.to_owned()));
+                }
             }
         }
         self.require_installed(package, call)?;
@@ -582,12 +618,12 @@ impl AndroidSession {
             Ok(state.split(|char: char| !char.is_ascii_digit()).find(|digits| !digits.is_empty()) == Some(id.as_str()))
         })?;
         // The display that comes on can start at the lock screen.
-        let opened = call.until(TAKES_EFFECT, POLL, || {
-            let state = self.lock_state(call)?;
-            if state.locked && !state.credential {
-                self.wake(call)?;
-            }
-            Ok((state.awake && !state.locked).then_some(()))
+        let (gap, looks) = if pose == FoldPose::Closed { (CLEAR_LOOK_GAP, CLEAR_LOOKS) } else { (POLL, 1) };
+        let mut clear = 0;
+        let opened = call.until(TAKES_EFFECT, gap, || {
+            let is_clear = self.dismiss_lock(call)?;
+            clear = if is_clear { clear + 1 } else { 0 };
+            Ok((clear == looks).then_some(()))
         });
         opened.map(drop).map_err(DriverFailure::delivered)
     }
@@ -625,6 +661,16 @@ impl AndroidSession {
         self.device.cmd(&["window", "dismiss-keyguard"], call).map(drop).map_err(DriverFailure::delivered)
     }
 
+    /// Whether the screen is on and unlocked. Android drops a dismissal that comes while the display still turns on, so each
+    /// look that finds the lock sends another.
+    fn dismiss_lock(&mut self, call: &Call) -> Outcome<bool> {
+        let state = self.lock_state(call)?;
+        if state.locked && !state.credential {
+            self.wake(call)?;
+        }
+        Ok(state.awake && !state.locked)
+    }
+
     pub(super) fn unlock_screen(&mut self, call: &Call) -> Outcome<()> {
         self.refuse_tv_lock(call)?;
         let state = self.lock_state(call)?;
@@ -637,10 +683,7 @@ impl AndroidSession {
         }
         self.wake(call)?;
         let missing = DriverFailure::engine(format!("{}: Android still reports the screen locked", call.label()));
-        confirm(call, SHOWS, POLL, missing, || {
-            let state = self.lock_state(call)?;
-            Ok(state.awake && !state.locked)
-        })
+        confirm(call, SHOWS, POLL, missing, || self.dismiss_lock(call))
     }
 
     // Clipboard

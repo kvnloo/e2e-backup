@@ -149,6 +149,11 @@ impl Console {
         self.run(&format!("posture {}", posture as u8), call).map(drop)
     }
 
+    /// The name of the virtual device that runs.
+    pub fn avd(&mut self, call: &Call) -> Outcome<String> {
+        Ok(self.run("avd name", call)?.trim().to_owned())
+    }
+
     /// Ends the emulator.
     pub fn kill(&mut self, call: &Call) -> Outcome<()> {
         self.run("kill", call).map(drop)

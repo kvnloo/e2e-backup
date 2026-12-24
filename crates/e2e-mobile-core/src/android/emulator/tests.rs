@@ -34,3 +34,23 @@ fn an_emulator_runs_on_after_its_boot_and_is_waited_for_when_it_ends() {
     // SAFETY: a signal of 0 is not sent, and only asks whether the process is there. A zombie would be.
     assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
 }
+
+#[test]
+fn boots_under_way_at_once_never_share_a_port() {
+    let ports = std::thread::scope(|scope| [(); 2].map(|()| scope.spawn(|| reserve_port(&[]).unwrap())).map(|boot| boot.join().unwrap()));
+    ports.into_iter().for_each(release_port);
+    assert_ne!(ports[0], ports[1]);
+    assert!(!BOOTING.lock().unwrap().iter().any(|port| ports.contains(port)));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_emulator_that_never_got_its_port_leaves_the_one_that_did_alone() {
+    let console = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    console.set_nonblocking(true).unwrap();
+    let port = console.local_addr().unwrap().port();
+    let mut child = Command::new("/usr/bin/false").spawn().unwrap();
+    child.wait().unwrap();
+    end(&mut child, "Pixel_9", port, &Call::new("boot", Duration::from_secs(5), crate::CancelToken::default()));
+    assert_eq!(console.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock, "nothing spoke to the other emulator");
+}

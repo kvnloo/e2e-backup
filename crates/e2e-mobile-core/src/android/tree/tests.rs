@@ -157,3 +157,49 @@ fn an_alert_is_answered_with_the_button_that_means_it() {
     // An app may name a button of its own like one of the system's.
     assert_eq!(answered(&["dev.app:id/permission_allow_button"], Accept), None);
 }
+
+#[test]
+fn a_compose_control_takes_the_class_of_its_role() {
+    let view = |depth, bits, bounds| Node { class: Some("android.view.View".into()), ..node(depth, bits, bounds) };
+    let role = |depth, bounds| Node { class: Some("android.widget.CheckBox".into()), ..node(depth, 0, bounds) };
+    let text = |depth| Node { text: Some("Accept terms".into()), ..node(depth, 0, [100, 0, 500, 100]) };
+    let folded = |nodes: Vec<Node>| read(&fold_roles(tree(vec![window(APPLICATION, 1, "dev.app", WHOLE, nodes)])), false).nodes;
+    const ROW: [i32; 4] = [0, 0, 1080, 100];
+    const BOX: [i32; 4] = [0, 0, 100, 100];
+    let row = view(1, bits::CLICKABLE | bits::CHECKABLE | bits::CHECKED, ROW);
+
+    let nodes = folded(vec![view(0, 0, [0, 0, 1080, 2400]), row.clone(), role(2, BOX), text(2), row.clone(), text(2), role(2, BOX)]);
+    let read: Vec<_> = nodes.iter().map(|node| (node.index, node.depth, node.role.as_str(), node.checked, node.label.as_deref())).collect();
+    let (control, label) = ("android.widget.CheckBox", "android.widget.TextView");
+    let checked = Some(Checked::State(true));
+    assert_eq!(
+        read,
+        [
+            (0, 0, "android.view.View", None, None),
+            (1, 1, control, checked, None),
+            (2, 2, label, None, Some("Accept terms")),
+            (3, 1, control, checked, None),
+            (4, 2, label, None, Some("Accept terms")),
+        ]
+    );
+
+    // A control of its own, in a container that is one too or only looks like it.
+    for (why, container, children) in [
+        ("the container takes no input", view(1, 0, ROW), vec![role(2, BOX)]),
+        ("the container is a native one", Node { class: Some("android.widget.LinearLayout".into()), ..row.clone() }, vec![role(2, BOX)]),
+        ("another class", row.clone(), vec![Node { class: Some("android.widget.ImageView".into()), ..role(2, BOX) }]),
+        ("it takes input", row.clone(), vec![Node { bits: SHOWN | bits::CHECKABLE, ..role(2, BOX) }]),
+        ("it is hidden", row.clone(), vec![Node { bits: bits::ENABLED, ..role(2, BOX) }]),
+        ("it has a text", row.clone(), vec![Node { text: Some("On".into()), ..role(2, BOX) }]),
+        ("it has a description", row.clone(), vec![Node { description: Some("On".into()), ..role(2, BOX) }]),
+        ("it has an id", row.clone(), vec![Node { resource_id: Some("box".into()), ..role(2, BOX) }]),
+        ("it has a child", row.clone(), vec![role(2, BOX), text(3)]),
+        ("it reaches out of the container", row.clone(), vec![role(2, [0, 50, 100, 150])]),
+        ("there are two", row.clone(), vec![role(2, BOX), role(2, BOX)]),
+        ("it is no direct child", row.clone(), vec![view(2, 0, ROW), role(3, BOX)]),
+    ] {
+        let nodes = [vec![view(0, 0, [0, 0, 1080, 2400]), container], children].concat();
+        let classes: Vec<_> = nodes.iter().map(|node| node.class.clone().unwrap()).collect();
+        assert_eq!(folded(nodes).iter().map(|node| node.role.clone()).collect::<Vec<_>>(), classes, "{why}");
+    }
+}

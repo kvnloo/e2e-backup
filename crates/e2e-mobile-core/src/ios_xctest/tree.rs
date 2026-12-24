@@ -142,7 +142,12 @@ impl Capture {
             _ if root.width > root.height => Orientation::LandscapeLeft,
             _ => Orientation::Portrait,
         };
-        let (short, long) = (self.screen.0.min(self.screen.1), self.screen.0.max(self.screen.1));
+        let (mut short, mut long) = (self.screen.0.min(self.screen.1), self.screen.0.max(self.screen.1));
+        // An iPhone on its side can report a display smaller than the app that fills it. A window on an iPad is never larger.
+        let sideways = matches!(orientation, Orientation::LandscapeLeft | Orientation::LandscapeRight);
+        if sideways && (root.x, root.y) == (0.0, 0.0) && root.width >= long && root.height >= short {
+            (short, long) = (root.height, root.width);
+        }
         let viewport = match orientation {
             Orientation::Portrait | Orientation::PortraitUpsideDown => ViewportSize { width: short, height: long },
             Orientation::LandscapeLeft | Orientation::LandscapeRight => ViewportSize { width: long, height: short },
@@ -543,6 +548,23 @@ mod tests {
         assert_eq!(turned(4, 800, 400), (Orientation::LandscapeRight, 800.0));
         // Public XCTest does not say, and the app's own frame does.
         assert_eq!(turned(0, 800, 400), (Orientation::LandscapeLeft, 800.0));
+    }
+
+    #[test]
+    fn a_display_smaller_than_the_app_that_fills_it_hides_nothing_of_it() {
+        let read = |orientation: u8, screen: [f64; 2], root: [f64; 4]| {
+            let rows = json!([[0, 2, 0, root[0], root[1], root[2], root[3]], [1, 9, 0, 600, 310, 104, 40, "", "Pay"]]);
+            let capture = json!({ "app": "a", "orientation": orientation, "scale": 3.0, "screen": screen, "truncated": false, "nodes": rows });
+            let read = serde_json::from_value::<Capture>(capture).unwrap().into_snapshot(1.0);
+            (read.viewport.width, read.viewport.height, read.nodes[1].hittable, read.nodes[1].invisible)
+        };
+        for orientation in [3, 4] {
+            assert_eq!(read(orientation, [320.0, 844.0], [0.0, 0.0, 844.0, 390.0]), (844.0, 390.0, true, false));
+        }
+        // On an iPad the display stays what it is, however large the app's window.
+        for window in [[0.0, 0.0, 694.0, 834.0], [0.0, 0.0, 1194.0, 500.0], [100.0, 60.0, 900.0, 700.0]] {
+            assert_eq!(read(4, [834.0, 1194.0], window), (1194.0, 834.0, true, false));
+        }
     }
 
     #[test]

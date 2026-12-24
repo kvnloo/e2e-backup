@@ -105,6 +105,12 @@ fn devicectl(arguments: &[&str]) -> Outcome<Command> {
     Ok(command)
 }
 
+/// Whether a command failed because the process it is for had already ended: `ESRCH`, which is 3.
+fn found_no_process(output: &Output) -> bool {
+    let code = |rest: &str| rest.trim_start_matches(|char: char| !char.is_ascii_digit()).split(|char: char| !char.is_ascii_digit()).next() == Some("3");
+    !output.ok && output.stderr.split("NSPOSIXErrorDomain").skip(1).any(code)
+}
+
 fn failure(call: &Call, output: &Output) -> DriverFailure {
     DriverFailure::engine(format!("{}: {}", call.label(), output.complaint()))
 }
@@ -158,8 +164,12 @@ pub struct Devicectl {
 }
 
 impl Devicectl {
+    fn attempt(&self, command: &[&str], call: &Call) -> Outcome<Output> {
+        tool::act(devicectl(&["--quiet"])?.args(command).args(["--device", &self.udid]), call)
+    }
+
     fn act(&self, command: &[&str], call: &Call) -> Outcome<()> {
-        let output = tool::act(devicectl(&["--quiet"])?.args(command).args(["--device", &self.udid]), call)?;
+        let output = self.attempt(command, call)?;
         if output.ok { Ok(()) } else { Err(failure(call, &output)) }
     }
 
@@ -240,7 +250,9 @@ impl Host for Devicectl {
         let app = self.app(bundle_id, call)?.ok_or_else(|| not_installed(bundle_id, call))?;
         let running = json(&["device", "info", "processes", "--device", &self.udid], call)?;
         for (count, pid) in processes_of(&running, &app.url).into_iter().enumerate() {
-            let ended = self.act(&["device", "process", "terminate", "--kill", "--pid", &pid.to_string()], call);
+            let ended = self.attempt(&["device", "process", "terminate", "--kill", "--pid", &pid.to_string()], call);
+            // iOS ends an app's extensions by itself soon after the app.
+            let ended = ended.and_then(|output| if output.ok || found_no_process(&output) { Ok(()) } else { Err(failure(call, &output)) });
             ended.map_err(|failure| if count > 0 { failure.delivered() } else { failure })?;
         }
         Ok(())
@@ -345,6 +357,16 @@ mod tests {
         let details = json!({ "result": { "connectionProperties": { "tunnelIPAddress": "fd4c:98be:21f7::1" } } });
         assert_eq!(address_in(&details), "fd4c:98be:21f7::1".parse().ok());
         assert_eq!(address_in(&json!({ "result": {} })), None);
+    }
+
+    #[test]
+    fn a_process_that_ended_by_itself_is_told_from_one_that_could_not_be_ended() {
+        let found_none = |ok: bool, stderr: &str| found_no_process(&Output { ok, stdout: Vec::new(), stderr: stderr.into() });
+        let failed = |reason: &str| format!("ERROR: The process could not be ended. (com.apple.dt.CoreDeviceError error 10003 (0x2713))\n{reason}\n");
+        assert!(found_none(false, &failed("       The operation couldn\u{2019}t be completed. No such process (NSPOSIXErrorDomain error 3 (0x3))")));
+        for reason in ["Operation not permitted (NSPOSIXErrorDomain error 1 (0x1))", "Input/output error (NSPOSIXErrorDomain error 35 (0x23))", "pid 3"] {
+            assert!(!found_none(false, &failed(reason)), "{reason}");
+        }
     }
 
     #[test]

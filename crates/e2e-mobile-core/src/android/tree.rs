@@ -12,7 +12,7 @@ const INPUT_METHOD: u8 = 2;
 const BASELINE_DPI: f64 = 160.0;
 
 /// The packages whose windows ask something on top of an app, and are not the app.
-const PROMPTS: [&str; 6] = [
+pub const PROMPTS: [&str; 6] = [
     "android",
     "com.android.permissioncontroller",
     "com.google.android.permissioncontroller",
@@ -20,6 +20,10 @@ const PROMPTS: [&str; 6] = [
     "com.google.android.packageinstaller",
     "com.android.systemui",
 ];
+
+/// The classes Jetpack Compose names a role with.
+const COMPOSE_ROLES: [&str; 5] =
+    ["android.widget.Button", "android.widget.CheckBox", "android.widget.RadioButton", "android.widget.Spinner", "android.widget.NumberPicker"];
 
 /// Turns the pixels of a screen into the session's unit and back.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -93,6 +97,39 @@ fn app_of(windows: &[Window]) -> Option<&str> {
         .or(active.map(|window| window.id))
         .or_else(|| front(&mut windows.iter().filter(is_app)));
     windows.iter().find(|window| Some(window.id) == chosen).and_then(|window| window.nodes.first()?.package.as_deref())
+}
+
+/// Gives each control of Jetpack Compose the class of its role. Compose leaves the control an `android.view.View`, and names
+/// the role on a child it makes up, which has nothing else to it.
+pub fn fold_roles(mut tree: Tree) -> Tree {
+    for window in &mut tree.windows {
+        let nodes = &mut window.nodes;
+        let parents = parents(nodes);
+        let named: Vec<(usize, usize)> =
+            (0..nodes.len()).filter_map(|at| Some((at, parents[at]?))).filter(|(at, parent)| names_role(nodes, *at, *parent)).collect();
+        let named: Vec<(usize, usize)> = named.iter().filter(|(_, parent)| named.iter().filter(|(_, other)| other == parent).count() == 1).copied().collect();
+        for (at, parent) in &named {
+            nodes[*parent].class = nodes[*at].class.take();
+        }
+        let mut at = 0..;
+        nodes.retain(|_| at.next().is_some_and(|at| named.binary_search_by_key(&at, |(named, _)| *named).is_err()));
+    }
+    tree
+}
+
+/// Whether a node is there only to name the role of its parent.
+fn names_role(nodes: &[Node], at: usize, parent: usize) -> bool {
+    let (node, control) = (&nodes[at], &nodes[parent]);
+    let (inner, outer) = (node.bounds, control.bounds);
+    let acts = bits::CLICKABLE | bits::CHECKABLE;
+    control.class.as_deref() == Some("android.view.View")
+        && control.has(acts)
+        && node.class.as_deref().is_some_and(|class| COMPOSE_ROLES.contains(&class))
+        && nodes.get(at + 1).is_none_or(|next| next.depth <= node.depth)
+        && node.has(bits::VISIBLE)
+        && !node.has(acts | bits::PARTIAL)
+        && [&node.text, &node.description, &node.resource_id].iter().all(|text| text.as_deref().unwrap_or_default().is_empty())
+        && (inner.left >= outer.left && inner.top >= outer.top && inner.right <= outer.right && inner.bottom <= outer.bottom)
 }
 
 /// The nodes of every window, the app's first and the ones in front of it after it, and which of them a tap reaches.
