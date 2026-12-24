@@ -264,6 +264,12 @@ pub fn has_web_content(nodes: &[RawNode]) -> bool {
     (0..nodes.len()).any(|at| nodes[at].role == "WebView" && page(at))
 }
 
+/// Whether an element at a place belongs to an alert or a sheet.
+pub fn is_presented(nodes: &[RawNode], rect: Rect) -> bool {
+    let presented = |at: usize| matches!(nodes[at].role.as_str(), "Alert" | "Sheet") && !nodes[at].rect.is_empty();
+    (0..nodes.len()).filter(|at| presented(*at)).any(|at| nodes[at..end_of(nodes, at)].iter().any(|node| node.rect == rect))
+}
+
 /// The first alert on the screen.
 pub fn alert(nodes: &[RawNode]) -> Option<usize> {
     nodes.iter().position(|node| node.role == "Alert" && !node.rect.is_empty())
@@ -303,6 +309,7 @@ impl Capture {
         let keyboard = mark_keyboard(&mut nodes, viewport, self.truncated);
         mark_hidden(&mut nodes);
         mark_hittable(&mut nodes, viewport, keyboard);
+        mark_invisible(&mut nodes, viewport);
         RawSnapshot {
             app_name: nodes.first().and_then(|root| root.label.clone()),
             app_bundle_id: (!self.app.is_empty()).then_some(self.app),
@@ -338,6 +345,16 @@ fn mark_keyboard(nodes: &mut [RawNode], viewport: ViewportSize, truncated: bool)
             frame = Some(frame.map_or(shown, |frame| union(&frame, &shown)));
         }
         nodes[at..end].iter_mut().for_each(|node| node.on_keyboard = true);
+        if let Some(frame) = frame.as_mut().filter(|_| keyboard && !shown.is_empty()) {
+            // The keys that switch the keyboard and dictate are under it, and beside it in its window.
+            let window = nodes[..at].iter().rposition(|node| node.role == "Window").map_or(at..at, |window| window..end_of(nodes, window));
+            for node in &mut nodes[window] {
+                if node.rect.center().y >= shown.y + shown.height && !overlap(&node.rect, &screen).is_empty() {
+                    node.on_keyboard = true;
+                    *frame = union(frame, &overlap(&node.rect, &screen));
+                }
+            }
+        }
         at = end;
     }
     match frame {
@@ -415,6 +432,35 @@ fn mark_hittable(nodes: &mut [RawNode], viewport: ViewportSize, keyboard: Keyboa
         if node.scrollable && !node.rect.is_empty() {
             around.push((node.depth, node.rect));
         }
+    }
+}
+
+/// Marks what is wholly scrolled away or off the screen, since iOS does not say so. What still shows a child is not.
+fn mark_invisible(nodes: &mut [RawNode], viewport: ViewportSize) {
+    let screen = Rect { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
+    // The scrollers around the current node, with their depth and the part of them that shows.
+    let mut around: Vec<(u32, Rect)> = Vec::new();
+    let mut parents: Vec<usize> = Vec::new();
+    for at in 0..nodes.len() {
+        let depth = nodes[at].depth;
+        while around.last().is_some_and(|(outer, _)| *outer >= depth) {
+            around.pop();
+        }
+        while parents.last().is_some_and(|parent| nodes[*parent].depth >= depth) {
+            parents.pop();
+        }
+        let part = overlap(&nodes[at].rect, around.last().map_or(&screen, |(_, part)| part));
+        let empty = nodes[at].rect.is_empty();
+        nodes[at].invisible = !empty && part.is_empty();
+        if !empty && !part.is_empty() {
+            for parent in parents.iter().rev() {
+                nodes[*parent].invisible = false;
+            }
+        }
+        if nodes[at].scrollable && !empty {
+            around.push((depth, part));
+        }
+        parents.push(at);
     }
 }
 
@@ -669,6 +715,47 @@ mod tests {
         assert_eq!(read.nodes.iter().filter(|node| node.on_keyboard).count(), 4);
         // One that slid off the screen is still in the tree.
         assert_eq!(snapshot(1, json!([[0, 2, 0, 0, 0, 400, 800], [1, 19, 0, 0, 800, 400, 260]])).keyboard, KeyboardInfo::Absent);
+    }
+
+    #[test]
+    fn the_keys_beside_the_keyboard_belong_to_it() {
+        let read = snapshot(
+            1,
+            json!([
+                [0, 2, 0, 0, 0, 400, 800],
+                [1, 4, 0, 0, 0, 400, 800],
+                [2, 9, 0, 0, 750, 400, 40, "", "Continue"],
+                [1, 4, 0, 0, 0, 400, 800],
+                [2, 1, 0, 0, 500, 400, 300],
+                [3, 9, 0, 0, 450, 400, 40, "", "Done"],
+                [3, 19, 0, 0, 500, 400, 230],
+                [4, 20, 0, 0, 600, 40, 50, "", "q"],
+                [3, 9, 0, 0, 720, 60, 80, "", "Next keyboard"]
+            ]),
+        );
+        assert_eq!(read.keyboard, KeyboardInfo::Visible { frame: Rect { x: 0.0, y: 500.0, width: 400.0, height: 300.0 } });
+        assert_eq!(hittable(&read), ["Done", "q", "Next keyboard"]);
+        assert!(!read.nodes[5].on_keyboard && read.nodes[8].on_keyboard);
+    }
+
+    #[test]
+    fn what_is_wholly_scrolled_away_is_invisible() {
+        let read = snapshot(
+            1,
+            json!([
+                [0, 2, 0, 0, 0, 400, 800],
+                [1, 46, 0, 0, 100, 400, 600],
+                [2, 9, 0, 0, -900, 400, 40, "", "Far above"],
+                [2, 9, 0, 0, 50, 400, 40, "", "Above the list"],
+                [2, 9, 0, 0, 80, 400, 40, "", "Cut"],
+                [2, 1, 0, 0, 760, 400, 40, "", "Holds one that shows"],
+                [3, 9, 0, 0, 690, 400, 40, "", "Shows"],
+                [1, 9, 0, 0, 750, 400, 40, "", "Footer"],
+                [1, 9, 0, 400, 300, 400, 40, "", "Next page"]
+            ]),
+        );
+        let gone: Vec<_> = read.nodes.iter().filter(|node| node.invisible).filter_map(|node| node.label.as_deref()).collect();
+        assert_eq!(gone, ["Far above", "Above the list", "Next page"]);
     }
 
     #[test]

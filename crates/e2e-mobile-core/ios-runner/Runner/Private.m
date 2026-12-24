@@ -2,6 +2,8 @@
 
 #import "Pending.h"
 
+#import <dlfcn.h>
+
 const NSInteger E2EFailureDelivered = 2;
 const NSInteger E2EFailureMissing = 3;
 
@@ -22,6 +24,8 @@ const NSInteger E2EFailureMissing = 3;
 @end
 
 @interface NSObject (E2E)
++ (id)deviceEventWithPage:(uint32_t)page usage:(uint32_t)usage duration:(double)duration;
+- (BOOL)performDeviceEvent:(id)event error:(NSError **)error;
 + (id)elementWithProcessIdentifier:(pid_t)pid;
 + (id)axAttributesForElementSnapshotKeyPaths:(NSArray *)keyPaths isMacOS:(BOOL)mac;
 - (id)accessibilityInterface;
@@ -60,6 +64,7 @@ static BOOL Has(Class class, NSArray<NSString *> *selectors) {
   NSMutableSet *found = [NSMutableSet set];
   if (events && Has(path, @[@"initForTouchAtPoint:offset:", @"moveToPoint:atOffset:", @"liftUpAtOffset:"]) && Has(XCUIApplication.class, @[@"interfaceOrientation"])) [found addObject:@"touch"];
   if (events && Has(path, @[@"initForTextInput", @"typeText:atOffset:typingSpeed:shouldRedact:", @"typeKey:modifiers:atOffset:"])) [found addObject:@"text"];
+  if (Has(NSClassFromString(@"XCDeviceEvent"), @[@"deviceEventWithPage:usage:duration:"]) && Has(XCUIDevice.class, @[@"performDeviceEvent:error:"])) [found addObject:@"key"];
   if ([client respondsToSelector:@selector(requestSnapshotForElement:attributes:parameters:error:)] && [client respondsToSelector:@selector(defaultParameters)]
       && Has(node, @[@"axAttributesForElementSnapshotKeyPaths:isMacOS:"]) && Has(NSClassFromString(@"XCAccessibilityElement"), @[@"elementWithProcessIdentifier:"])
       && Has(XCUIApplication.class, @[@"processID"])) [found addObject:@"snapshot"];
@@ -106,10 +111,13 @@ static BOOL Send(XCSynthesizedEventRecord *record, NSString *_Nullable confirmat
       XCPointerEventPath *path = [[NSClassFromString(@"XCPointerEventPath") alloc] initForTouchAtPoint:stroke.from offset:stroke.start];
       if (stroke.move > 0) {
         if (stroke.hold > 0) [path moveToPoint:stroke.from atOffset:stroke.start + stroke.hold];
-        // One point per frame: testmanagerd adds none, and an app may need several moves to see a gesture.
-        NSInteger frames = MAX((NSInteger)(stroke.move * 60), 1);
-        for (NSInteger frame = 1; frame <= frames; frame++) {
-          double part = (double)frame / frames;
+        // testmanagerd walks from one point to the next in steps of 1/60 s, and rounds how many a stretch takes. A stretch
+        // of one step can take none, and the last moves are lost in the lift. One of a few whole steps can lose one, and the
+        // finger is then fast enough for iOS to throw a list further with every swipe. These take some four and a half. A
+        // short move takes shorter ones: with two alone, a list that is pulled down does not refresh.
+        NSInteger stretches = MAX((NSInteger)(stroke.move * 14), MIN(MAX((NSInteger)(stroke.move * 28), 2), 4));
+        for (NSInteger stretch = 1; stretch <= stretches; stretch++) {
+          double part = (double)stretch / stretches;
           CGPoint at = CGPointMake(stroke.from.x + (stroke.to.x - stroke.from.x) * part, stroke.from.y + (stroke.to.y - stroke.from.y) * part);
           [path moveToPoint:at atOffset:stroke.start + stroke.hold + stroke.move * part];
         }
@@ -138,6 +146,29 @@ static BOOL SendText(void (NS_NOESCAPE ^write)(XCPointerEventPath *), NSError **
 
 + (BOOL)pressKey:(NSString *)key error:(NSError **)error {
   return SendText(^(XCPointerEventPath *path) { [path typeKey:key modifiers:0 atOffset:0]; }, error);
+}
+
+#if TARGET_OS_SIMULATOR
++ (void)detachHardwareKeyboard {
+  void (*attach)(BOOL, uint8_t) = dlsym(RTLD_DEFAULT, "GSEventSetHardwareKeyboardAttached");
+  if (attach) attach(NO, 0);
+}
+#endif
+
++ (BOOL)toggleKeyboard:(NSError **)error {
+  // Keyboard Layout, on the consumer page of the HID usage tables.
+  __block id event = nil;
+  if (!Reach(^{ event = [NSClassFromString(@"XCDeviceEvent") deviceEventWithPage:0x0C usage:0x1AE duration:0.05]; }, error) || !Join(30, error)) return NO;
+  __block BOOL sent = NO;
+  __block NSError *refused = nil;
+  NSError *raised = Raised(^{
+    NSError *inner = nil;
+    sent = [(id)XCUIDevice.sharedDevice performDeviceEvent:event error:&inner];
+    refused = inner;
+  });
+  if (sent) return YES;
+  if (error) *error = raised ?: Failed(E2EFailureDelivered, refused.localizedDescription ?: @"testmanagerd gave no reason");
+  return NO;
 }
 
 + (nullable id<XCUIElementSnapshot>)snapshot:(pid_t)pid maxDepth:(NSInteger)maxDepth maxChildren:(NSInteger)maxChildren error:(NSError **)error {

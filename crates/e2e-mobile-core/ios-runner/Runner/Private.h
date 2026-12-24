@@ -24,7 +24,7 @@ typedef struct {
 
 @interface E2EPrivate : NSObject
 
-/// Which private paths this Xcode has: `touch`, `text`, `snapshot`, `screenshot`, `foreground`.
+/// Which private paths this Xcode has: `touch`, `text`, `key`, `snapshot`, `screenshot`, `foreground`.
 + (NSSet<NSString *> *)capabilities;
 
 /// Runs `block`; an Objective-C exception from XCTest becomes an error, marked delivered since the call was under way.
@@ -39,6 +39,14 @@ typedef struct {
 
 /// Presses a key that is no character, such as Tab.
 + (BOOL)pressKey:(NSString *)key error:(NSError **)error;
+
+#if TARGET_OS_SIMULATOR
+/// Unplugs the keyboard that a simulator starts with. With it, a software keyboard that was hidden stays so for good.
++ (void)detachHardwareKeyboard;
+#endif
+
+/// Hides the software keyboard, or shows it, as the key for it on a hardware keyboard does.
++ (BOOL)toggleKeyboard:(NSError **)error;
 
 /// One accessibility snapshot. The nodes conform to XCUIElementSnapshot.
 + (nullable id<XCUIElementSnapshot>)snapshot:(pid_t)pid maxDepth:(NSInteger)maxDepth maxChildren:(NSInteger)maxChildren error:(NSError **)error;

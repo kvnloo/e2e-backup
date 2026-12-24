@@ -347,6 +347,40 @@ fn a_fill_with_the_caret_inside_the_old_text_leaves_none_of_it() {
 }
 
 #[test]
+fn text_that_lost_a_key_is_typed_again_slowly() {
+    for secret in [false, true] {
+        let content = Arc::new(Mutex::new(String::new()));
+        let (shared, mut typed) = (Arc::clone(&content), 0);
+        let runner = Runner::start(move |request, _| {
+            let mut text = shared.lock().unwrap();
+            match request["op"].as_str().unwrap() {
+                "snapshot" if secret => {
+                    let row = json!([2, 50, 4, 20, 100, 360, 40, "password", "", "\u{2022}".repeat(text.len()), "Password"]);
+                    return Answer::Json(screen("com.example.shop", vec![row]));
+                }
+                "snapshot" => return Answer::Json(screen("com.example.shop", vec![field(if text.is_empty() { "you@example.com" } else { &text }, true)])),
+                "type_text" => {
+                    let keys = request["text"].as_str().unwrap();
+                    if keys.starts_with('\u{8}') {
+                        text.clear();
+                    } else {
+                        typed += 1;
+                        text.push_str(&if typed == 1 { keys.replacen('e', "", 1) } else { keys.to_owned() });
+                    }
+                }
+                _ => {}
+            }
+            Answer::Json(Value::Null)
+        });
+        runner.session().fill(&fill("tester"), &call(5000)).unwrap();
+        assert_eq!(*content.lock().unwrap(), "tester");
+        let rates: Vec<_> =
+            runner.requests().into_iter().filter(|request| request["text"] == "tester").map(|request| request["rate"].as_u64().unwrap()).collect();
+        assert!(rates.len() == 2 && rates[1] < rates[0], "{rates:?}");
+    }
+}
+
+#[test]
 fn a_fill_of_something_that_takes_no_focus_fails_and_types_nothing() {
     let runner = Runner::start(|request, _| match request["op"].as_str() {
         Some("snapshot") => Answer::Json(screen("com.example.shop", vec![json!([2, 9, 0, 20, 100, 360, 40, "", "Buy"])])),
@@ -507,6 +541,19 @@ fn a_tap_at_an_element_that_is_covered_or_disabled_goes_nowhere() {
     }
 }
 
+/// Under a system alert one look takes several reads, so the time ends inside one of them.
+#[test]
+fn a_tap_whose_time_ends_inside_a_read_still_says_what_was_in_its_way() {
+    let runner = Runner::start(|_, count| {
+        let covered = vec![json!([2, 9, 0, 0, 380, 400, 40, "submit", ""]), json!([2, 7, 0, 60, 300, 280, 180, "", "Are you sure?"])];
+        if count < 4 { Answer::Json(screen("com.example.shop", covered)) } else { Answer::Silence }
+    });
+    let submit = target("Button", "submit", Rect { x: 0.0, y: 380.0, width: 400.0, height: 40.0 });
+    let failure = runner.session().tap(&TapParams { point: Point { x: 200.0, y: 400.0 }, target: Some(submit) }, &call(400)).unwrap_err();
+    assert_eq!((failure.code, failure.delivered), (DriverErrorCode::ElementNotActionable, false));
+    assert_eq!(failure.message, "tap: something covers the element");
+}
+
 /// Two fields with no names, the first with the focus. A tap gives it to whatever `moves` says, if anything.
 fn two_fields(moves: Option<usize>) -> Runner {
     let mut focused = 0;
@@ -630,6 +677,18 @@ fn a_field_inside_the_one_with_the_focus_is_filled_without_a_tap() {
     runner.session().fill(&fill("new"), &call(20_000)).unwrap();
     let ops = runner.ops();
     assert!(ops.contains(&"type_text".into()) && !ops.contains(&"tap".into()), "{ops:?}");
+}
+
+#[test]
+fn an_alert_that_the_app_has_only_just_asked_for_is_waited_for() {
+    let mut answered = false;
+    let runner = Runner::start(move |request, count| {
+        answered |= request["op"] == "tap";
+        let up = count >= 5 && !answered;
+        let alert = vec![json!([2, 7, 0, 60, 300, 280, 180, "", "Delete?"]), json!([3, 9, 0, 70, 430, 120, 40, "", "OK"])];
+        Answer::Json(screen("com.example.shop", if up { alert } else { vec![] }))
+    });
+    runner.session().alert(AlertAction::Accept, &call(20_000)).unwrap();
 }
 
 #[test]

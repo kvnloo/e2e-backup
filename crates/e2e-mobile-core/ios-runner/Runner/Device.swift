@@ -60,6 +60,9 @@ final class Device {
     case "press_key":
       try pressKey(r["key"] as? String ?? "")
       return done
+    case "toggle_keyboard":
+      try prefer("key") { try E2EPrivate.toggleKeyboard() } else: { throw Failure("this Xcode cannot hide the keyboard", code: "UNSUPPORTED_CAPABILITY") }
+      return done
 
     case "launch_app":
       try launch(r)
@@ -163,6 +166,8 @@ final class Device {
     out.string(UIDevice.current.name)
     #if targetEnvironment(simulator)
       out.text += ",\"simulator\":true"
+      // Every session starts with a ping, and Simulator.app may have plugged it in again since the last one.
+      E2EPrivate.detachHardwareKeyboard()
     #else
       out.text += ",\"simulator\":false"
     #endif

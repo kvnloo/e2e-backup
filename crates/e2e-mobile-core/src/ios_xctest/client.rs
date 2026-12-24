@@ -166,11 +166,10 @@ impl Client {
         let mut retried = false;
         let mut busy = false;
         loop {
-            call.check().map_err(|failure| match failure.code {
+            call.check().and_then(|()| self.connect(call)).map_err(|failure| match failure.code {
                 DriverErrorCode::Timeout if busy => DriverFailure::new(failure.code, format!("{}: another client drives the XCTest runner", call.label())),
                 _ => failure,
             })?;
-            self.connect(call)?;
             request["token"] = self.link.token.as_str().into();
             let broken = match self.exchange(&request, call) {
                 Ok(reply) => match reply.refusal() {

@@ -120,20 +120,24 @@ pub fn inspect(path: &str, call: &Call) -> Outcome<InstalledAppInfo> {
     info.and_then(|info| describe(&info, false)).ok_or_else(|| refused("is not an iOS app: it has no Info.plist that names one"))
 }
 
-fn service(permission: Permission) -> Option<&'static str> {
-    Some(match permission {
-        Permission::All => "all",
-        Permission::Microphone => "microphone",
-        Permission::Photos => "photos",
-        Permission::Contacts => "contacts",
-        Permission::Calendar => "calendar",
-        Permission::Location => "location",
-        Permission::Reminders => "reminders",
-        Permission::Motion => "motion",
-        Permission::Siri => "siri",
-        Permission::MediaLibrary => "media-library",
-        Permission::Camera | Permission::Notifications => return None,
-    })
+/// The names simctl knows a permission by. Its own `all` is one more grant of its own, which iOS 27 does not go by.
+fn services(permission: Permission) -> &'static [&'static str] {
+    match permission {
+        Permission::All => {
+            &["camera", "microphone", "photos", "photos-add", "contacts", "calendar", "reminders", "motion", "siri", "media-library", "location-always"]
+        }
+        Permission::Camera => &["camera"],
+        Permission::Microphone => &["microphone"],
+        Permission::Photos => &["photos", "photos-add"],
+        Permission::Contacts => &["contacts"],
+        Permission::Calendar => &["calendar"],
+        Permission::Location => &["location"],
+        Permission::Reminders => &["reminders"],
+        Permission::Motion => &["motion"],
+        Permission::Siri => &["siri"],
+        Permission::MediaLibrary => &["media-library"],
+        Permission::Notifications => &[],
+    }
 }
 
 impl Host for Simctl {
@@ -216,16 +220,18 @@ impl Host for Simctl {
     }
 
     fn set_permission(&self, params: &PermissionParams, call: &Call) -> Outcome<()> {
-        let service = service(params.permission).ok_or_else(|| {
-            DriverFailure::unsupported(format!("{}: simctl cannot set this permission on a simulator", call.label())).with_hint("answer the app's own prompt")
-        })?;
+        let services = services(params.permission);
+        if services.is_empty() {
+            return Err(DriverFailure::unsupported(format!("{}: simctl cannot set this permission on a simulator", call.label()))
+                .with_hint("answer the app's own prompt"));
+        }
         let action = match params.state {
             PermissionState::Grant => "grant",
             PermissionState::Deny => "revoke",
             PermissionState::Reset => "reset",
         };
         self.app_dir(&params.bundle_id, call)?;
-        self.act(&["privacy", &self.udid, action, service, &params.bundle_id], call)
+        services.iter().try_for_each(|service| self.act(&["privacy", &self.udid, action, service, &params.bundle_id], call))
     }
 
     fn clear_keychain(&self, call: &Call) -> Outcome<()> {
