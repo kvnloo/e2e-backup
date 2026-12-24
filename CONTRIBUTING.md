@@ -394,12 +394,14 @@ git checkout -- packages .changeset
 ```
 
 The first script writes a changeset that bumps every public package, versions
-them as `<next version>-canary-<datetime>`, and builds, the desktop engine's
-native driver for both Mac architectures included: run it on a Mac with
-[rustup](https://rustup.rs) installed. A Mac cannot build the Windows driver:
-build it on Windows and copy it into `packages/desktop/npm/win32-x64` with its
-`.build.json`, or the second script stops before it publishes anything. The
-second publishes with `--tag canary`; it is a separate step because npm's two-factor prompt
+them as `<next version>-canary-<datetime>`, and builds, the native drivers of
+the desktop and experimental mobile engines for both Mac architectures
+included: run it on a Mac with [rustup](https://rustup.rs) installed. A Mac
+cannot build the Windows and Linux drivers: build them there and copy each,
+with its `.build.json`, into `packages/desktop/npm/win32-x64`,
+`packages/mobile-experimental/npm/win32-x64`, and
+`packages/mobile-experimental/npm/linux-x64-gnu`, or the second script stops
+before it publishes anything. The second publishes with `--tag canary`; it is a separate step because npm's two-factor prompt
 (a hardware key, for instance) has to be answered at the terminal. Bumping all
 of them together is what keeps the engines installable: their peer ranges are
 rewritten to the runner's exact canary version, and `init` pins the engine

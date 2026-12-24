@@ -12,7 +12,7 @@ const WORKSPACE = readWorkspace(ROOT);
 const plan = (...files: string[]): Plan => planPullRequest(files, WORKSPACE);
 
 const RUNNER = ['runner 1/4', 'runner 2/4', 'runner 3/4', 'runner 4/4'];
-const NOTHING = { testbed: false, bun: false, install: false, crates: false, native: false, nativeWindows: false, electron: false };
+const NOTHING = { testbed: false, bun: false, install: false, crates: false, native: false, nativeLinux: false, nativeWindows: false, electron: false };
 
 function jobs(planned: Plan): Omit<Plan, 'affected'> {
   const { affected: _affected, ...rest } = planned;
@@ -156,6 +156,20 @@ void test("runs the desktop engine and Electron for a platform package of the de
   assert.deepEqual({ ...jobs(planned), suites: [], packages: [] }, { suites: [], packages: [], ...NOTHING, install: true, native: true, nativeWindows: true, electron: true });
 });
 
+void test('runs the packages leg and the native jobs, Linux included, for the experimental mobile engine and its platform packages', () => {
+  for (const file of ['packages/mobile-experimental/src/driver.ts', 'packages/mobile-experimental/npm/linux-x64-gnu/THIRD_PARTY_LICENSES.md']) {
+    assert.deepEqual(jobs(plan(file)), {
+      suites: ['packages'],
+      packages: ['@e2e-dev/mobile-experimental'],
+      ...NOTHING,
+      install: true,
+      native: true,
+      nativeLinux: true,
+      nativeWindows: true,
+    }, file);
+  }
+});
+
 void test('runs the mobile leg, its providers, and the runner tests that read its source for the mobile engine', () => {
   assert.deepEqual(jobs(plan('packages/mobile/src/engine.ts')), {
     suites: [...RUNNER, 'desktop and mobile', 'packages'],
@@ -199,6 +213,7 @@ void test('runs everything but the Rust and native jobs for the runner', () => {
     install: true,
     crates: false,
     native: false,
+    nativeLinux: false,
     nativeWindows: true,
     electron: true,
   });
@@ -217,6 +232,7 @@ void test('runs every package except the standalone recorder for core', () => {
     install: true,
     crates: false,
     native: true,
+    nativeLinux: true,
     nativeWindows: true,
     electron: true,
   });
@@ -224,12 +240,12 @@ void test('runs every package except the standalone recorder for core', () => {
 
 void test('runs the Rust and native jobs for the crates and the toolchain', () => {
   for (const file of ['crates/e2e-desktop-napi/src/lib.rs', 'Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml']) {
-    assert.deepEqual(jobs(plan(file)), { suites: [], packages: [], ...NOTHING, crates: true, native: true, nativeWindows: true }, file);
+    assert.deepEqual(jobs(plan(file)), { suites: [], packages: [], ...NOTHING, crates: true, native: true, nativeLinux: true, nativeWindows: true }, file);
   }
 });
 
 void test('runs the native jobs for the native build scripts, and the install job for the install check', () => {
-  assert.deepEqual(jobs(plan('scripts/native/build-native.ts')), { suites: [], packages: [], ...NOTHING, native: true, nativeWindows: true });
+  assert.deepEqual(jobs(plan('scripts/native/build-native.ts')), { suites: [], packages: [], ...NOTHING, native: true, nativeLinux: true, nativeWindows: true });
   assert.deepEqual(jobs(plan('scripts/install-smoke.ts')), { suites: [], packages: [], ...NOTHING, install: true });
   assert.deepEqual(jobs(plan('scripts/public-packages.ts')), { suites: [], packages: [], ...NOTHING, install: true });
 });

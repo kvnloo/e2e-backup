@@ -76,6 +76,12 @@
     "tar": "8.1.12",
     "zod": "4.6.7"
   },
+  "optionalDependencies": {
+    "@e2e-dev/mobile-experimental-darwin-arm64": "workspace:*",
+    "@e2e-dev/mobile-experimental-darwin-x64": "workspace:*",
+    "@e2e-dev/mobile-experimental-linux-x64-gnu": "workspace:*",
+    "@e2e-dev/mobile-experimental-win32-x64": "workspace:*"
+  },
   "peerDependencies": {
     "@e2e-dev/core": ">=0.27.0 <1",
     "ai": "^7.0.0",

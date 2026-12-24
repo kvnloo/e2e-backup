@@ -10,7 +10,7 @@ if (pnpmVersion === undefined) {
   process.exit(2);
 }
 
-const PACKAGES = ['core', 'dom', 'e2e', 'electron', 'otel', 'web', 'mobile', 'desktop', 'desktop/npm/darwin-arm64', 'desktop/npm/darwin-x64', 'desktop/npm/win32-x64'] as const;
+const PACKAGES = ['core', 'dom', 'e2e', 'electron', 'otel', 'web', 'mobile', 'desktop', 'desktop/npm/darwin-arm64', 'desktop/npm/darwin-x64', 'desktop/npm/win32-x64', 'mobile-experimental', 'mobile-experimental/npm/darwin-arm64', 'mobile-experimental/npm/darwin-x64', 'mobile-experimental/npm/linux-x64-gnu', 'mobile-experimental/npm/win32-x64'] as const;
 
 const root = mkdtempSync(join(tmpdir(), 'e2e-install-smoke-'));
 const tarballs = join(root, 'tarballs');
@@ -43,7 +43,7 @@ try {
   const tarball = (prefix: string): string => `file:${join(tarballs, files.find((file) => file.startsWith(prefix) && /^[\d.]/.test(file.slice(prefix.length)))!)}`;
   const platformPackage = (name: string, platform: NodeJS.Platform, arch: string): string =>
     process.platform === platform && process.arch === arch ? JSON.stringify(tarball(`e2e-dev-${name}-`)) : '"-"';
-  const workspaceYaml = `hoist: false\noverrides:\n  '@e2e-dev/core': ${JSON.stringify(tarball('e2e-dev-core-'))}\n  '@e2e-dev/dom': ${JSON.stringify(tarball('e2e-dev-dom-'))}\n  '@e2e-dev/desktop-darwin-arm64': ${platformPackage('desktop-darwin-arm64', 'darwin', 'arm64')}\n  '@e2e-dev/desktop-darwin-x64': ${platformPackage('desktop-darwin-x64', 'darwin', 'x64')}\n  '@e2e-dev/desktop-win32-x64': ${platformPackage('desktop-win32-x64', 'win32', 'x64')}\n${driverVersion ? `  agent-device: ${JSON.stringify(driverVersion)}\n` : ''}`;
+  const workspaceYaml = `hoist: false\noverrides:\n  '@e2e-dev/core': ${JSON.stringify(tarball('e2e-dev-core-'))}\n  '@e2e-dev/dom': ${JSON.stringify(tarball('e2e-dev-dom-'))}\n  '@e2e-dev/desktop-darwin-arm64': ${platformPackage('desktop-darwin-arm64', 'darwin', 'arm64')}\n  '@e2e-dev/desktop-darwin-x64': ${platformPackage('desktop-darwin-x64', 'darwin', 'x64')}\n  '@e2e-dev/desktop-win32-x64': ${platformPackage('desktop-win32-x64', 'win32', 'x64')}\n  '@e2e-dev/mobile-experimental-darwin-arm64': ${platformPackage('mobile-experimental-darwin-arm64', 'darwin', 'arm64')}\n  '@e2e-dev/mobile-experimental-darwin-x64': ${platformPackage('mobile-experimental-darwin-x64', 'darwin', 'x64')}\n  '@e2e-dev/mobile-experimental-linux-x64-gnu': ${platformPackage('mobile-experimental-linux-x64-gnu', 'linux', 'x64')}\n  '@e2e-dev/mobile-experimental-win32-x64': ${platformPackage('mobile-experimental-win32-x64', 'win32', 'x64')}\n${driverVersion ? `  agent-device: ${JSON.stringify(driverVersion)}\n` : ''}`;
   writeFileSync(join(project, 'pnpm-workspace.yaml'), workspaceYaml);
   writeFileSync(
     join(project, 'package.json'),
@@ -57,6 +57,7 @@ try {
         '@e2e-dev/web': tarball('e2e-dev-web-'),
         '@e2e-dev/mobile': tarball('e2e-dev-mobile-'),
         '@e2e-dev/desktop': tarball('e2e-dev-desktop-'),
+        '@e2e-dev/mobile-experimental': tarball('e2e-dev-mobile-experimental-'),
         '@e2e-dev/electron': tarball('e2e-dev-electron-'),
         typescript: mobileManifest.devDependencies['typescript'],
         '@types/node': mobileManifest.devDependencies['@types/node'],
@@ -117,6 +118,7 @@ export async function checkContext(context: MobileContext) {
   writeFileSync(join(project, 'engines.config.ts'), `
 import { desktop } from '@e2e-dev/desktop';
 import { mobile } from '@e2e-dev/mobile';
+import { mobile as experimentalMobile } from '@e2e-dev/mobile-experimental';
 import { web } from '@e2e-dev/web';
 import type { E2EConfig } from 'e2e';
 
@@ -124,6 +126,7 @@ export default {
   targets: [
     { name: 'web', engine: web({ app: { url: 'http://localhost:3000' } }) },
     { name: 'ios', engine: mobile({ platform: 'ios', app: { bundleId: 'com.apple.Preferences' } }) },
+    { name: 'ios-experimental', engine: experimentalMobile({ platform: 'ios', app: { bundleId: 'com.apple.Preferences' } }) },
     { name: 'mac', engine: desktop({ app: { bundleId: 'com.apple.calculator' } }) },
   ],
 } satisfies E2EConfig;
@@ -174,7 +177,7 @@ export default {
         name: 'install-smoke-core-only',
         private: true,
         type: 'module',
-        dependencies: { '@e2e-dev/core': tarball('e2e-dev-core-'), '@e2e-dev/web': tarball('e2e-dev-web-'), '@e2e-dev/mobile': tarball('e2e-dev-mobile-'), '@e2e-dev/desktop': tarball('e2e-dev-desktop-') },
+        dependencies: { '@e2e-dev/core': tarball('e2e-dev-core-'), '@e2e-dev/web': tarball('e2e-dev-web-'), '@e2e-dev/mobile': tarball('e2e-dev-mobile-'), '@e2e-dev/desktop': tarball('e2e-dev-desktop-'), '@e2e-dev/mobile-experimental': tarball('e2e-dev-mobile-experimental-') },
       }),
     );
     writeFileSync(join(coreOnly, 'main-entries.mjs'), `
@@ -182,6 +185,7 @@ for (const [name, factory, options] of [
   ['@e2e-dev/web', 'web', { app: { url: 'http://localhost:3000' } }],
   ['@e2e-dev/mobile', 'mobile', { platform: 'ios', app: { bundleId: 'com.apple.Preferences' } }],
   ['@e2e-dev/desktop', 'desktop', { app: { bundleId: 'com.apple.calculator' } }],
+  ['@e2e-dev/mobile-experimental', 'mobile', { platform: 'ios', app: { bundleId: 'com.apple.Preferences' } }],
 ]) {
   const entry = await import(name);
   entry[factory](options);

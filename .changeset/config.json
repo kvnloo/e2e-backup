@@ -21,6 +21,13 @@
       "@e2e-dev/desktop-darwin-arm64",
       "@e2e-dev/desktop-darwin-x64",
       "@e2e-dev/desktop-win32-x64"
+    ],
+    [
+      "@e2e-dev/mobile-experimental",
+      "@e2e-dev/mobile-experimental-darwin-arm64",
+      "@e2e-dev/mobile-experimental-darwin-x64",
+      "@e2e-dev/mobile-experimental-linux-x64-gnu",
+      "@e2e-dev/mobile-experimental-win32-x64"
     ]
   ],
   "linked": [],

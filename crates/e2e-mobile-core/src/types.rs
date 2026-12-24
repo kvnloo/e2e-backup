@@ -1,6 +1,7 @@
 //! Every shape that crosses to the engine's TypeScript. The types here are the
-//! one definition: a test writes `packages/mobile/src/wire.ts` from them, and
-//! fails when the committed copy is stale.
+//! one definition: a test writes
+//! `packages/mobile-experimental/src/wire.ts` from them, and fails when the
+//! committed copy is stale.
 //!
 //! Boxes and points are in the session's unit (`CoordinateUnit`), measured
 //! from the top left of the screen as the user sees it, so they turn with the

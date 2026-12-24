@@ -1,7 +1,6 @@
 {
   "name": "@e2e-dev/mobile-experimental-darwin-x64",
   "version": "0.1.0",
-  "private": true,
   "description": "The macOS x64 native driver of @e2e-dev/mobile-experimental, which npm installs with it",
   "keywords": [
     "e2e",

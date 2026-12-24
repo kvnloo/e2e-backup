@@ -1,7 +1,7 @@
-name: Load the x64 desktop addon
+name: Load an x64 addon
 description: >-
-  Loads the desktop driver's x64 build in an x86_64 Node under Rosetta on an
-  arm64 Mac, and fails unless it loads and answers status().
+  Loads the x64 build of a native driver in an x86_64 Node under Rosetta on an
+  arm64 Mac, and fails unless it loads and answers a call.
 
 # No Intel Mac runner is in use, so Rosetta stands in for one: it runs the
 # official darwin-x64 Node of the version setup-node installed, checked
@@ -10,6 +10,9 @@ description: >-
 inputs:
   addon:
     description: Path of the x64 addon, relative to the workspace.
+    required: true
+  check:
+    description: JavaScript expression that calls the loaded `addon`, true when it answers as it should.
     required: true
 
 runs:
@@ -44,10 +47,11 @@ runs:
       env:
         NODE_X64: ${{ steps.node.outputs.path }}
         ADDON: ${{ inputs.addon }}
+        CHECK: ${{ inputs.check }}
       run: |
         set -euo pipefail
         arch -x86_64 "$NODE_X64" -e "
           if (process.arch !== 'x64') throw new Error('Node runs as ' + process.arch + ', not x64');
-          const status = require(require('node:path').resolve(process.argv[1])).status();
-          if (typeof status.accessibility !== 'boolean') throw new Error('status() returned ' + JSON.stringify(status));
+          const addon = require(require('node:path').resolve(process.argv[1]));
+          if (new Function('addon', 'return ' + process.env.CHECK)(addon) !== true) throw new Error('not true: ' + process.env.CHECK);
         " "$GITHUB_WORKSPACE/$ADDON"

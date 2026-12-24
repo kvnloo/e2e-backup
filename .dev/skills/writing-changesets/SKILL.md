@@ -17,7 +17,7 @@ Changesets go straight into `CHANGELOG.md` and GitHub release notes. Write for a
   - Feature, fix, improvement, or dependency bump: `patch`.
   - Breaking change: `minor`, opening with `**Breaking:**`.
   - Maintainer-called milestone release: `minor` or `major`, opening with `**Release:**`.
-  - Fixed groups (`e2e` + `@e2e-dev/core`, `@e2e-dev/desktop` + platform packages): list only the packages whose changelog should show the entry.
+  - Fixed groups (`e2e` + `@e2e-dev/core`, `@e2e-dev/desktop` + platform packages, `@e2e-dev/mobile-experimental` + platform packages): list only the packages whose changelog should show the entry.
 
 ## Sibling peer dependencies
 
