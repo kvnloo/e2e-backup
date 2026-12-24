@@ -11,12 +11,12 @@ import { stopProviderRecording, type ProviderRecording } from './provider-record
 import { invalidState, type Operation } from './support.ts';
 import type { VideoStopResult } from './wire.ts';
 
-export interface ScreenRecorder {
+interface ScreenRecorder {
   start(file: string, operation: Operation): Promise<unknown>;
   stop(operation: Operation): Promise<VideoStopResult>;
 }
 
-export interface LeaseRecorder {
+interface LeaseRecorder {
   readonly provider: RecordingDeviceProvider;
   readonly lease: DeviceLease;
   readonly runId: string;

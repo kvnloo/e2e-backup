@@ -18,6 +18,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Fetches nodes in as few questions to the app as it can. The app answers each between two frames, so while it scrolls one
@@ -29,6 +31,10 @@ final class Nodes {
   /** A node of the cache comes well under this, and one the app is asked for well over it. */
   private static final long ASKED_NANOS = 1_000_000;
   private static final int HELPERS = 8;
+  /** Android gives an app 5 s to answer for one node, so a child that takes longer never comes. */
+  private static final long CHILD_SECONDS = 10;
+  /** The most a read of the whole screen takes. The server answers one request at a time, and one stuck would end it. */
+  private static final long READ_SECONDS = 30;
   private static final String CLIENT = "android.view.accessibility.AccessibilityInteractionClient";
 
   private final UiAutomation ui;
@@ -67,7 +73,7 @@ final class Nodes {
   void undisturbed(Callable<Void> read) throws Exception {
     FutureTask<Void> task = new FutureTask<>(read);
     if (events == null || !events.postAtFrontOfQueue(task)) task.run();
-    result(task);
+    result(task, READ_SECONDS);
   }
 
   /** The windows as they are now. What was fetched before is dropped. */
@@ -111,7 +117,7 @@ final class Nodes {
       int at = next;
       rest.add(helpers.submit(() -> child(node, at)));
     }
-    for (Future<AccessibilityNodeInfo> child : rest) keep(children, result(child));
+    for (Future<AccessibilityNodeInfo> child : rest) keep(children, result(child, CHILD_SECONDS));
     return children;
   }
 
@@ -128,9 +134,12 @@ final class Nodes {
     else ui.setServiceInfo(ui.getServiceInfo());
   }
 
-  private static <T> T result(Future<T> future) throws Exception {
+  private static <T> T result(Future<T> future, long seconds) throws Exception {
     try {
-      return future.get();
+      return future.get(seconds, TimeUnit.SECONDS);
+    } catch (TimeoutException stuck) {
+      future.cancel(true);
+      throw new IllegalStateException("the app in front did not answer within " + seconds + " s", stuck);
     } catch (ExecutionException failed) {
       if (failed.getCause() instanceof Exception) throw (Exception) failed.getCause();
       throw failed;

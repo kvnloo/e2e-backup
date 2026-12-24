@@ -153,10 +153,6 @@ export function unsupported(text: string): EngineError {
   return new EngineError('UNSUPPORTED_CAPABILITY', text, { retryable: false });
 }
 
-export function sanitizeFilename(name: string): string {
-  return name.replaceAll(/[^A-Za-z0-9._-]/g, '_').slice(0, 64).replace(/^\.+/, '') || 'artifact';
-}
-
 export interface Drag {
   readonly x: number;
   readonly y: number;
@@ -168,7 +164,7 @@ const DRAG_START = 0.25;
 
 const MAX_SINGLE_DRAG = 0.65;
 
-export type BoxUnit = 'points' | 'dp' | 'px';
+type BoxUnit = 'points' | 'dp' | 'px';
 
 const MIN_CENTRING_MOVE: Readonly<Record<BoxUnit, number>> = { points: 16, dp: 12, px: 32 };
 

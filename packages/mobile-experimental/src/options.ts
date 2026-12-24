@@ -101,7 +101,7 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    * Every frame of a running animation changes the tree, so a 150 ms
    * window still catches a transition in flight; raise it for slow devices
    * or apps that settle in stages, or lower it to 0 to keep only the first
-   * re-observation. A test's steps do not settle, except `context.back()`:
+   * re-observation. A test's steps do not settle, except `screen.back()`:
    * `expect` verifies their outcome, and `transition` covers a control that is
    * still arriving.
    */
@@ -121,4 +121,26 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    * provider's own recording ignores this option.
    */
   readonly videoTouches?: boolean | undefined;
+  /**
+   * Id of the Apple developer team that signs the driver's runner for an
+   * iPhone or iPad: 10 capital letters and digits, under Membership details at
+   * developer.apple.com/account. A local iPhone or iPad needs it. A simulator
+   * ignores it and the two options below, and a device provider's lease
+   * comes with a runner of its own. iOS only: an Android target that sets
+   * any of the three fails with `INVALID_CONFIG`.
+   */
+  readonly signingTeam?: (Platform extends 'ios' ? string : never) | undefined;
+  /**
+   * Start of the runner's bundle ids, such as `com.example.e2e`. Default:
+   * `dev.e2e.` and the signing team in lowercase. One team alone can own a
+   * bundle id, so set it when another team has the default one. iOS only.
+   */
+  readonly bundlePrefix?: (Platform extends 'ios' ? string : never) | undefined;
+  /**
+   * Whether Xcode may change the signing team's account to sign the runner:
+   * register the phone and the runner's bundle ids, and create or renew
+   * provisioning profiles. Default `false`, which uses the profiles this Mac
+   * already has. iOS only.
+   */
+  readonly allowProvisioningUpdates?: (Platform extends 'ios' ? boolean : never) | undefined;
 }

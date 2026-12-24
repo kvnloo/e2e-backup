@@ -1,10 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineCall, SemanticNode } from '@e2e-dev/core/engine';
 import { projectSnapshot } from '../../src/nodes.ts';
 import { above, clipTo, regionSignature } from '../../src/scroll-to.ts';
 import type { ScreenFixture, NodeFixture } from '../helpers/screens.ts';
 import { PHONE, rawNodes, SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/screens.ts';
 import { harness, openHandle, type Harness } from '../helpers/harness.ts';
+import { autoAdvanceTimers, sleep } from '../helpers/engine.ts';
+
+beforeEach(autoAdvanceTimers);
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const REGION = { x: 0, y: 100, width: 400, height: 800 };
 
@@ -117,6 +124,7 @@ describe('scrollTo on the device surface', () => {
       'swipe',
       'swipe',
       'snapshot',
+      'snapshot',
     ]);
     const swipes = h.fake.of('swipe', before);
     expect(swipes).toEqual(swipes.map(() => ({ from: { x: 195, y: 633 }, to: { x: 195, y: 211 }, durationMs })));
@@ -172,17 +180,26 @@ describe('scrollTo on the device surface', () => {
   it('drags once more when a drag moved nothing while the list still reports rows past the edge', async () => {
     const h = await opened();
     const { root } = await h.handle.observe!({}, operation());
-    screens(h, [list(0, true), list(0, true), list(90, false)]);
+    screens(h, [list(0, true), list(0, true), list(0, true), list(90, false)]);
     const before = h.fake.calls.length;
     await h.handle.perform!(root.ref, { kind: 'scrollTo', edge: 'bottom' }, operation());
     expect(h.fake.of('swipe', before)).toHaveLength(5);
+  });
+
+  it('reads again when the screen does not come to rest, so a tree from before the drag does not end the scroll', async () => {
+    const h = await opened();
+    const { root } = await h.handle.observe!({}, operation());
+    screens(h, [scrolled(0), scrolled(0), scrolled(300), scrolled(300), scrolled(300)]);
+    const before = h.fake.calls.length;
+    await h.handle.perform!(root.ref, { kind: 'scrollTo', edge: 'bottom' }, operation());
+    expect(h.fake.of('swipe', before)).toHaveLength(3);
   });
 
   it('never reads a truncated capture as unchanged, so a capped tree does not end the scroll', async () => {
     const h = await opened();
     const { root } = await h.handle.observe!({}, operation());
     const cut = { ...scrolled(0), truncated: true };
-    screens(h, [scrolled(0), cut, cut, scrolled(0), scrolled(0)]);
+    screens(h, [scrolled(0), cut, cut, cut, scrolled(0), scrolled(0)]);
     const before = h.fake.calls.length;
     await h.handle.perform!(root.ref, { kind: 'scrollTo', edge: 'bottom' }, operation());
     expect(h.fake.calls.slice(before).filter((call) => call.method === 'swipe')).toHaveLength(9);
@@ -241,13 +258,11 @@ describe('scrollTo on the device surface', () => {
     const { root } = await h.handle.observe!({}, operation());
     let loaded = 0;
     h.fake.respond('swipe', async () => {
-      // oxlint-disable-next-line e2e/no-test-sleep -- a fake device that answers slowly
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await sleep(100);
       return null;
     });
     h.fake.respond('snapshot', async () => {
-      // oxlint-disable-next-line e2e/no-test-sleep -- a fake device that answers slowly
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await sleep(10);
       const base = scrolled(0);
       return { ...base, nodes: base.nodes.map((node) => (node.label === 'About' ? { ...node, label: `About ${(loaded += 1)}` } : node)) };
     });
@@ -262,8 +277,7 @@ describe('scrollTo on the device surface', () => {
     const { root } = await h.handle.observe!({}, operation());
     let loaded = 0;
     h.fake.respond('snapshot', async () => {
-      // oxlint-disable-next-line e2e/no-test-sleep -- a fake device that answers slowly
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await sleep(60);
       const base = scrolled(0);
       return { ...base, nodes: base.nodes.map((node) => (node.label === 'About' ? { ...node, label: `About ${(loaded += 1)}` } : node)) };
     });
@@ -278,8 +292,7 @@ describe('scrollTo on the device surface', () => {
     const h = await opened();
     const { root } = await h.handle.observe!({}, operation());
     h.fake.respond('snapshot', async () => {
-      // oxlint-disable-next-line e2e/no-test-sleep -- a fake device that answers slowly
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await sleep(60);
       return { ...scrolled(0), truncated: true };
     });
     const failure = await h.handle.perform!(root.ref, { kind: 'scrollTo', edge: 'bottom' }, operation(600)).catch((cause: unknown) => cause);

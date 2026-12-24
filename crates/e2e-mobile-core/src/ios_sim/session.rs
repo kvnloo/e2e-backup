@@ -12,6 +12,7 @@ use crate::call::{Call, CancelToken};
 use crate::driver::{Claim, MobileSession, OpenedSession};
 use crate::settle::{self, BoundsTracker, Placement, Seen};
 use crate::types::*;
+use crate::typing::{Kept, incomplete, kept};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -78,6 +79,8 @@ struct State {
     screen: Arc<Screen>,
     pasteboard: Option<Pasteboard>,
     video: Option<Recording>,
+    /// Whether the keyboard is set up for typing, which changes settings that outlive the session.
+    types: bool,
     /// The locale the device had before the first change, and the tag that change answered for it.
     first_locale: Option<(Option<String>, LocaleSetting)>,
     /// The app that was last seen in front.
@@ -127,10 +130,6 @@ impl State {
         let tv = device.family() == Some(Family::Tv);
         let hid = Hid::connect(&device, touched.clone(), call)?;
         let screen = Arc::new(Screen::connect(&device, call)?);
-        if !tv {
-            device.set_hardware_keyboard(false)?;
-            device.set_literal_typing(call)?;
-        }
         let accessibility = Accessibility::connect(&device)?;
         let boot = device.boot_id();
         let mut state = Self {
@@ -145,6 +144,7 @@ impl State {
             screen,
             pasteboard: None,
             video: None,
+            types: tv,
             first_locale: None,
             app: None,
             link_prompts: None,
@@ -191,8 +191,14 @@ impl State {
         Ok(())
     }
 
-    /// Runs an operation that acts on the device, after which nothing that was read before holds.
-    fn acting<T>(&mut self, work: impl FnOnce(&mut Self) -> Outcome<T>) -> Outcome<T> {
+    /// Runs an operation that acts on the device, after which nothing that was read before holds. Before the first one the
+    /// device keeps its own settings, since a session may open only to see whether the device is free.
+    fn acting<T>(&mut self, call: &Call, work: impl FnOnce(&mut Self) -> Outcome<T>) -> Outcome<T> {
+        if !self.types {
+            self.device.set_hardware_keyboard(false)?;
+            self.device.set_literal_typing(call)?;
+            self.types = true;
+        }
         let outcome = work(self);
         self.acted = Instant::now();
         self.seen = None;
@@ -443,7 +449,7 @@ impl State {
             Some(look) => look,
             None => self.look(None, call)?,
         };
-        let (field, newly) = self.focus(&look, aim.seen, aim.upright, call)?;
+        let (field, named, newly) = self.focus(&look, aim.seen, aim.upright, call)?;
         let pastes = needs_paste(&text, params);
         // Unless it is known to be empty.
         if field.as_ref().is_none_or(Element::is_filled) {
@@ -464,32 +470,66 @@ impl State {
             self.hid.type_keys(keys.by_ref().take(4), pace.max(BUSY_PACE), call)?;
         }
         self.hid.type_keys(keys, pace, call)?;
-        if field.is_none() || text.is_empty() {
-            return Ok(());
-        }
-        if self.wait_for_text(&text, call)? == Typed::Garbled {
+        let Some(named) = named.filter(|_| !text.is_empty()) else { return Ok(()) };
+        let mut slowly = false;
+        loop {
+            match self.wait_for_text(&text, &named, call)? {
+                Typed::Whole => return Ok(()),
+                Typed::Start(rest) => {
+                    let mut rest = rest.chars();
+                    if !self.takes_more(rest.by_ref().take(1), &named, pace, call)? {
+                        return Ok(());
+                    }
+                    // It had room for more, so it lost keys. A password does not tell which.
+                    if named.kind != tree::kind::SECURE_TEXT_FIELD {
+                        self.hid.type_keys(rest, pace.max(SLOW_PACE), call)?;
+                        return if self.wait_for_text(&text, &named, call)? == Typed::Whole { Ok(()) } else { Err(incomplete(call.label())) };
+                    }
+                }
+                Typed::Garbled | Typed::Nothing => {}
+            }
+            if std::mem::replace(&mut slowly, true) {
+                return Err(incomplete(call.label()));
+            }
             self.hid.select_all(call)?;
             self.clear(call)?;
             self.hid.type_keys(text.chars(), pace.max(SLOW_PACE), call)?;
-            self.wait_for_text(&text, call)?;
         }
-        Ok(())
     }
 
-    /// Taps the field at a point unless it has the focus, and answers it once it does, and whether it needed the tap. `None` for a field that hides from
-    /// accessibility, and shows only by its keyboard that it has the focus.
-    fn focus(&mut self, look: &Look, seen: Point, upright: Point, call: &Call) -> Outcome<(Option<Element>, bool)> {
+    /// Types one more character, and answers whether the field took it. One that is full does not, nor does one that lost
+    /// the focus.
+    fn takes_more(&mut self, next: impl Iterator<Item = char>, field: &Naming, pace: Duration, call: &Call) -> Outcome<bool> {
+        const FULL: Duration = Duration::from_millis(600);
+        let value = |state: &mut Self, call: &Call| Ok(field.find(&state.look(None, call)?.list).map(|field| field.value.clone()));
+        let before = value(self, call)?;
+        if before.is_none() {
+            return Ok(false);
+        }
+        self.hid.type_keys(next, pace, call)?;
+        let mut now = None;
+        let changed = self.until(FULL, call, |state, call| {
+            now = value(state, call)?;
+            Ok(now != before)
+        })?;
+        Ok(changed && now.is_some())
+    }
+
+    /// Taps the field at a point unless it has the focus, and answers it once it does, what tells it from other fields, and
+    /// whether it needed the tap. `None` for a field that hides from accessibility, and shows only by its keyboard that it
+    /// has the focus.
+    fn focus(&mut self, look: &Look, seen: Point, upright: Point, call: &Call) -> Outcome<(Option<Element>, Option<Naming>, bool)> {
         let is_here = |field: &Element| {
             let Rect { x, y, width, height } = field.frame;
             (x - 1.0..=x + width + 1.0).contains(&seen.x) && (y - 1.0..=y + height + 1.0).contains(&seen.y)
         };
         let earlier = focused(&look.list);
         if let Some(field) = earlier.filter(|field| is_here(field)) {
-            return Ok((Some(field.clone()), false));
+            return Ok((Some(field.clone()), Naming::of_focused(&look.list), false));
         }
         let keyboard_was = look.shows_keyboard();
         self.hid.press(upright, TAP, call)?;
-        let (mut field, mut keyboard_is) = (None, false);
+        let (mut field, mut named, mut keyboard_is) = (None, None, false);
         self.until(Duration::from_secs(2), call, |state, call| {
             let look = state.look(None, call)?;
             keyboard_is = look.shows_keyboard();
@@ -498,13 +538,15 @@ impl State {
                 earlier.is_none_or(|earlier| (&field.identifier, &field.label, field.frame) != (&earlier.identifier, &earlier.label, earlier.frame))
             };
             field = focused(&look.list).filter(|field| is_here(field) || is_new(field)).cloned();
+            named = Naming::of_focused(&look.list);
             Ok(field.is_some())
         })?;
         if field.is_none() && (keyboard_was || !keyboard_is) {
             return Err(DriverFailure::new(DriverErrorCode::ElementNotActionable, "a tap on the element did not focus a text field")
                 .with_hint("check that the element is an enabled text field"));
         }
-        Ok((field, true))
+        let named = named.filter(|_| field.is_some());
+        Ok((field, named, true))
     }
 
     /// Deletes what is selected, and waits until the field is empty.
@@ -515,7 +557,7 @@ impl State {
     }
 
     /// Waits until the field holds what was typed, or no longer changes.
-    fn wait_for_text(&mut self, text: &str, call: &Call) -> Outcome<Typed> {
+    fn wait_for_text(&mut self, text: &str, named: &Naming, call: &Call) -> Outcome<Typed> {
         const UNCHANGED: Duration = Duration::from_millis(300);
         const EMPTY: Duration = Duration::from_millis(1000);
         let mut last: Option<(String, Instant)> = None;
@@ -523,7 +565,7 @@ impl State {
         self.until(Duration::from_secs(5), call, |state, call| {
             let look = state.look(None, call)?;
             // The app moved on: it took the focus away, or gave it to the next field.
-            let Some(field) = focused(&look.list) else {
+            let Some(field) = named.find(&look.list) else {
                 typed = Typed::Whole;
                 return Ok(true);
             };
@@ -887,8 +929,13 @@ impl State {
             (_, Some(tag)) => LocaleSetting::from_tag(tag)?,
             (_, None) => LocaleSetting::default(),
         };
-        change(&self.touched, call, || self.device.set_locale(&setting, call))?;
-        self.first_locale.get_or_insert((previous.clone(), before));
+        // A write that fails halfway has still changed something, which only this can put back.
+        self.first_locale.get_or_insert_with(|| (previous.clone(), before.clone()));
+        if let Err(failure) = change(&self.touched, call, || self.device.set_locale(&setting, call)) {
+            let after = Call::new(call.label(), Duration::from_secs(5), CancelToken::default());
+            let _ = self.device.set_locale(&before, &after);
+            return Err(failure);
+        }
         Ok(LocaleChange { previous })
     }
 
@@ -937,10 +984,12 @@ const BUSY_PACE: Duration = Duration::from_millis(20);
 const SLOW_PACE: Duration = Duration::from_millis(40);
 
 /// What a field holds, next to what was typed into it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Typed {
     /// All of it, or what the app made of it.
     Whole,
+    /// The start of it, without this. Until it stops changing, that is all that has arrived so far.
+    Start(String),
     /// Only some of it, or in another order.
     Garbled,
     Nothing,
@@ -954,18 +1003,41 @@ fn compare(text: &str, field: &Element) -> Typed {
         return if expected.is_empty() || sent { Typed::Whole } else { Typed::Nothing };
     }
     let value = field.value.trim_end_matches('\n');
-    let (typed, held) = (expected.chars().count(), value.chars().count());
     if field.kind == tree::kind::SECURE_TEXT_FIELD {
-        return if held < typed { Typed::Garbled } else { Typed::Whole };
+        let rest: String = expected.chars().skip(value.chars().count()).collect();
+        return if rest.is_empty() { Typed::Whole } else { Typed::Start(rest) };
     }
-    // A field with a longest length keeps the start of the text, and one that formats it has more than was typed.
-    if expected.starts_with(value) && held == typed || held > typed {
-        return Typed::Whole;
+    match kept(value, expected) {
+        Kept::Whole => Typed::Whole,
+        Kept::Start(rest) => Typed::Start(rest.to_owned()),
+        Kept::Part => Typed::Garbled,
     }
-    let mut rest: Vec<char> = expected.chars().collect();
-    let all_typed = value.chars().all(|char| rest.iter().position(|typed| *typed == char).map(|at| rest.remove(at)).is_some());
-    // Until it stops changing, the start of the text is all that has arrived so far.
-    if all_typed { Typed::Garbled } else { Typed::Whole }
+}
+
+/// What a field is called, which it keeps while it moves and its text changes.
+#[derive(Debug, PartialEq)]
+struct Naming {
+    kind: u16,
+    identifier: String,
+    label: String,
+    placeholder: String,
+    /// Its place among the fields that are called the same.
+    position: usize,
+}
+
+impl Naming {
+    fn of_focused(elements: &[Element]) -> Option<Self> {
+        let at = elements.iter().position(|element| element.is_field() && element.is_focused())?;
+        let name = |element: &Element| (element.kind, element.identifier.clone(), element.label.clone(), element.placeholder.clone());
+        let (kind, identifier, label, placeholder) = name(&elements[at]);
+        let position = elements[..at].iter().filter(|element| name(element) == name(&elements[at])).count();
+        Some(Self { kind, identifier, label, placeholder, position })
+    }
+
+    /// The field on a later screen, and `None` once another one has the focus, or none.
+    fn find<'a>(&self, elements: &'a [Element]) -> Option<&'a Element> {
+        focused(elements).filter(|_| Self::of_focused(elements).as_ref() == Some(self))
+    }
 }
 
 fn focused(elements: &[Element]) -> Option<&Element> {
@@ -1057,7 +1129,7 @@ macro_rules! act {
     ($session:expr, $call:expr, |$state:ident, $budget:ident| $work:expr) => {
         $session.0.act($call, move |$state, $budget| {
             $state.ready($budget)?;
-            $state.acting(|$state| $work)
+            $state.acting($budget, |$state| $work)
         })
     };
 }
@@ -1361,6 +1433,24 @@ mod tests {
     }
 
     #[test]
+    fn a_field_is_told_from_the_one_the_app_moves_on_to() {
+        const EDITING: u64 = 1 << 21;
+        let screen = |focused: usize, top: f64| -> Vec<Element> {
+            let digit = |at: usize| Element {
+                kind: tree::kind::TEXT_FIELD,
+                traits: if at == focused { EDITING } else { 0 },
+                frame: Rect { x: 60.0 * at as f64, y: top, width: 50.0, height: 50.0 },
+                value: (at + 1).to_string(),
+                ..Default::default()
+            };
+            (0..3).map(digit).collect()
+        };
+        let named = Naming::of_focused(&screen(1, 400.0)).expect("a field has the focus");
+        assert_eq!(named.find(&screen(1, 200.0)).map(|field| field.value.as_str()), Some("2"), "the keyboard moved it up");
+        assert_eq!((named.find(&screen(2, 200.0)), named.find(&screen(9, 200.0))), (None, None));
+    }
+
+    #[test]
     fn only_text_that_lost_characters_is_typed_again() {
         let field = |kind, value: &str| Element { kind, value: value.into(), placeholder: "Name".into(), ..Default::default() };
         let read = |text: &str, value: &str| compare(text, &field(tree::kind::TEXT_FIELD, value));
@@ -1372,7 +1462,9 @@ mod tests {
         assert_eq!(read("5551234", "555-1234"), Typed::Whole);
         assert_eq!(read("ab1", "AB1"), Typed::Whole);
         assert_eq!(read("hello\n", ""), Typed::Whole);
+        // A field that is full, unless keys are still on their way.
+        assert_eq!(read("123456", "1234"), Typed::Start("56".into()));
         let secret = |value: &str| compare("1234", &field(tree::kind::SECURE_TEXT_FIELD, value));
-        assert_eq!((secret("••••"), secret("•••"), secret("")), (Typed::Whole, Typed::Garbled, Typed::Nothing));
+        assert_eq!((secret("••••"), secret("•••"), secret("")), (Typed::Whole, Typed::Start("4".into()), Typed::Nothing));
     }
 }

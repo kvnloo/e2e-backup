@@ -52,7 +52,8 @@ export async function openDevice({ options, driver, provider }: DeviceAccess, bi
     const lease = travelledLease(binding);
     if (lease === undefined) {
       if (binding.deviceId === undefined) throw invalidState('no device was chosen to open');
-      return answered(await driver.openSession(obj({ platform: options.platform, deviceId: binding.deviceId, coordinates }), call));
+      const { platform, signingTeam, bundlePrefix, allowProvisioningUpdates } = options;
+      return answered(await driver.openSession(obj({ platform, deviceId: binding.deviceId, coordinates, signingTeam, bundlePrefix, allowProvisioningUpdates }), call));
     }
     if (provider?.connect !== undefined) return connectProvider(provider, lease, options, coordinates, call.signal);
     return openTransport(driver, lease.transport, coordinates, call);
@@ -66,12 +67,12 @@ async function openTransport(driver: MobileDriver, transport: DeviceTransport, c
       return answered(await driver.openSession(obj({ platform: 'android' as const, deviceId: serial, adbHost, adbPort, coordinates }), call));
     }
     case 'ios-xctest': {
-      const { host, port, udid, http } = transport;
+      const { host, port, token, udid, http } = transport;
       const config: DeviceSessionConfig = {
         platform: 'ios',
         backend: 'ios-xctest',
         deviceId: udid ?? `${host}:${port}`,
-        runner: obj({ host, port, token: transport.token ?? '', http }),
+        runner: obj({ host, port, token, http }),
       };
       return answered(await driver.openSession(config, call));
     }

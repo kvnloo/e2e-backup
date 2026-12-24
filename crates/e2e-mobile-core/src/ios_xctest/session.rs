@@ -8,6 +8,7 @@ use crate::call::{Call, CancelToken};
 use crate::driver::MobileSession;
 use crate::settle::{BOUNDS_GAP, Seen, Thumbnail, wait_until_in_place, wait_until_still};
 use crate::types::*;
+use crate::typing::{Kept, incomplete, kept};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -27,6 +28,8 @@ const TYPING_CHUNK: usize = 60;
 const FOCUS: Duration = Duration::from_millis(1500);
 /// How long a field's value holds still once the app has taken every key.
 const CAUGHT_UP: Duration = Duration::from_millis(250);
+/// How long a field may take to show one more character before it counts as full.
+const FULL: Duration = Duration::from_millis(600);
 /// How many paragraphs are erased one by one before a field counts as one that cannot be emptied.
 const MOST_PARAGRAPHS: usize = 12;
 /// A longer text is faster to select than to erase key by key.
@@ -342,16 +345,16 @@ impl Session {
     ///
     /// Command-A would select everything at once, but iOS takes it for a hardware keyboard's, hides its own keyboard for more
     /// than a second, and loses what is typed until then.
-    fn clear_field(&mut self, point: Point, call: &Call) -> Outcome<()> {
+    fn clear_field(&mut self, field: &Filled, call: &Call) -> Outcome<()> {
         for _ in 0..MOST_PARAGRAPHS {
             let screen = self.look(&WHOLE, call)?;
-            let Some(field) = active_field(&screen, point) else { break };
-            let before = shown_text(field).to_owned();
+            let Some(found) = field.find(&screen) else { return Err(lost_focus(call)) };
+            let before = shown_text(found).to_owned();
             if before.is_empty() {
                 return Ok(());
             }
-            self.erase_paragraph(overlap_center(field.rect, &screen), call)?;
-            let changed = |screen: &RawSnapshot| active_field(screen, point).is_none_or(|field| shown_text(field) != before).then_some(());
+            self.erase_paragraph(overlap_center(found.rect, &screen), call)?;
+            let changed = |screen: &RawSnapshot| field.find(screen).is_none_or(|found| shown_text(found) != before).then_some(());
             if self.watch(CHANGE, call, changed)?.is_none() {
                 break;
             }
@@ -364,17 +367,21 @@ impl Session {
         self.act(json!({ "op": "type_text", "text": "\u{8}", "rate": TYPING_RATE, "sensitive": false }), call).map(drop)
     }
 
-    /// How many characters the password field in use holds, and `None` when there is no such field.
-    fn secret_length(&mut self, point: Point, call: &Call) -> Outcome<Option<usize>> {
-        Ok(self.read::<Capture>(json!({ "op": "snapshot", "maxChildren": 0 }), call)?.secret_length(point))
+    /// How many characters the password field holds, and `None` once it has no focus.
+    fn secret_length(&mut self, field: &Filled, call: &Call) -> Outcome<Option<usize>> {
+        let capture: Capture = self.read(json!({ "op": "snapshot", "maxChildren": 0 }), call)?;
+        let length = capture.secret_length(field.point);
+        Ok(length.filter(|_| field.find(&capture.into_snapshot(0.0)).is_some()))
     }
 
     /// Whether the password field empties while the app catches up with the keys.
-    fn secret_is_gone(&mut self, point: Point, call: &Call) -> Outcome<bool> {
+    fn secret_is_gone(&mut self, field: &Filled, call: &Call) -> Outcome<bool> {
         let until = Instant::now() + CHANGE;
         loop {
-            if self.secret_length(point, call)? == Some(0) {
-                return Ok(true);
+            match self.secret_length(field, call)? {
+                Some(0) => return Ok(true),
+                Some(_) => {}
+                None => return Err(lost_focus(call)),
             }
             if Instant::now() >= until {
                 return Ok(false);
@@ -387,79 +394,123 @@ impl Session {
     /// caret at the end; one inside the text leaves what is after it, which only a selection takes along.
     ///
     /// `sensitive` is about the text to come: a runner that cannot type it says so before the old one is gone.
-    fn clear_secret(&mut self, point: Point, sensitive: bool, call: &Call) -> Outcome<()> {
-        let length = match self.secret_length(point, call)? {
-            Some(0) | None => LONGEST_SECRET,
-            Some(length) => length.min(MOST_BACKSPACES),
+    fn clear_secret(&mut self, field: &Filled, sensitive: bool, call: &Call) -> Outcome<()> {
+        let length = match self.secret_length(field, call)?.ok_or_else(|| lost_focus(call))? {
+            0 => LONGEST_SECRET,
+            length => length.min(MOST_BACKSPACES),
         };
         self.act(json!({ "op": "type_text", "text": "\u{8}".repeat(length), "rate": ERASING_RATE, "sensitive": sensitive }), call)?;
         after_input((|| {
             for _ in 0..MOST_SELECTIONS {
-                if self.secret_is_gone(point, call)? {
+                if self.secret_is_gone(field, call)? {
                     return Ok(());
                 }
                 let screen = self.look(&WHOLE, call)?;
-                let Some(field) = active_field(&screen, point).filter(|field| field.secure) else { break };
-                self.erase_paragraph(overlap_center(field.rect, &screen), call)?;
+                let Some(found) = field.find(&screen).filter(|found| found.secure) else { return Err(lost_focus(call)) };
+                self.erase_paragraph(overlap_center(found.rect, &screen), call)?;
             }
-            if self.secret_is_gone(point, call)? {
+            if self.secret_is_gone(field, call)? {
                 return Ok(());
             }
             Err(DriverFailure::new(DriverErrorCode::ElementNotActionable, format!("{}: the password field could not be emptied", call.label())))
         })())
     }
 
-    /// Replaces what the field that has the focus holds.
+    /// Replaces what the field that has the focus holds. An app may give the focus to the next field once this one has its
+    /// text, and nothing is checked, erased, or typed again from then on.
     fn replace_text(&mut self, screen: &RawSnapshot, point: Point, params: &FillParams, call: &Call) -> Outcome<()> {
         let FillParams { text, sensitive, key_delay_ms, .. } = params;
         let slowly = Some(key_delay_ms.unwrap_or_default().max(SLOW_DELAY_MS));
-        let field = active_field(screen, point);
-        if let Some(field) = field.filter(|field| field.secure) {
-            let filled = !field.hint_showing;
-            if filled {
-                self.clear_secret(point, *sensitive, call)?;
-            }
-            let typed = self.enter_text(text, 0, *sensitive, *key_delay_ms, call);
-            if filled {
-                after_input(typed)?
-            } else {
-                typed?
-            };
-            if after_input(self.secret_lost_keys(text, point, call))? {
-                after_input(self.clear_secret(point, *sensitive, call))?;
-                after_input(self.enter_text(text, 0, *sensitive, slowly, call))?;
-            }
-            return Ok(());
+        let field = Filled::of(screen, point);
+        let found = field.find(screen);
+        if let Some(found) = found.filter(|found| found.secure) {
+            return self.replace_secret(&field, !found.hint_showing, params, slowly, call);
         }
-        let old = field.map(shown_text).unwrap_or_default();
+        let old = found.map(shown_text).unwrap_or_default();
         let erase = old.chars().count();
+        let mut delay = *key_delay_ms;
         if erase <= MOST_BACKSPACES {
-            self.enter_text(text, erase, *sensitive, *key_delay_ms, call)?;
-            match after_input(self.typed(text, old, point, call))? {
+            self.enter_text(text, erase, *sensitive, delay, call)?;
+            match after_input(self.typed(text, old, &field, call))? {
                 Typed::Whole => return Ok(()),
+                Typed::Start(held) => return after_input(self.complete(text, &held, &field, params, call)),
                 Typed::KeptOld => {}
-                Typed::LostKeys => {
-                    after_input(self.clear_field(point, call))?;
-                    return after_input(self.enter_text(text, 0, *sensitive, slowly, call));
+                Typed::LostKeys => delay = slowly,
+            }
+        }
+        after_input((|| {
+            loop {
+                self.clear_field(&field, call)?;
+                self.enter_text(text, 0, *sensitive, delay, call)?;
+                match self.typed(text, "", &field, call)? {
+                    Typed::Whole => return Ok(()),
+                    Typed::Start(held) => return self.complete(text, &held, &field, params, call),
+                    Typed::KeptOld | Typed::LostKeys if delay != slowly => delay = slowly,
+                    Typed::KeptOld | Typed::LostKeys => return Err(incomplete(call.label())),
                 }
             }
+        })())
+    }
+
+    fn replace_secret(&mut self, field: &Filled, filled: bool, params: &FillParams, slowly: Option<u32>, call: &Call) -> Outcome<()> {
+        let FillParams { text, sensitive, key_delay_ms, .. } = params;
+        if filled {
+            self.clear_secret(field, *sensitive, call)?;
         }
-        after_input(self.clear_field(point, call))?;
-        after_input(self.enter_text(text, 0, *sensitive, *key_delay_ms, call))?;
-        if after_input(self.typed(text, "", point, call))? == Typed::LostKeys {
-            after_input(self.clear_field(point, call))?;
-            after_input(self.enter_text(text, 0, *sensitive, slowly, call))?;
+        let typed = self.enter_text(text, 0, *sensitive, *key_delay_ms, call);
+        if filled {
+            after_input(typed)?
+        } else {
+            typed?
+        };
+        after_input((|| {
+            for last in [false, true] {
+                let Some(held) = self.secret_too_short(text, field, call)? else { return Ok(()) };
+                let next: String = text.chars().skip(held).take(1).collect();
+                self.enter_text(&next, 0, *sensitive, slowly, call)?;
+                let until = Instant::now() + FULL;
+                let now = loop {
+                    let now = self.secret_length(field, call)?;
+                    if now != Some(held) || Instant::now() >= until {
+                        break now;
+                    }
+                    call.wait(BOUNDS_GAP)?;
+                };
+                // A field that is full takes no more, nor does one that lost the focus. Any other lost a key, and a password
+                // does not tell which.
+                if now.is_none_or(|now| now == held) {
+                    return Ok(());
+                }
+                if !last {
+                    self.clear_secret(field, *sensitive, call)?;
+                    self.enter_text(text, 0, *sensitive, slowly, call)?;
+                }
+            }
+            Err(incomplete(call.label()))
+        })())
+    }
+
+    /// Goes on with a text whose start alone the field shows. A field that is full takes not one character more, and then
+    /// has all it is going to.
+    fn complete(&mut self, text: &str, held: &str, field: &Filled, params: &FillParams, call: &Call) -> Outcome<()> {
+        let Kept::Start(rest) = kept(held, text) else { return Ok(()) };
+        let (next, rest) = rest.split_at(rest.chars().next().map_or(0, char::len_utf8));
+        self.enter_text(next, 0, params.sensitive, params.key_delay_ms, call)?;
+        let changed = |screen: &RawSnapshot| field.find(screen).is_none_or(|found| shown_text(found) != held).then(|| field.find(screen).is_some());
+        if self.watch(FULL, call, changed)? != Some(true) {
+            return Ok(());
         }
-        Ok(())
+        self.enter_text(rest, 0, params.sensitive, params.key_delay_ms, call)?;
+        if self.typed(text, "", field, call)? == Typed::Whole { Ok(()) } else { Err(incomplete(call.label())) }
     }
 
     /// What became of the text once the app caught up with the keys. An app may well show the new text in a form of its own,
     /// which is no reason to type it again.
-    fn typed(&mut self, text: &str, old: &str, point: Point, call: &Call) -> Outcome<Typed> {
+    fn typed(&mut self, text: &str, old: &str, field: &Filled, call: &Call) -> Outcome<Typed> {
         let mut last: Option<(String, Instant)> = None;
         let settled = |screen: &RawSnapshot| {
-            let Some(field) = active_field(screen, point).filter(|field| !field.secure) else { return Some(Typed::Whole) };
-            let now = shown_text(field);
+            let Some(found) = field.find(screen).filter(|found| !found.secure) else { return Some(Typed::Whole) };
+            let now = shown_text(found);
             if now == text {
                 return Some(Typed::Whole);
             }
@@ -474,16 +525,17 @@ impl Session {
         Ok(self.watch(FOCUS, call, settled)?.unwrap_or(Typed::Whole))
     }
 
-    /// Whether a password field holds fewer characters than were typed. An empty one was sent off, or does not say.
-    fn secret_lost_keys(&mut self, text: &str, point: Point, call: &Call) -> Outcome<bool> {
+    /// How many characters a password field holds when they are fewer than were typed. An empty one was sent off, or does
+    /// not say.
+    fn secret_too_short(&mut self, text: &str, field: &Filled, call: &Call) -> Outcome<Option<usize>> {
         let (all, mut last) = (text.trim_end_matches('\n').chars().count(), None);
         let until = Instant::now() + FOCUS;
-        while let Some(held) = self.secret_length(point, call)?.filter(|held| *held < all) {
+        while let Some(held) = self.secret_length(field, call)?.filter(|held| *held < all) {
             match last {
                 Some((length, since)) if length == held => {
                     let since: Instant = since;
                     if since.elapsed() >= CAUGHT_UP {
-                        return Ok(held > 0);
+                        return Ok(Some(held).filter(|held| *held > 0));
                     }
                 }
                 _ => last = Some((held, Instant::now())),
@@ -493,7 +545,7 @@ impl Session {
             }
             call.wait(BOUNDS_GAP)?;
         }
-        Ok(false)
+        Ok(None)
     }
 
     /// Swipes over the screen without a target.
@@ -556,6 +608,29 @@ impl Naming {
     }
 }
 
+/// The field that a text goes into, told from every other one for as long as it keeps the focus.
+struct Filled {
+    /// What had the focus when the text was typed: the field, or something around it.
+    holder: Option<Naming>,
+    point: Point,
+}
+
+impl Filled {
+    fn of(screen: &RawSnapshot, point: Point) -> Self {
+        Self { holder: in_focus(screen).map(|at| Naming::of(&screen.nodes, at)), point }
+    }
+
+    /// The field on a later screen, and `None` once something else has the focus, or nothing.
+    fn find<'a>(&self, screen: &'a RawSnapshot) -> Option<&'a RawNode> {
+        let holder = in_focus(screen).map(|at| Naming::of(&screen.nodes, at));
+        if holder == self.holder { active_field(screen, self.point) } else { None }
+    }
+}
+
+fn lost_focus(call: &Call) -> DriverFailure {
+    DriverFailure::new(DriverErrorCode::ElementNotActionable, format!("{}: the field lost the focus while its text was replaced", call.label()))
+}
+
 /// The field that has the focus. A field may move as the keyboard comes up, so the point it was tapped at comes second.
 fn active_field(screen: &RawSnapshot, point: Point) -> Option<&RawNode> {
     screen.nodes.iter().rfind(|node| node.focused && tree::takes_text(&node.role)).or_else(|| field_at(screen, point).map(|at| &screen.nodes[at]))
@@ -577,10 +652,12 @@ fn overlap_center(field: Rect, screen: &RawSnapshot) -> Point {
 }
 
 /// What a field that should hold `text` alone has in it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Typed {
     /// All of the text, or what the app made of it.
     Whole,
+    /// The start of the text, which this is.
+    Start(String),
     /// The end of the old text after it, or the old text alone.
     KeptOld,
     /// Only some of the text, or all of it in another order.
@@ -596,10 +673,11 @@ fn compare(now: &str, old: &str, text: &str) -> Typed {
     if now == old || now.strip_prefix(text).is_some_and(|rest| old.ends_with(rest)) {
         return Typed::KeptOld;
     }
-    let mut rest: Vec<char> = text.chars().collect();
-    // A character that nobody typed is the app's own, and so is the form of the whole text.
-    let only_typed = now.chars().all(|char| rest.iter().position(|typed| *typed == char).map(|at| rest.remove(at)).is_some());
-    if only_typed { Typed::LostKeys } else { Typed::Whole }
+    match kept(now, text) {
+        Kept::Whole => Typed::Whole,
+        Kept::Start(_) => Typed::Start(now.to_owned()),
+        Kept::Part => Typed::LostKeys,
+    }
 }
 
 /// Everything the alert on the screen says, since the next one may have the same title. Empty when none is up.
@@ -914,8 +992,9 @@ impl MobileSession for Session {
         let KeyboardInfo::Visible { frame } = screen.keyboard else { return Ok(()) };
         let gone = |screen: &RawSnapshot| (!matches!(screen.keyboard, KeyboardInfo::Visible { .. })).then_some(());
         // In a web page the first press can go to a keyboard that already counts as hidden.
-        for _ in 0..2 {
-            match self.act(json!({ "op": "toggle_keyboard" }), call) {
+        for pressed in [false, true] {
+            let toggled = self.act(json!({ "op": "toggle_keyboard" }), call);
+            match if pressed { after_input(toggled) } else { toggled } {
                 Ok(_) if after_input(self.watch(CHANGE, call, gone))?.is_some() => return Ok(()),
                 Ok(_) => {}
                 Err(failure) if failure.code == DriverErrorCode::UnsupportedCapability => break,
@@ -1102,11 +1181,11 @@ mod tests {
 
     #[test]
     fn a_field_keeps_old_text_only_when_its_end_is_still_there() {
-        assert_eq!([compare("newtext", "old text", "new"), compare("old", "old", "new")], [Typed::KeptOld; 2]);
-        assert_eq!([compare("new", "old", "new"), compare("", "old", "new"), compare("new", "", "new\n")], [Typed::Whole; 3]);
+        assert_eq!([compare("newtext", "old text", "new"), compare("old", "old", "new")], [Typed::KeptOld, Typed::KeptOld]);
+        assert_eq!([compare("new", "old", "new"), compare("", "old", "new"), compare("new", "", "new\n")], [Typed::Whole, Typed::Whole, Typed::Whole]);
         // The app formats what was typed.
-        assert_eq!([compare("(555) 123", "777", "555123"), compare("NEW", "", "new")], [Typed::Whole; 2]);
-        assert_eq!([compare("tster", "", "tester"), compare("tesetr", "", "tester")], [Typed::LostKeys; 2]);
+        assert_eq!(compare("(555) 123", "777", "555123"), Typed::Whole);
+        assert_eq!((compare("tster", "", "tester"), compare("test", "", "tester")), (Typed::LostKeys, Typed::Start("test".into())));
     }
 
     #[test]

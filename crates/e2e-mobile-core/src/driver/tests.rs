@@ -1,5 +1,6 @@
 use super::*;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Instant;
 
 const LONG: Duration = Duration::from_secs(60);
 
@@ -261,29 +262,46 @@ fn closing_cancels_what_still_runs_and_ends_the_session() {
 
 #[test]
 fn a_close_that_gives_up_waiting_still_frees_the_device() {
-    let rig = rig();
-    let id = rig.open("sim").unwrap();
-    let (running, started) = channel();
-    let (release, released) = channel::<()>();
-    let stuck = {
-        let (manager, id) = (Arc::clone(&rig.manager), id.clone());
-        std::thread::spawn(move || {
-            let ticket = manager.begin("snapshot", Some(&id), None, LONG)?;
-            manager.run(&id, &ticket, |_, _| {
-                running.send(()).unwrap();
-                released.recv().unwrap();
-                Ok(())
+    // Its time runs out, or it is cancelled while it waits.
+    for (timeout, code_then) in [(Duration::from_millis(20), DriverErrorCode::Timeout), (LONG, DriverErrorCode::Cancelled)] {
+        let rig = rig();
+        let id = rig.open("sim").unwrap();
+        let (running, started) = channel();
+        let (release, released) = channel::<()>();
+        let stuck = {
+            let (manager, id) = (Arc::clone(&rig.manager), id.clone());
+            std::thread::spawn(move || {
+                let ticket = manager.begin("snapshot", Some(&id), None, LONG)?;
+                manager.run(&id, &ticket, |_, _| {
+                    running.send(()).unwrap();
+                    released.recv().unwrap();
+                    Ok(())
+                })
             })
-        })
-    };
-    started.recv().unwrap();
-    let ticket = rig.manager.begin("closeSession", Some(&id), None, Duration::from_millis(20)).unwrap();
-    assert_eq!(code(rig.manager.close_session(&id, &ticket)), DriverErrorCode::Timeout);
-    assert!(rig.open("sim").is_err(), "the operation still has the device");
-    release.send(()).unwrap();
-    stuck.join().unwrap().unwrap();
-    assert_eq!(rig.journal.read(), ["drop"]);
-    assert!(rig.open("sim").is_ok());
+        };
+        started.recv().unwrap();
+        let closing = {
+            let (manager, id) = (Arc::clone(&rig.manager), id.clone());
+            let ticket = manager.begin("closeSession", Some(&id), Some("close"), timeout).unwrap();
+            let started = Instant::now();
+            std::thread::spawn(move || (manager.close_session(&id, &ticket), started.elapsed()))
+        };
+        if code_then == DriverErrorCode::Cancelled {
+            let waits = || lock(&rig.manager.closing).get(&id).is_some_and(|slot| lock(&slot.state).life == Life::Closing);
+            while !waits() {
+                std::thread::yield_now();
+            }
+            assert!(rig.manager.cancel(Some(&id), "close"));
+        }
+        let (closed, took) = closing.join().unwrap();
+        assert_eq!(code(closed), code_then);
+        assert!(took < LONG / 2, "it waited for its deadline");
+        assert!(rig.open("sim").is_err(), "the operation still has the device");
+        release.send(()).unwrap();
+        stuck.join().unwrap().unwrap();
+        assert_eq!(rig.journal.read(), ["drop"]);
+        assert!(rig.open("sim").is_ok());
+    }
 }
 
 #[test]

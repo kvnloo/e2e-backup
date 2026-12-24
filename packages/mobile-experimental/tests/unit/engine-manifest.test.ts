@@ -40,7 +40,7 @@ describe('manifest', () => {
     const stateless = harness({
       device: {
         name: 'cloud',
-        acquire: async () => ({ id: 'lease-1', transport: { kind: 'ios-xctest', host: '127.0.0.1', port: 4310 } }),
+        acquire: async () => ({ id: 'lease-1', transport: { kind: 'ios-xctest', host: '127.0.0.1', port: 4310, token: 'runner-token' } }),
         release: async () => undefined,
       },
     });
@@ -52,7 +52,7 @@ describe('manifest', () => {
     const stateful = harness({
       device: {
         name: 'cloud-stateful',
-        acquire: async () => ({ id: 'lease-2', transport: { kind: 'ios-xctest', host: '127.0.0.1', port: 4310 } }),
+        acquire: async () => ({ id: 'lease-2', transport: { kind: 'ios-xctest', host: '127.0.0.1', port: 4310, token: 'runner-token' } }),
         release: async () => undefined,
         storage: {
           get: async () => ({ data: new Blob(['{}'], { type: 'application/json' }) }),

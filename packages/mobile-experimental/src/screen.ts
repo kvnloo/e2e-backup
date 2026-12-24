@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { LocatorExpression, SemanticNode, ViewportSize } from '@e2e-dev/core/engine';
-import { keyboardShownIn } from './keyboard.ts';
+import { keyboardShownIn, typesIntoNode } from './keyboard.ts';
 import { isWithin, keyboardBand, mayTakeText, projectSnapshot, rectOf, type ProjectedNode, type ProjectedSnapshot } from './nodes.ts';
 import { obj } from './objects.ts';
 import { above } from './scroll-to.ts';
@@ -242,6 +242,20 @@ export function refind(entry: NodeBinding, index: readonly ProjectedNode[]): Pro
     }
   }
   return best;
+}
+
+export function focusAfterTap(entry: NodeBinding, index: readonly ProjectedNode[]): 'here' | 'elsewhere' | 'unreported' {
+  const byId = entry.node.testId === undefined ? [] : named(entry, index);
+  const here = alike(entry, index);
+  let field = refind(entry, index);
+  if (byId.length === 1) [field] = byId;
+  else if (here.length === entry.lookalikes) field = here[entry.ordinal];
+  const focused = index.filter((candidate) => candidate.node.states?.focused === true && typesIntoNode({ node: candidate.node, takesText: mayTakeText(candidate.node) }));
+  if (field?.node.states?.focused === true) return 'here';
+  if (focused.length === 0) return 'unreported';
+  const isField = (candidate: ProjectedNode): boolean =>
+    field === undefined ? candidate.node.role === entry.node.role && sameRect(candidate.node.rect, entry.node.rect) : isWithin(candidate, field) || isWithin(field, candidate);
+  return focused.some(isField) ? 'here' : 'elsewhere';
 }
 
 export function samePlace(entry: NodeBinding, index: readonly ProjectedNode[]): ProjectedNode | undefined {

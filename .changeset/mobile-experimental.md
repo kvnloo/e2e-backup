@@ -1,9 +1,5 @@
 ---
 '@e2e-dev/mobile-experimental': patch
-'@e2e-dev/mobile-experimental-darwin-arm64': patch
-'@e2e-dev/mobile-experimental-darwin-x64': patch
-'@e2e-dev/mobile-experimental-linux-x64-gnu': patch
-'@e2e-dev/mobile-experimental-win32-x64': patch
 ---
 
 Add `@e2e-dev/mobile-experimental`, an experimental iOS and Android engine that drives devices through a native driver in the test process, with no daemon.

@@ -1,11 +1,10 @@
-//! `@e2e-dev/mobile`'s native driver, called from the engine's JavaScript through NAPI-RS. `e2e-mobile-core` does the
-//! work; this crate turns its types into JavaScript values and back.
+//! The native driver of `@e2e-dev/mobile-experimental`, called from the engine's JavaScript through NAPI-RS.
+//! `e2e-mobile-core` does the work; this crate turns its types into JavaScript values and back.
 //!
 //! Every call that reaches a device runs on a blocking thread and resolves with an envelope (`{ ok: true, value }` or
 //! `{ ok: false, error }`), never a rejection. A call is registered before the function returns its promise, so `cancel`
 //! reaches it from the next line on.
 
-use e2e_mobile_core::selector::SelectorChain;
 use e2e_mobile_core::types::*;
 use e2e_mobile_core::{Owner, SessionManager, Ticket};
 use napi::bindgen_prelude::{Buffer, Object, PromiseRaw, ToNapiValue, spawn_blocking};
@@ -122,22 +121,6 @@ pub fn close_session<'env>(env: &'env Env, session_id: String, call: CallOptions
 #[napi]
 pub fn cancel(#[napi(ts_arg_type = "string | null")] session_id: Option<String>, request_id: String) -> bool {
     SESSIONS.cancel(session_id.as_deref(), &request_id)
-}
-
-/// Checks a selector. The error says what is wrong with it.
-#[napi(ts_return_type = "Envelope<null>")]
-pub fn parse_selector(raw: String) -> Value {
-    envelope(SelectorChain::parse(&raw).map(|_| ()))
-}
-
-/// The positions in `nodes` of every node a selector matches, in order.
-#[napi(ts_args_type = "raw: string, nodes: readonly RawNode[], platform: Platform", ts_return_type = "Envelope<number[]>")]
-pub fn match_selector(raw: String, nodes: Value, platform: Value) -> Value {
-    let matched = || {
-        let chain = SelectorChain::parse(&raw)?;
-        Ok(chain.matches(&read::<Vec<RawNode>>("matchSelector", nodes)?, read("matchSelector", platform)?))
-    };
-    envelope(matched())
 }
 
 #[napi(object, object_from_js = false)]

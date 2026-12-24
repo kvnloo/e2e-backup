@@ -27,23 +27,23 @@ import {
   SQLITE_HEADER,
 } from './codec.ts';
 
-export type SqliteSnapshotter = (filePath: string, remainingBytes: number) => Promise<Buffer | undefined>;
+type SqliteSnapshotter = (filePath: string, remainingBytes: number) => Promise<Buffer | undefined>;
 
-export interface PackDirectoryOptions {
+interface PackDirectoryOptions {
   readonly exclude?: ReadonlySet<string>;
   readonly snapshotSqlite?: SqliteSnapshotter;
   readonly maxUncompressedBytes?: number;
   readonly onUncompressedBytes?: (bytes: number) => void;
 }
 
-export interface ValidateTarOptions {
+interface ValidateTarOptions {
   readonly protectedPaths?: ReadonlySet<string>;
   readonly requireDirs?: ReadonlySet<string>;
   readonly extractor?: 'node-tar' | 'toybox';
   readonly maxUncompressedBytes?: number;
 }
 
-export interface UnpackDirectoryOptions {
+interface UnpackDirectoryOptions {
   readonly preserve?: ReadonlySet<string>;
   readonly clearDirs?: readonly string[];
   readonly ensureDirs?: readonly string[];

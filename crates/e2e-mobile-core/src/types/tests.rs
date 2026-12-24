@@ -32,7 +32,8 @@ fn wire_ts() -> String {
         BiometricParams EnrollBiometricParams Appearance LocaleChange FoldPose HardwareButton RemoteKey AlertAction
         VideoStartParams VideoStopResult DoctorStatus DoctorCheck DoctorReport DriverErrorCode DriverFailure
     }
-    text
+    // ts-rs leaves a space before some line breaks.
+    text.lines().map(|line| format!("{}\n", line.trim_end())).collect()
 }
 
 #[test]

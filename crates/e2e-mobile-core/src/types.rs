@@ -708,7 +708,8 @@ pub enum Appearance {
 #[cfg_attr(test, derive(TS))]
 #[serde(rename_all = "camelCase")]
 pub struct LocaleChange {
-    /// `null` when the device had no locale set, which `setLocale(null)` restores.
+    /// `null` when the device had no locale set, which `setLocale(null)` restores. An Android device with several languages
+    /// has them all here, in order and between commas, which `setLocale` takes too.
     pub previous: Option<String>,
 }
 

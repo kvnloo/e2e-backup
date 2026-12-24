@@ -149,7 +149,7 @@ impl Client {
         let greeting: Greeting = self.send(Effect::Read, json!({ "op": "ping" }), call)?.read()?;
         if greeting.protocol != VERSION {
             return Err(DriverFailure::invalid_config(format!("the XCTest runner speaks protocol {}, and this driver speaks {VERSION}", greeting.protocol))
-                .with_hint("use the runner that ships with this version of @e2e-dev/mobile"));
+                .with_hint("use the runner that ships with this version of @e2e-dev/mobile-experimental"));
         }
         Ok(greeting)
     }
@@ -226,7 +226,8 @@ impl Client {
                 Ok(reply) if reply.read::<Proof>().is_ok_and(|answer| answer.proof == prove(&self.link.token, &nonce)) => {}
                 Ok(_) => {
                     let why = format!("{}: what answers at the XCTest runner's address does not know the session's token", call.label());
-                    return Err(DriverFailure::invalid_config(why).with_hint("check the token, and that the runner ships with this version of @e2e-dev/mobile"));
+                    return Err(DriverFailure::invalid_config(why)
+                        .with_hint("check the token, and that the runner ships with this version of @e2e-dev/mobile-experimental"));
                 }
                 Err(Why::Lost(cause)) => return Err(unreachable(&cause, call)),
                 Err(Why::Stopped(_)) => return Err(unreachable(&"it did not answer", call)),

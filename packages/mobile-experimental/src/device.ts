@@ -21,7 +21,7 @@ export interface ForegroundApp {
 /** The driver session behind a mobile context, read through `context.unstable_raw`. */
 export interface DeviceSession {
   readonly platform: MobilePlatform;
-  /** The session's name: `e2e-<run id>-<target>-<worker>`, or the `session` option in place of `e2e`. */
+  /** The session's name: `<session>-<run id>-t<target hash>-<n>` for worker `n`, where `<session>` is the `session` option, `e2e` by default. A second context has `-ctx-<id>` after it. */
   readonly session: string;
   /** The device id: a simulator UDID or an Android serial. */
   readonly deviceId: string;

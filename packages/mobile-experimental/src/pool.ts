@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { ConfigurationError, EngineError, rejectUnknownOptions, TestError, type EngineProvisionResult } from '@e2e-dev/core/engine';
-import { readsAsDeviceId, reservationId, type MobileResource, type PoolPrepareInfo, type SlotBinding } from './bindings.ts';
+import { isEmulatorSerial, readsAsDeviceId, reservationId, type MobileResource, type PoolPrepareInfo, type SlotBinding } from './bindings.ts';
 import { withDevice, type DeviceAccess } from './connection.ts';
 import type { MobileDriver } from './driver.ts';
 import { answered, isHeldElsewhere, runCommand } from './errors.ts';
@@ -41,7 +41,8 @@ function formRank({ kind, name }: PoolDevice): number {
 }
 
 function firstToBoot(devices: readonly PoolDevice[]): PoolDevice | undefined {
-  return devices.toSorted((a, b) => formRank(a) - formRank(b) || newerFirst(a, b))[0];
+  const offline = ({ id }: PoolDevice): number => Number(isEmulatorSerial(id));
+  return devices.filter(({ kind }) => kind !== 'device').toSorted((a, b) => offline(a) - offline(b) || formRank(a) - formRank(b) || newerFirst(a, b))[0];
 }
 
 export function findDevice<Device extends PoolDevice>(named: string, listed: readonly Device[], taken: readonly Device[] = []): Device | undefined {
@@ -115,7 +116,8 @@ class BootedDevices implements LocalSource {
     if (booted.length > 0) return booted;
     const next = firstToBoot(devices);
     if (next !== undefined) return [next];
-    const problem = `no ${this.platform} device is here to drive; create a ${this.platform === 'ios' ? 'simulator in Xcode' : 'virtual device in Android Studio'}, or connect a phone`;
+    const unready = devices.length === 0 ? '' : ` (${devices.map(formatDevice).join(', ')} cannot be reached: connect it, unlock it, and trust this computer)`;
+    const problem = `no ${this.platform} device is here to drive${unready}; create a ${this.platform === 'ios' ? 'simulator in Xcode' : 'virtual device in Android Studio'}, or connect a phone`;
     throw new ConfigurationError('TEST_SETUP_FAILED', [problem, ...warnings].join('. '));
   }
 }

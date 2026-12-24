@@ -11,15 +11,15 @@ export type DeviceKind = "simulator" | "emulator" | "device" | "tv";
  */
 export type DeviceBackend = "ios-sim" | "ios-xctest" | "android";
 
-export type DeviceInfo = { 
+export type DeviceInfo = {
 /**
  * A simulator or iPhone's UDID, or an Android serial.
  */
-id: string, name: string, platform: Platform, kind: DeviceKind, 
+id: string, name: string, platform: Platform, kind: DeviceKind,
 /**
  * The backend that lists the device, and drives it unless a session names another.
  */
-backend: DeviceBackend, osVersion?: string, 
+backend: DeviceBackend, osVersion?: string,
 /**
  * Ready for a session with no boot: a booted simulator or emulator, or a phone that can be reached.
  */
@@ -36,36 +36,36 @@ export type DeviceList = { devices: Array<DeviceInfo>, warnings: Array<string>, 
  */
 export type AndroidCoordinates = "dp" | "px";
 
-export type DeviceSessionConfig = { platform: Platform, deviceId: string, 
+export type DeviceSessionConfig = { platform: Platform, deviceId: string,
 /**
  * Omitted, the platform decides: Android has one backend, and an iOS device id is looked up among the simulators.
  */
-backend?: DeviceBackend, 
+backend?: DeviceBackend,
 /**
  * Android only; `dp` when omitted.
  */
-coordinates?: AndroidCoordinates, 
+coordinates?: AndroidCoordinates,
 /**
  * The ADB server that reaches an Android device. Omitted, it is the one `adb` itself would use, which is started when
  * it does not run yet.
  */
-adbHost?: string, 
+adbHost?: string,
 /**
  * 5037 when omitted.
  */
-adbPort?: number, 
+adbPort?: number,
 /**
  * The Apple team that signs the XCTest runner for an iPhone or iPad.
  */
-signingTeam?: string, 
+signingTeam?: string,
 /**
  * The start of the runner's bundle id, which one Apple team alone can own.
  */
-bundlePrefix?: string, 
+bundlePrefix?: string,
 /**
  * Lets Xcode register app ids and devices, and create profiles, in the team's Apple account while it signs the runner.
  */
-allowProvisioningUpdates?: boolean, 
+allowProvisioningUpdates?: boolean,
 /**
  * An XCTest runner that already runs, on a device in a cloud. Any host can reach one, with no Mac and no Xcode.
  */
@@ -74,17 +74,17 @@ runner?: RunnerEndpoint, };
 /**
  * Where an XCTest runner listens. What it carries is not encrypted, so it belongs on loopback or inside a tunnel.
  */
-export type RunnerEndpoint = { host: string, port: number, 
+export type RunnerEndpoint = { host: string, port: number,
 /**
  * The secret the runner was started with.
  */
-token: string, 
+token: string,
 /**
  * Sends each request as a `POST /rpc`, for a proxy that forwards HTTP alone.
  */
 http?: boolean, };
 
-export type SessionInfo = { sessionId: string, device: DeviceInfo, backend: DeviceBackend, unit: CoordinateUnit, 
+export type SessionInfo = { sessionId: string, device: DeviceInfo, backend: DeviceBackend, unit: CoordinateUnit,
 /**
  * Screen pixels per unit when the session opened. A snapshot carries its own, since a density can change.
  */
@@ -116,133 +116,133 @@ export type Mixed = "mixed";
  * One element of the tree. The nodes of a snapshot are in depth-first order, so a node's parent is the nearest one
  * before it with a smaller `depth`. A text that the platform did not report is absent, never empty.
  */
-export type RawNode = { 
+export type RawNode = {
 /**
  * The node's position in the snapshot.
  */
-index: number, depth: number, 
+index: number, depth: number,
 /**
  * What the platform calls the element: an XCTest type with no prefix (`Button`), or an Android class
  * (`android.widget.Button`).
  */
-role: string, 
+role: string,
 /**
  * The UIKit class behind the element, when it was read.
  */
-subrole?: string, 
+subrole?: string,
 /**
  * The role an app described in words (`radio button`), as Android reports it. On iOS, React Native puts it at the
  * start of `value`, and the backend copies it here.
  */
-roleDescription?: string, 
+roleDescription?: string,
 /**
  * The text the element shows, or its accessibility label when it shows none.
  */
-label?: string, 
+label?: string,
 /**
  * An Android content description that differs from `label`.
  */
-contentDescription?: string, value?: string, 
+contentDescription?: string, value?: string,
 /**
  * An accessibility identifier, or an Android resource id.
  */
-identifier?: string, placeholder?: string, 
+identifier?: string, placeholder?: string,
 /**
  * All zero when the platform gave the element no frame.
  */
-rect: Rect, enabled: boolean, selected: boolean, 
+rect: Rect, enabled: boolean, selected: boolean,
 /**
  * Absent on a control that cannot be checked.
  */
-checked?: Checked, focused: boolean, 
+checked?: Checked, focused: boolean,
 /**
  * A password field: its `value` is never read.
  */
-secure: boolean, 
+secure: boolean,
 /**
  * Absent when the platform did not say; the role decides then.
  */
-editable?: boolean, 
+editable?: boolean,
 /**
  * The field shows its placeholder, so `label` and `value` are not its content.
  */
-hintShowing: boolean, heading: boolean, scrollable: boolean, 
+hintShowing: boolean, heading: boolean, scrollable: boolean,
 /**
  * Content a vertical scroller holds above what it shows.
  */
-hiddenAbove: boolean, 
+hiddenAbove: boolean,
 /**
  * Content a vertical scroller holds below what it shows.
  */
-hiddenBelow: boolean, 
+hiddenBelow: boolean,
 /**
  * A tap at the node's center reaches it: on screen, enabled, and with nothing in front.
  */
-hittable: boolean, 
+hittable: boolean,
 /**
  * The system says the user cannot see the node.
  */
-invisible: boolean, 
+invisible: boolean,
 /**
  * The names of the accessibility actions the app defined on the node.
  */
-actions?: Array<string>, windowId?: string, windowTitle?: string, 
+actions?: Array<string>, windowId?: string, windowTitle?: string,
 /**
  * The app that owns the node, when it is not the snapshot's: a system bar, an alert, the keyboard.
  */
-bundleId?: string, appName?: string, 
+bundleId?: string, appName?: string,
 /**
  * Part of the software keyboard, its suggestion bar included.
  */
 onKeyboard: boolean, };
 
-export type RawSnapshot = { nodes: Array<RawNode>, viewport: ViewportSize, 
+export type RawSnapshot = { nodes: Array<RawNode>, viewport: ViewportSize,
 /**
  * Screenshot pixels per unit of `rect`.
  */
-scale: number, unit: CoordinateUnit, orientation: Orientation, appName?: string, appBundleId?: string, keyboard: KeyboardInfo, 
+scale: number, unit: CoordinateUnit, orientation: Orientation, appName?: string, appBundleId?: string, keyboard: KeyboardInfo,
 /**
  * Nodes were left out, so one that is missing here may still be on screen.
  */
 truncated: boolean, warnings: Array<string>, captureMs: number, };
 
-export type AppOpenParams = { 
+export type AppOpenParams = {
 /**
  * May be left out only with a `url`, which Android then opens in the app that handles it.
  */
-bundleId?: string, 
+bundleId?: string,
 /**
  * A link to open in the app.
  */
-url?: string, 
+url?: string,
 /**
  * Ends a running copy first. Without it, a running app comes to the front as it is.
  */
-relaunch: boolean, 
+relaunch: boolean,
 /**
  * The process arguments on iOS; on Android, `am start` options such as `--es name value`.
  */
-arguments: Array<string>, 
+arguments: Array<string>,
 /**
  * iOS only.
  */
 environment: { [key in string]: string }, };
 
-export type AppInstallParams = { 
+export type AppInstallParams = {
 /**
  * An absolute path to an `.app`, `.ipa`, or `.apk`.
  */
-path: string, 
+path: string,
 /**
  * The app a reinstall removes. The build names itself when this is left out.
  */
-bundleId?: string, 
+bundleId?: string,
 /**
  * Removes the installed app and its data first.
  */
 reinstall: boolean, };
 
-export type InstalledAppInfo = { bundleId: string, name?: string, version?: string, 
+export type InstalledAppInfo = { bundleId: string, name?: string, version?: string,
 /**
  * Shipped with the system.
  */
@@ -250,11 +250,11 @@ system: boolean, };
 
 export type ForegroundAppInfo = { bundleId: string, name?: string, pid?: number, };
 
-export type SnapshotParams = { 
+export type SnapshotParams = {
 /**
  * Leaves out nodes that only hold text or layout.
  */
-interactiveOnly: boolean, maxDepth?: number, 
+interactiveOnly: boolean, maxDepth?: number,
 /**
  * Children read per node. A node with more marks the snapshot `truncated`.
  */
@@ -262,11 +262,11 @@ maxChildren?: number, };
 
 export type ImageFormat = "png" | "jpeg";
 
-export type ScreenshotParams = { format: ImageFormat, 
+export type ScreenshotParams = { format: ImageFormat,
 /**
  * JPEG quality from 1 to 100.
  */
-quality?: number, 
+quality?: number,
 /**
  * Shows a fixed time and full signal while the screen is captured, so two captures compare.
  */
@@ -280,7 +280,7 @@ export type NodeTarget = { role: string, identifier?: string, label?: string, re
 
 export type TapParams = { point: Point, target?: NodeTarget, };
 
-export type MultiTapParams = { point: Point, count: number, 
+export type MultiTapParams = { point: Point, count: number,
 /**
  * Between one tap and the next. Omitted, the taps are close enough to count as a double tap.
  */
@@ -296,7 +296,7 @@ export type SwipeParams = { from: Point, to: Point, durationMs: number, };
 /**
  * A press that picks an element up, carries it, and drops it.
  */
-export type DragParams = { from: Point, to: Point, 
+export type DragParams = { from: Point, to: Point,
 /**
  * The press before the finger moves.
  */
@@ -305,11 +305,11 @@ holdMs: number, durationMs: number, target?: NodeTarget, };
 /**
  * Replaces what a field holds; an empty `text` clears it.
  */
-export type FillParams = { point: Point, target?: NodeTarget, text: string, 
+export type FillParams = { point: Point, target?: NodeTarget, text: string,
 /**
  * The text is a secret: it never goes through the clipboard, a log, or a failure's message.
  */
-sensitive: boolean, 
+sensitive: boolean,
 /**
  * Types one key at a time with this pause, for a field that formats as it goes.
  */
@@ -318,7 +318,7 @@ keyDelayMs?: number, };
 /**
  * Types into whatever has the focus.
  */
-export type TypeParams = { text: string, 
+export type TypeParams = { text: string,
 /**
  * The text is a secret: it never goes through the clipboard, a log, or a failure's message.
  */
@@ -331,11 +331,11 @@ export type Key = "Enter" | "Backspace" | "Delete" | "Tab" | "Escape" | "ArrowUp
 
 export type PressKeyParams = { key: Key, };
 
-export type SettleParams = { 
+export type SettleParams = {
 /**
  * How long the screen must hold still.
  */
-quietMs: number, 
+quietMs: number,
 /**
  * When to stop waiting for that; the call's own deadline still applies.
  */
@@ -345,7 +345,7 @@ timeoutMs: number, };
  * `settled` is false when the screen was still moving at the timeout, which is an answer and not a failure: some screens
  * never stop.
  */
-export type SettleResult = { settled: boolean, waitedMs: number, 
+export type SettleResult = { settled: boolean, waitedMs: number,
 /**
  * The frames compared.
  */
@@ -372,9 +372,10 @@ export type Appearance = "light" | "dark";
 /**
  * What `setLocale` replaced, to put back when a test ends.
  */
-export type LocaleChange = { 
+export type LocaleChange = {
 /**
- * `null` when the device had no locale set, which `setLocale(null)` restores.
+ * `null` when the device had no locale set, which `setLocale(null)` restores. An Android device with several languages
+ * has them all here, in order and between commas, which `setLocale` takes too.
  */
 previous: string | null, };
 
@@ -389,11 +390,11 @@ export type RemoteKey = "up" | "down" | "left" | "right" | "select" | "back" | "
 
 export type AlertAction = "accept" | "dismiss";
 
-export type VideoStartParams = { 
+export type VideoStartParams = {
 /**
  * An absolute path for the MP4, whose directory exists.
  */
-path: string, 
+path: string,
 /**
  * Draws a mark where a finger is.
  */
@@ -406,13 +407,13 @@ export type VideoStopResult = { path: string, durationMs: number, };
 
 export type DoctorStatus = "pass" | "warn" | "fail";
 
-export type DoctorCheck = { name: string, status: DoctorStatus, detail: string, 
+export type DoctorCheck = { name: string, status: DoctorStatus, detail: string,
 /**
  * What to do about it.
  */
 hint?: string, };
 
-export type DoctorReport = { 
+export type DoctorReport = {
 /**
  * No check failed.
  */
@@ -420,15 +421,15 @@ ok: boolean, checks: Array<DoctorCheck>, };
 
 export type DriverErrorCode = "INVALID_CONFIG" | "INVALID_ARGUMENT" | "APP_NOT_OPEN" | "APP_NOT_INSTALLED" | "ELEMENT_NOT_FOUND" | "ELEMENT_NOT_ACTIONABLE" | "UNSUPPORTED_CAPABILITY" | "ENGINE_FAILURE" | "TIMEOUT" | "CANCELLED";
 
-export type DriverFailure = { code: DriverErrorCode, message: string, 
+export type DriverFailure = { code: DriverErrorCode, message: string,
 /**
  * What to do about it.
  */
-hint?: string, 
+hint?: string,
 /**
  * The call may have changed the device or the app before it failed, so the engine must never send it again.
  */
-delivered: boolean, 
+delivered: boolean,
 /**
  * The same call may work in a moment. Never set together with `delivered`.
  */

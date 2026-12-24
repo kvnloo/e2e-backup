@@ -11,9 +11,10 @@ use crate::call::Call;
 use crate::types::*;
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Imp, Sel};
+use objc2::runtime::{AnyObject, Imp, Method, Sel};
 use objc2::{msg_send, sel};
 use objc2_foundation::{NSArray, NSNumber, NSRect, NSString, NSValue};
+use std::sync::Once;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -83,7 +84,7 @@ impl Accessibility {
     pub fn connect(device: &Device) -> Outcome<Self> {
         load(FRAMEWORK)?;
         class(c"AXPTranslatorRequest")?;
-        drop_notifications()?;
+        drop_notifications();
         if !responds(device.object(), sel!(sendAccessibilityRequestAsync:completionQueue:completionHandler:)) {
             return Err(DriverFailure::engine("this version of CoreSimulator cannot read the accessibility tree").with_hint("install Xcode 26 or later"));
         }
@@ -302,17 +303,31 @@ impl Accessibility {
 /// CoreSimulator passes each report to `AXPTranslator`, which queues it for the main thread. Node never runs that queue, so
 /// every report would stay for good, with its data and the Mach voucher it came with: one more port for each app that is
 /// launched. Nothing here reads them, and neither framework has a switch for them.
-fn drop_notifications() -> Outcome<()> {
+///
+/// The class belongs to the whole process, so this happens once, and holds for as long as the process runs.
+fn drop_notifications() {
+    static DROPPED: Once = Once::new();
     extern "C-unwind" fn ignore(_: &AnyObject, _: Sel, _: u64, _: *mut AnyObject, _: *mut AnyObject) {}
-    // A version without the method has nothing to queue.
-    if let Some(handler) = class(c"AXPTranslator")?.instance_method(sel!(handleNotification:data:associatedObject:)) {
-        // SAFETY: `ignore` takes what the method takes, an integer and two objects, and answers nothing, as it does.
+    DROPPED.call_once(|| {
+        let Ok(translator) = class(c"AXPTranslator") else { return };
+        // A version whose method is gone, or takes something else, keeps what it has: a leak is better than a crash.
+        let Some(handler) = translator.instance_method(sel!(handleNotification:data:associatedObject:)).filter(|method| takes_a_notification(method)) else {
+            return;
+        };
+        // SAFETY: `ignore` takes what the method was just seen to take, an integer and two objects, and answers nothing.
         unsafe {
             let ignore: Imp = std::mem::transmute(ignore as extern "C-unwind" fn(&AnyObject, Sel, u64, *mut AnyObject, *mut AnyObject));
             handler.set_implementation(ignore);
         }
-    }
-    Ok(())
+    });
+}
+
+/// Whether a method takes an unsigned 64-bit integer and two objects, and answers nothing.
+fn takes_a_notification(method: &Method) -> bool {
+    let takes = [c"@", c":", c"Q", c"@", c"@"];
+    *method.return_type() == *c"v"
+        && method.arguments_count() == takes.len()
+        && takes.iter().enumerate().all(|(at, wanted)| method.argument_type(at).is_some_and(|given| *given == **wanted))
 }
 
 fn is_remote(element: &Element) -> bool {
@@ -371,13 +386,15 @@ fn element(attributes: &Dict, depth: u32) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2::ClassType;
     use objc2::rc::{Weak, autoreleasepool};
+    use objc2::runtime::AnyClass;
     use objc2_foundation::NSObject;
 
     #[test]
     fn a_notification_of_the_simulator_is_not_kept_for_a_main_queue_that_never_runs() {
         load(FRAMEWORK).expect("part of macOS");
-        drop_notifications().expect("the class is there");
+        drop_notifications();
         let data = NSObject::new();
         let kept = Weak::from_retained(&data);
         autoreleasepool(|_| unsafe {
@@ -386,5 +403,16 @@ mod tests {
         });
         drop(data);
         assert!(kept.load().is_none(), "a block on the main queue still holds it");
+    }
+
+    #[test]
+    fn a_method_of_another_shape_is_not_taken_for_the_one_that_gets_notifications() {
+        load(FRAMEWORK).expect("part of macOS");
+        let method = |class: &'static AnyClass, name| class.instance_method(name).expect("a method");
+        let translator = class(c"AXPTranslator").expect("a class");
+        assert!(takes_a_notification(method(translator, sel!(handleNotification:data:associatedObject:))));
+        for name in [sel!(isEqual:), sel!(doesNotRecognizeSelector:), sel!(performSelector:withObject:withObject:)] {
+            assert!(!takes_a_notification(method(NSObject::class(), name)), "{name}");
+        }
     }
 }

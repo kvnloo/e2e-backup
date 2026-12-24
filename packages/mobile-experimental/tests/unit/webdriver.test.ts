@@ -2,11 +2,13 @@ import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { WebDriverTransport } from '../../src/bindings.ts';
-import type { DriverCall } from '../../src/driver.ts';
+import type { DriverCall, MobileDriverAdapter } from '../../src/driver.ts';
 import type { RawNode } from '../../src/wire.ts';
 import { createWebDriverSession, deleteWebDriverSession } from '../../src/webdriver-entry.ts';
 import { attachWebDriver } from '../../src/webdriver/driver.ts';
 import { parseAndroidUiHierarchy, parseIosSource } from '../../src/webdriver/source.ts';
+import { named } from '../helpers/engine.ts';
+import { harness, operation } from '../helpers/harness.ts';
 import { rawPng } from '../helpers/png.ts';
 
 const TOKEN = 'Bearer super-secret-token';
@@ -89,6 +91,16 @@ describe('createWebDriverSession and deleteWebDriverSession', () => {
     expect(failure).toMatchObject({ message: expect.stringContaining('rejected [redacted]') });
   });
 
+  it('keeps the capabilities\' secrets out of an error that echoes them, whole or cut short', async () => {
+    const key = 'farm-key-0123456789';
+    const app = 'https://ci:hunter22@builds.example/app.ipa?sig=abcdef';
+    const server = await appium(() => refusal('session not created', `iPhone 17 pending, app ${app}, id 12345678, ${'.'.repeat(400)} key ${key}`));
+    const capabilities = { 'appium:app': app, 'appium:deviceName': 'iPhone 17', 'bstack:options': { accessKey: key, nested: [{ apiToken: 12_345_678 }] } };
+    const shown = await createWebDriverSession({ ...asked(server.url), capabilities }, signal()).catch((cause: unknown) => (cause as Error).message);
+    expect(shown).toContain('iPhone 17 pending, app [redacted], id [redacted],');
+    expect(shown).not.toMatch(/hunter22|abcdef|farm-key/);
+  });
+
   it.each([
     ['http://appium.example/wd/hub', {}],
     ['https://user:pass@appium.example', {}],
@@ -97,6 +109,7 @@ describe('createWebDriverSession and deleteWebDriverSession', () => {
     ['https://appium.example', { Host: 'other.example' }],
   ])('refuses %s with headers %o before it sends anything', async (url, headers) => {
     await expect(createWebDriverSession({ url, headers: headers as Record<string, string>, platform: 'ios', capabilities: {} }, signal())).rejects.toMatchObject({ code: 'INVALID_CONFIG' });
+    await expect(deleteWebDriverSession({ kind: 'webdriver', platform: 'ios', sessionId: 's1', url, headers: headers as Record<string, string> }, signal())).rejects.toMatchObject({ code: 'INVALID_CONFIG' });
   });
 
   it('takes a session that already ended as released, and reports any other failure', async () => {
@@ -117,6 +130,9 @@ const ANDROID_SOURCE = `<?xml version='1.0' encoding='UTF-8'?>
 const IOS_SOURCE = `<AppiumAUT><XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Demo" label="Demo" enabled="true" visible="true" x="0" y="0" width="390" height="844">
 <XCUIElementTypeSecureTextField type="XCUIElementTypeSecureTextField" name="pin" label="PIN" value="••••" enabled="true" visible="true" x="20" y="100" width="350" height="40"/>
 </XCUIElementTypeApplication></AppiumAUT>`;
+
+const TWO_FIELDS = IOS_SOURCE.replace('</XCUIElementTypeApplication>', `<XCUIElementTypeTextField type="XCUIElementTypeTextField" name="name" label="Name" value="Ada" enabled="true" visible="true" x="20" y="160" width="350" height="40"/>
+</XCUIElementTypeApplication>`);
 
 const FIELD = { 'element-6066-11e4-a52e-4f735466cecf': 'field' };
 
@@ -165,6 +181,28 @@ describe('the WebDriver driver', () => {
     expect(server.sent()).toEqual(['POST actions']);
   });
 
+  it.each<[string, (source: string) => string]>([
+    ['disabled', (source) => source.replace('text="Save"', 'text="Save" enabled="false"')],
+    ['off the screen', (source) => source.replace('text="Save"', 'text="Save" displayed="false"')],
+  ])('sends no input to an element that is %s by the time it is aimed at, and still takes a bare point', async (_name, change) => {
+    const { server, driver } = await attached('android', ({ url }) => (url.includes('/source') ? { value: change(ANDROID_SOURCE) } : undefined));
+    const point = { x: 150, y: 225 };
+    const refused = { ok: false, error: { code: 'ELEMENT_NOT_ACTIONABLE', delivered: false } };
+    expect(await driver.tap!({ point, target: save }, call())).toMatchObject(refused);
+    expect(await driver.longPress!({ point, target: save, durationMs: 500 }, call())).toMatchObject(refused);
+    expect(await driver.drag!({ from: point, to: { x: 1, y: 1 }, target: save, holdMs: 1, durationMs: 1 }, call())).toMatchObject(refused);
+    expect(await driver.fill!.call(driver, { point, target: save, text: 'a', sensitive: false }, call())).toMatchObject(refused);
+    expect(server.sent()).toEqual([]);
+    expect(await driver.tap!({ point }, call())).toMatchObject({ ok: true });
+  });
+
+  it('reports a shown Android keyboard as unknown, since the server gives no bounds, and still dismisses it', async () => {
+    const { server, driver } = await attached('android', ({ body }) => (body?.script === 'mobile: isKeyboardShown' ? { value: true } : undefined));
+    expect(await driver.snapshot({ interactiveOnly: false }, call())).toMatchObject({ ok: true, value: { keyboard: { state: 'unknown' } } });
+    expect(await driver.dismissKeyboard!(call())).toMatchObject({ ok: true });
+    expect(server.sent()).toEqual(['POST appium/device/hide_keyboard']);
+  });
+
   it.each<[string, Reply, object]>([
     ['the connection drops', 'drop', { code: 'ENGINE_FAILURE', delivered: true }],
     ['the call runs out of time', 'hang', { code: 'TIMEOUT', delivered: true }],
@@ -181,6 +219,51 @@ describe('the WebDriver driver', () => {
     const answer = await driver.fill!.call(driver, typed, call());
     expect(server.sent()).toEqual(['POST actions', 'POST element/field/clear', 'POST element/field/value']);
     expect(answer).toMatchObject({ ok: false, error: { code: 'ELEMENT_NOT_ACTIONABLE', delivered: true, message: expect.stringContaining('cannot type [redacted] with [redacted]') } });
+  });
+
+  const start = { bundleId: 'com.example.app', relaunch: true, arguments: [], environment: {} };
+  const script = (name: string, reply: Reply) => ({ body }: Received) => (body?.script === `mobile: ${name}` ? reply : undefined);
+  const refusedArgument = refusal('invalid argument', 'no', 400);
+
+  it.each<[string, (request: Received) => Reply | undefined, (driver: MobileDriverAdapter) => Promise<unknown>]>([
+    ['a relaunch that closed the app', script('launchApp', refusedArgument), (driver) => driver.openApp!(start, call())],
+    ['a reinstall that removed the app', script('installApp', refusedArgument), (driver) => driver.installApp!({ path: '/build/app.apk', bundleId: 'com.example.app', reinstall: true }, call())],
+    ['typing that ran out of time after a key', () => undefined, (driver) => driver.typeText!({ text: 'ab', sensitive: false, keyDelayMs: 2_500 }, call())],
+  ])('says the device may have changed after %s', async (name, reply, act) => {
+    const { driver } = await attached(name.includes('reinstall') ? 'android' : 'ios', reply);
+    expect(await act(driver)).toMatchObject({ ok: false, error: { delivered: true, retryable: false } });
+  });
+
+  it('keeps the first refusal of an operation as nothing done', async () => {
+    const { driver } = await attached('ios', script('terminateApp', refusedArgument));
+    expect(await driver.openApp!(start, call())).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT', delivered: false } });
+  });
+
+  it('fails an open when the session is lost while it waits for the app, and any later call as nothing done', async () => {
+    let states = 0;
+    const lost = refusal('invalid session id', 'the session is gone', 404);
+    const { driver } = await attached('ios', ({ body, url }) => {
+      if (url.includes('/actions')) return lost;
+      if (body?.script !== 'mobile: queryAppState') return undefined;
+      states += 1;
+      return states === 1 ? { value: 1 } : lost;
+    });
+    expect(await driver.openApp!({ ...start, relaunch: false }, call())).toMatchObject({ ok: false, error: { code: 'ENGINE_FAILURE', delivered: true, message: expect.stringContaining('the session is gone') } });
+    expect(await driver.tap!({ point: { x: 1, y: 1 } }, call())).toMatchObject({ ok: false, error: { code: 'ENGINE_FAILURE', delivered: false } });
+  });
+
+  it('marks the active iOS field as focused, and sends it no Backspace meant for a field that ignored its tap', async () => {
+    const { server, driver } = await attached('ios', ({ url }) => (url.includes('/source') ? { value: TWO_FIELDS } : undefined));
+    const h = harness({ transition: 0, device: { name: 'farm', acquire: async () => ({ id: 'l-0', transport: { kind: 'custom', platform: 'ios', data: {} } }), connect: async () => driver, release: async () => undefined } });
+    const { resources } = await h.prepare();
+    await h.start({ resource: resources![0]! });
+    await h.open();
+    await h.handle.openApp!({}, operation());
+    const { root } = await h.handle.observe!({}, operation());
+    expect(named(root, 'PIN').states).toMatchObject({ focused: true });
+    server.requests.length = 0;
+    await expect(h.handle.perform!(named(root, 'Name').ref, { kind: 'press', key: 'Backspace' }, { ...operation(), timeoutMs: 1_000 })).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+    expect(server.sent()).toEqual(['POST actions']);
   });
 
   it('reports an app that is not installed without closing or starting anything', async () => {

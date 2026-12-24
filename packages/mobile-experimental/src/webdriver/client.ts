@@ -1,5 +1,5 @@
 import { ConfigurationError, EngineError } from '@e2e-dev/core/engine';
-import { deviceTransport, RejectedField, requestHeaders, serverUrl, withoutSecrets, type JsonObject, type WebDriverTransport } from '../bindings.ts';
+import { deviceTransport, namedSecrets, RejectedField, requestHeaders, serverUrl, withoutSecrets, type JsonObject, type WebDriverTransport } from '../bindings.ts';
 import { obj } from '../objects.ts';
 import type { DriverCall } from '../driver.ts';
 import type { MobilePlatform } from '../options.ts';
@@ -7,7 +7,7 @@ import type { DriverErrorCode, DriverFailure, Envelope } from '../wire.ts';
 
 export type Method = 'GET' | 'POST' | 'DELETE';
 
-export interface Command {
+interface Command {
   readonly method: Method;
   readonly path: string;
   readonly body?: JsonObject;
@@ -35,8 +35,10 @@ const ERROR_CODES: Readonly<Record<string, DriverErrorCode>> = {
 
 const NOTHING_DONE: ReadonlySet<DriverErrorCode> = new Set(['ELEMENT_NOT_FOUND', 'INVALID_ARGUMENT', 'UNSUPPORTED_CAPABILITY', 'APP_NOT_INSTALLED']);
 
+const NO_SESSION = 'invalid session id';
+
 const NOT_SUPPORTED = /\b(?:not (?:yet )?(?:supported|implemented)|unsupported|unknown (?:mobile )?command|only (?:supported|available) (?:on|for))\b/i;
-const NOT_INSTALLED = /\b(?:not installed|is unknown|does not exist on|FBSOpenApplicationServiceErrorDomain error 4)\b/i;
+const NOT_INSTALLED = /\b(?:not installed|(?:app(?:lication)?|bundle|package)\b.*\bis unknown|does not exist on|FBSOpenApplicationServiceErrorDomain error 4)\b/i;
 
 function endpoint(base: string, path: string): string {
   const url = new URL(base);
@@ -109,7 +111,7 @@ export async function request(
     if (timeout.aborted) return failure('TIMEOUT', 'the WebDriver server did not answer in time', mutates);
     const reason = cause instanceof Error && cause.cause instanceof Error ? cause.cause.message : (cause as Error).message;
     const { code } = (cause instanceof Error && cause.cause instanceof Error ? cause.cause : {}) as NodeJS.ErrnoException;
-    return failure('ENGINE_FAILURE', `the WebDriver server cannot be reached: ${redact(firstLine(reason))}`, mutates && code !== 'ECONNREFUSED' && code !== 'ENOTFOUND');
+    return failure('ENGINE_FAILURE', `the WebDriver server cannot be reached: ${firstLine(redact(reason))}`, mutates && code !== 'ECONNREFUSED' && code !== 'ENOTFOUND');
   }
   let answer: unknown;
   try {
@@ -122,7 +124,7 @@ export async function request(
     const code = codeOf(refusal);
     const { error, message } = refusal;
     const reason = message.includes(error) || error === 'unknown error' ? message : `${error}: ${message}`;
-    return failure(code, redact(firstLine(reason)), mutates && !NOTHING_DONE.has(code));
+    return failure(code, firstLine(redact(reason)), mutates && error !== NO_SESSION && !NOTHING_DONE.has(code));
   }
   return { ok: true, value: answer };
 }
@@ -169,8 +171,9 @@ function refused(operation: string, error: DriverFailure): EngineError {
  */
 export async function createWebDriverSession({ url, headers, platform, capabilities }: WebDriverSessionRequest, signal: AbortSignal): Promise<WebDriverSession> {
   const server = checked(() => obj({ url: serverUrl(url), headers: headers === undefined ? undefined : requestHeaders(headers) }));
-  const pending: WebDriverTransport = { kind: 'webdriver', platform, sessionId: 'pending', ...server };
-  const redact = (message: string): string => withoutSecrets(message, pending);
+  const pending: WebDriverTransport = { kind: 'webdriver', platform, sessionId: '', ...server };
+  const secrets = namedSecrets(capabilities);
+  const redact = (message: string): string => withoutSecrets(message, pending, secrets);
   const answer = await request(server, { method: 'POST', path: 'session', body: { capabilities: { alwaysMatch: capabilities, firstMatch: [{}] } }, mutates: true }, { signal, timeoutMs: CREATE_TIMEOUT_MS }, redact);
   if (!answer.ok) throw refused('opening a WebDriver session', answer.error);
   const value = fieldOf(answer.value, 'value');
@@ -184,7 +187,8 @@ export async function createWebDriverSession({ url, headers, platform, capabilit
 }
 
 /** Ends a session `createWebDriverSession` opened, for a device provider's `release`. One that already ended is fine. */
-export async function deleteWebDriverSession(transport: WebDriverTransport, signal: AbortSignal): Promise<void> {
+export async function deleteWebDriverSession(given: WebDriverTransport, signal: AbortSignal): Promise<void> {
+  const transport = checked(() => deviceTransport(given, given.platform)) as WebDriverTransport;
   const { sessionId } = transport;
   const answer = await request(
     transport,

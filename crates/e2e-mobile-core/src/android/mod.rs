@@ -161,6 +161,8 @@ struct AndroidSession {
     recording: Option<Recording>,
     touches: Touches,
     stand_in: StandIn,
+    /// Location was turned on for a place that never was, and has to go off again.
+    location_was_off: bool,
 }
 
 impl AndroidSession {
@@ -193,6 +195,7 @@ impl AndroidSession {
             recording: None,
             touches: Touches::default(),
             stand_in: StandIn::default(),
+            location_was_off: false,
         })
     }
 
@@ -249,6 +252,7 @@ impl AndroidSession {
         }
         self.touches.restore(&self.device, &cleaning(call));
         let _ = self.stop_standing_in(&cleaning(call));
+        let _ = self.give_back_location(&cleaning(call));
     }
 }
 

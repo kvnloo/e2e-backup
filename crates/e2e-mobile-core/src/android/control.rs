@@ -148,12 +148,11 @@ impl AndroidSession {
             self.stop_app(package, call)?;
         }
         let started = self.device.cmd(&command, call).and_then(|answer| {
-            started_package(&answer).map_err(|reason| said(call, "Android did not open the app", &reason))?;
-            Ok(answer)
+            let started = started_package(&answer).map_err(|reason| said(call, "Android did not open the app", &reason))?;
+            let package = bundle_id.or(started).map(str::to_owned);
+            package.ok_or_else(|| said(call, "Android did not name the app it opened", &answer).delivered())
         });
-        let answer = started.map_err(|failure| if ended.is_some() { failure.delivered() } else { failure })?;
-        let started = started_package(&answer).unwrap_or_default();
-        let package = bundle_id.or(started).ok_or_else(|| said(call, "Android did not name the app it opened", &answer).delivered())?.to_owned();
+        let package = started.map_err(|failure| if ended.is_some() { failure.delivered() } else { failure })?;
         self.opened = Some(package.clone());
         let front = self.front(call).ok().flatten().filter(|front| front.bundle_id == package);
         Ok(front.unwrap_or(ForegroundAppInfo { bundle_id: package, name: None, pid: None }))
@@ -403,8 +402,7 @@ impl AndroidSession {
         }
         if let Some(console) = self.console(call) {
             let mut console = console?;
-            self.enable_location(true, call)?;
-            return console.set_location(latitude, longitude, call).map_err(DriverFailure::delivered);
+            return self.with_location(call, |_| console.set_location(latitude, longitude, call));
         }
         self.place_by_provider(latitude, longitude, call)
     }
@@ -414,12 +412,44 @@ impl AndroidSession {
         if self.hello.sdk < 31 {
             return Err(DriverFailure::unsupported(format!("{}: a phone takes a location from Android 12 on", call.label())));
         }
-        self.enable_location(true, call)?;
-        self.stand_in.report(&self.device, &format!("{latitude},{longitude}"), call).map_err(|failure| {
-            // Half a stand-in would leave the phone with no place at all.
-            let _ = self.stop_standing_in(&cleaning(call));
-            failure.delivered()
+        self.with_location(call, |session| {
+            session.stand_in.report(&session.device, &format!("{latitude},{longitude}"), call).inspect_err(|_| {
+                // Half a stand-in would leave the phone with no place at all.
+                let _ = session.stop_standing_in(&cleaning(call));
+            })
         })
+    }
+
+    /// Turns location on for a place that `set_up` gives the device. It stays on with the place, and goes off again when there
+    /// is none and it was off before.
+    fn with_location(&mut self, call: &Call, set_up: impl FnOnce(&mut Self) -> Outcome<()>) -> Outcome<()> {
+        let off = !self.location_is_enabled(call)?;
+        self.location_was_off |= off;
+        let enabled = if off { self.enable_location(true, call) } else { Ok(()) };
+        let placed = enabled.and_then(|()| set_up(self).map_err(DriverFailure::delivered));
+        if placed.is_ok() {
+            self.location_was_off = false;
+        } else {
+            let _ = self.give_back_location(&cleaning(call));
+        }
+        placed
+    }
+
+    fn location_is_enabled(&mut self, call: &Call) -> Outcome<bool> {
+        Ok(if self.hello.sdk >= 30 {
+            self.device.ask(&["location", "is-location-enabled"], call)? != "false"
+        } else {
+            self.device.ask(&["settings", "get", "secure", "location_mode"], call)? != "0"
+        })
+    }
+
+    /// Turns location off when a place that could not be set up turned it on.
+    pub(super) fn give_back_location(&mut self, call: &Call) -> Outcome<()> {
+        if self.location_was_off {
+            self.enable_location(false, call)?;
+            self.location_was_off = false;
+        }
+        Ok(())
     }
 
     /// Gives a phone its own location back.
@@ -429,7 +459,8 @@ impl AndroidSession {
 
     pub(super) fn forget_place(&mut self, call: &Call) -> Outcome<()> {
         let ended = self.stop_standing_in(call).map_err(DriverFailure::delivered);
-        ended.and(self.enable_location(false, call))
+        self.location_was_off = true;
+        ended.and(self.give_back_location(call))
     }
 
     pub(super) fn change_locale(&mut self, locale: Option<&str>, call: &Call) -> Outcome<LocaleChange> {
@@ -437,11 +468,21 @@ impl AndroidSession {
             let answer = session.agent.request(Operation::ReadLocale, &Arguments::default(), call)?;
             Reader::new(&answer).text()
         };
+        // Every language of the device, in order, since only all of them put it back as it was.
         let previous = read(self)?;
+        let is_set = |now: &Option<String>, wanted: &str| {
+            now.as_deref().is_some_and(|now| now == wanted || (!wanted.contains(',') && now.split(',').next() == Some(wanted)))
+        };
         let wanted = locale.or(self.hello.factory_locale.as_deref()).unwrap_or("en-US").to_owned();
-        if previous.as_deref() != Some(wanted.as_str()) {
+        if !is_set(&previous, &wanted) {
             self.agent.request(Operation::WriteLocale, &Arguments::default().text(&wanted), call)?;
-            self.confirm("the locale", call, |session| Ok(read(session)?.is_some_and(|now| now == wanted)))?;
+            if let Err(failure) = self.confirm("the locale", call, |session| Ok(is_set(&read(session)?, &wanted))) {
+                // The caller never learns what it was before, so this alone can put it back.
+                if let Some(previous) = &previous {
+                    let _ = self.agent.request(Operation::WriteLocale, &Arguments::default().text(previous), &cleaning(call));
+                }
+                return Err(failure);
+            }
         }
         Ok(LocaleChange { previous })
     }
@@ -633,8 +674,8 @@ fn silent(device: &Device, arguments: &[&str], call: &Call) -> Outcome<()> {
 /// whose answer was lost, is taken back as well.
 #[derive(Default)]
 pub struct StandIn {
-    /// The shell may stand in for a provider.
-    allowed: bool,
+    /// What the shell could do before it was let stand in for a provider.
+    allowed: Option<String>,
     providers: Vec<&'static str>,
     reporter: Option<Reporter>,
 }
@@ -643,11 +684,13 @@ impl StandIn {
     /// What is still to be taken back.
     #[cfg(test)]
     pub fn left(&self) -> (bool, &[&'static str]) {
-        (self.allowed, &self.providers)
+        (self.allowed.is_some(), &self.providers)
     }
 
     fn report(&mut self, device: &Device, place: &str, call: &Call) -> Outcome<()> {
-        self.allowed = true;
+        if self.allowed.is_none() {
+            self.allowed = Some(mock_location_mode(&device.ask(&["appops", "get", "com.android.shell", "android:mock_location"], call)?));
+        }
         silent(device, &["appops", "set", "com.android.shell", "android:mock_location", "allow"], call)?;
         for provider in PROVIDERS {
             if self.reporter.is_none() {
@@ -684,9 +727,17 @@ impl StandIn {
             left
         };
         self.providers.retain(|provider| take_back(&["location", "providers", "remove-test-provider", provider]));
-        self.allowed = self.allowed && take_back(&["appops", "set", "com.android.shell", "android:mock_location", "default"]);
+        self.allowed.take_if(|before| !take_back(&["appops", "set", "com.android.shell", "android:mock_location", before]));
         ended
     }
+}
+
+/// The mode `appops get` answers for the shell itself, next to one its uid may have. Android has none for an app nobody set
+/// one for, which is the default.
+fn mock_location_mode(answer: &str) -> String {
+    let mode = answer.lines().find_map(|line| line.trim().strip_prefix("MOCK_LOCATION:")).unwrap_or_default();
+    let mode: String = mode.trim_start().chars().take_while(char::is_ascii_alphabetic).collect();
+    if mode.is_empty() { "default".into() } else { mode }
 }
 
 /// Reports a phone's place once a second, as its GPS does. An app that asks where it is waits for a report newer than its

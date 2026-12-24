@@ -1,5 +1,5 @@
 // Written by `node scripts/native/build-native.ts mobile-experimental --types` from crates/e2e-mobile-napi. Do not edit.
-import type { AlertAction, AppInstallParams, AppOpenParams, Appearance, BiometricParams, DeviceInfo, DeviceList, DeviceSessionConfig, DoctorReport, DragParams, EnrollBiometricParams, Envelope, FillParams, FoldPose, ForegroundAppInfo, HardwareButton, ImageFormat, InstalledAppInfo, LocaleChange, LocationParams, LongPressParams, MultiTapParams, Orientation, PermissionParams, Platform, Point, PressKeyParams, RawNode, RawSnapshot, RemoteKey, ScreenshotParams, SessionInfo, SettleParams, SettleResult, SnapshotParams, SwipeParams, TapParams, TypeParams, VideoStartParams, VideoStopResult } from './wire.ts';
+import type { AlertAction, AppInstallParams, AppOpenParams, Appearance, BiometricParams, DeviceInfo, DeviceList, DeviceSessionConfig, DoctorReport, DragParams, EnrollBiometricParams, Envelope, FillParams, FoldPose, ForegroundAppInfo, HardwareButton, ImageFormat, InstalledAppInfo, LocaleChange, LocationParams, LongPressParams, MultiTapParams, Orientation, PermissionParams, Platform, Point, PressKeyParams, RawSnapshot, RemoteKey, ScreenshotParams, SessionInfo, SettleParams, SettleResult, SnapshotParams, SwipeParams, TapParams, TypeParams, VideoStartParams, VideoStopResult } from './wire.ts';
 
 /** Answers the system alert that is up. */
 export declare function alert(sessionId: string, action: AlertAction, call: CallOptions): Promise<Envelope<null>>
@@ -86,9 +86,6 @@ export declare function lock(sessionId: string, call: CallOptions): Promise<Enve
 /** Presses and holds. */
 export declare function longPress(sessionId: string, params: LongPressParams, call: CallOptions): Promise<Envelope<null>>
 
-/** The positions in `nodes` of every node a selector matches, in order. */
-export declare function matchSelector(raw: string, nodes: readonly RawNode[], platform: Platform): Envelope<number[]>
-
 /** Taps several times in a row on one spot. */
 export declare function multiTap(sessionId: string, params: MultiTapParams, call: CallOptions): Promise<Envelope<null>>
 
@@ -97,9 +94,6 @@ export declare function openApp(sessionId: string, params: AppOpenParams, call: 
 
 /** Opens a session on a booted device. One device has one session at a time, over every process on this machine. */
 export declare function openSession(config: DeviceSessionConfig, call: CallOptions): Promise<Envelope<SessionInfo>>
-
-/** Checks a selector. The error says what is wrong with it. */
-export declare function parseSelector(raw: string): Envelope<null>
 
 /** Presses a button on the side of the device. */
 export declare function pressButton(sessionId: string, button: HardwareButton, call: CallOptions): Promise<Envelope<null>>

@@ -228,6 +228,8 @@ pub struct SessionManager {
     backends: Backends,
     claims: PathBuf,
     sessions: Mutex<HashMap<String, Arc<Slot>>>,
+    /// The sessions whose close waits for the operation that still runs, where a cancel of the close finds them.
+    closing: Mutex<HashMap<String, Arc<Slot>>>,
     calls: Arc<CallRegistry>,
     opened: AtomicU64,
 }
@@ -242,7 +244,7 @@ impl Default for SessionManager {
 impl SessionManager {
     /// `claims` is the directory of the files that mark a device as taken, which every process on the machine must share.
     pub fn new(backends: Backends, claims: PathBuf) -> Self {
-        Self { backends, claims, sessions: Mutex::default(), calls: Arc::default(), opened: AtomicU64::new(0) }
+        Self { backends, claims, sessions: Mutex::default(), closing: Mutex::default(), calls: Arc::default(), opened: AtomicU64::new(0) }
     }
 
     /// Registers a call before any of its work starts, so a cancel that follows it at once is not lost. `request_id` is
@@ -265,7 +267,7 @@ impl SessionManager {
         let key = (session_id.map(str::to_owned), request_id.to_owned());
         let Some(token) = lock(&self.calls.0).get(&key).cloned() else { return false };
         token.cancel();
-        if let Some(slot) = session_id.and_then(|id| lock(&self.sessions).get(id).cloned()) {
+        for slot in [&self.sessions, &self.closing].iter().filter_map(|slots| lock(slots).get(session_id?).cloned()) {
             slot.wake();
         }
         true
@@ -361,9 +363,16 @@ impl SessionManager {
 
     /// Cancels what still runs on the session, ends it, and frees its device.
     pub fn close_session(&self, session_id: &str, ticket: &Ticket) -> Outcome<()> {
-        let slot = lock(&self.sessions).remove(session_id).ok_or_else(|| not_open(session_id))?;
+        let slot = {
+            let mut sessions = lock(&self.sessions);
+            let slot = sessions.remove(session_id).ok_or_else(|| not_open(session_id))?;
+            lock(&self.closing).insert(session_id.to_owned(), slot.clone());
+            slot
+        };
         self.cancel_calls_on(session_id, Some(ticket.call.token()));
-        let mut lease = slot.close(&ticket.call)?;
+        let lease = slot.close(&ticket.call);
+        lock(&self.closing).remove(session_id);
+        let mut lease = lease?;
         // A session that crashed is already gone.
         let Some(session) = lease.session.as_mut() else { return Ok(()) };
         guarded(&ticket.call, || session.close(&ticket.call)).unwrap_or_else(Err)

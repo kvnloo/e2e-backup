@@ -3,7 +3,7 @@
 //! A request is a big-endian `u32` length and that much JSON, which names an `op` and carries the session's `token`. A
 //! reply is `u32 json length, u32 blob length, u8 ok, u32 microseconds`, the JSON, and the blob: a screenshot's own bytes.
 //! A client first sends `hello` with a nonce and no token, and the runner answers its HMAC under the token, so a program
-//! that took the runner's port learns nothing.
+//! that took a dead runner's port is not sent the token. It is no defence against one that relays to the live runner.
 //! Over HTTP, one request frame is the body of a `POST /rpc`, and one reply frame the body of its answer.
 
 use crate::types::{DriverErrorCode, DriverFailure, Outcome};

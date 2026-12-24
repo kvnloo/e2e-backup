@@ -14,7 +14,7 @@ async function slot(set: DeviceProviderStorage['set'], get: DeviceProviderStorag
   const clear = vi.fn(async () => {});
   const device = {
     name: 'receipt-test',
-    acquire: async () => ({ id: 'leased', transport: { kind: 'ios-xctest' as const, host: '127.0.0.1', port: 8100 } }),
+    acquire: async () => ({ id: 'leased', transport: { kind: 'ios-xctest' as const, host: '127.0.0.1', port: 8100, token: 'runner-token' } }),
     release: async () => {},
     storage: { get, set, clear },
   };

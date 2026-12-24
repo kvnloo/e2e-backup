@@ -22,7 +22,7 @@ import {
   stateCall,
 } from '../helpers/state-fixtures.ts';
 
-const farm: DeviceTransport = { kind: 'ios-xctest', host: '127.0.0.1', port: 8100 };
+const farm: DeviceTransport = { kind: 'ios-xctest', host: '127.0.0.1', port: 8100, token: 'runner-token' };
 const androidFarm: DeviceTransport = { kind: 'adb', serial: 'emulator-5554' };
 
 afterEach(() => {

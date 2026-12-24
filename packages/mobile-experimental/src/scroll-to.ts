@@ -15,7 +15,7 @@ const REST_CAP_MS = 2_000;
 
 export const EDGE_DIRECTION: Readonly<Record<ScrollEdge, ScrollDirection>> = { top: 'up', bottom: 'down', left: 'left', right: 'right' };
 
-export interface EdgeDevice {
+interface EdgeDevice {
   readonly holdMs: number;
   readonly dragLength: number;
   readonly springs: boolean;
@@ -46,6 +46,7 @@ export async function dragToEdge(device: EdgeDevice, before: string | undefined)
     const readStarted = Date.now();
     dragMs = Math.max(device.holdMs, (readStarted - dragStarted) / count);
     let after = await device.read();
+    let still = true;
     readMs = Date.now() - readStarted;
     const { frames } = device;
     const atEdge = frames?.showsEdge();
@@ -53,9 +54,9 @@ export async function dragToEdge(device: EdgeDevice, before: string | undefined)
     if (after === last ? !moreAhead || doubted : atEdge === true || (!moreAhead && bounces(last, after, device.dragLength * MOST_BOUNCE))) {
       const waitMs = Math.min(REST_CAP_MS, device.remainingMs() - readMs);
       if (frames !== undefined && waitMs > 0 && (await frames.cameToRest(waitMs))) after = await device.read();
-      else if (after !== last) after = await readStill(device, after, readMs);
+      else if (frames !== undefined || after !== last) ({ last: after, still } = await readStill(device, after, readMs));
     }
-    if (after !== undefined && after === last) {
+    if (still && after !== undefined && after === last) {
       if (doubted || frames?.showsEdge() !== false) return;
       doubted = true;
     } else {
@@ -65,16 +66,16 @@ export async function dragToEdge(device: EdgeDevice, before: string | undefined)
   }
 }
 
-async function readStill(device: EdgeDevice, first: string | undefined, readMs: number): Promise<string | undefined> {
+async function readStill(device: EdgeDevice, first: string | undefined, readMs: number): Promise<{ readonly last: string | undefined; readonly still: boolean }> {
   const until = Date.now() + BOUNCE_CAP_MS;
   let last = first;
   while (Date.now() < until && device.remainingMs() > BOUNCE_POLL_MS + readMs) {
     await device.wait(BOUNCE_POLL_MS);
     const next = await device.read();
-    if (next === last) return next;
+    if (next === last) return { last, still: true };
     last = next;
   }
-  return last;
+  return { last, still: false };
 }
 
 function bounces(before: string | undefined, after: string | undefined, furthest: number): boolean {

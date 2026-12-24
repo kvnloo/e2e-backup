@@ -145,7 +145,7 @@ function iosRole(name: string): string {
 
 const IOS_CHECKED: Readonly<Record<string, boolean>> = { '1': true, '0': false };
 const IOS_CHECKABLE: ReadonlySet<string> = new Set(['Switch', 'Toggle', 'CheckBox']);
-const IOS_FIELDS: ReadonlySet<string> = new Set(['TextField', 'SecureTextField', 'SearchField', 'TextView']);
+export const IOS_FIELDS: ReadonlySet<string> = new Set(['TextField', 'SecureTextField', 'SearchField', 'TextView']);
 
 export function parseIosSource(source: string, facts: ScreenFacts): RawSnapshot {
   const { elements, truncated } = parseXml(source);

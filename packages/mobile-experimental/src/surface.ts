@@ -71,6 +71,7 @@ import {
   aboveKeyboard,
   bindNode,
   findTapped,
+  focusAfterTap,
   readScreen,
   refind,
   sameInputPolicy,
@@ -106,7 +107,7 @@ import { DEFAULT_TRANSITION_MS, surfaceSettings, type SurfaceSettings } from './
 import { AttemptVideos, leaseRecorder, VideoRecorder } from './video.ts';
 import type { AppOpenParams, Envelope, FillParams, ForegroundAppInfo, Permission, PermissionState, Rect } from './wire.ts';
 
-/** How `installApp` puts a build on the device. */
+/** How `app.install()` puts a build on the device. */
 export interface InstallAppOptions {
   /**
    * Bundle id or package of the build. `reinstall` removes that app before
@@ -136,6 +137,8 @@ export interface AppLaunchOptions {
 type StartAppOptions = Pick<AppLaunchOptions, 'launchArguments' | 'permissions'> & { readonly relaunch?: boolean };
 
 const IOS_DIGIT_DELAY_MS = 80;
+
+const FOCUS_WAIT_MS = 2_000;
 
 const SAME_SCREEN_READ_MS = 100;
 
@@ -226,13 +229,13 @@ function tellHarness(call: () => void): void {
   }
 }
 
-export interface BoundDevice {
+interface BoundDevice {
   readonly session: string;
   readonly deviceId: string;
   readonly deviceName: string;
 }
 
-export interface SurfaceStart {
+interface SurfaceStart {
   readonly app: MobileAppDeclaration;
   readonly projectRoot: string;
   readonly resource: MobileResource;
@@ -785,7 +788,7 @@ export class NativeMobileSurface {
 
   private async install(appPath: string | undefined, options: InstallAppOptions, operation: Operation): Promise<InstalledApp> {
     const build = appPath ?? this.app.appPath;
-    if (build === undefined) throw invalidState("installApp needs a build: pass a path, or name one with the engine's app.appPath");
+    if (build === undefined) throw invalidState("app.install() needs a build: pass a path, or name one with the engine's app.appPath");
     const resolved = path.resolve(this.projectRoot, build);
     const kind = this.device?.transport?.kind;
     const mayBeRemote = (kind === 'webdriver' || kind === 'custom') && path.isAbsolute(build);
@@ -828,7 +831,7 @@ export class NativeMobileSurface {
 
   uninstallApp(app: string | undefined, operation: Operation): Promise<boolean> {
     return this.lifecycle(operation.signal, async () => {
-      const target = this.appArgument('uninstallApp', app);
+      const target = this.appArgument('app.uninstall()', app);
       const bundleId = await this.findApp(target, operation);
       const removed = bundleId !== undefined && (await this.appCommand(`uninstall ${target}`, (driver, call) => driver.uninstallApp(bundleId, call), operation));
       this.forgetApp(target);
@@ -839,7 +842,7 @@ export class NativeMobileSurface {
   }
 
   async isAppInstalled(app: string | undefined, operation: Operation): Promise<boolean> {
-    const target = this.appArgument('isAppInstalled', app);
+    const target = this.appArgument('app.isInstalled()', app);
     const apps = await this.command('list apps', (driver, call) => driver.listApps(call), operation);
     return apps.some(({ bundleId, name }) => bundleId === target || name === target);
   }
@@ -1632,15 +1635,39 @@ export class NativeMobileSurface {
       const instead = field && node.role === 'other' ? '; an unclassified element may hold text without being a field, so use fill() or clear() on it' : '';
       throw unsupported(`Backspace needs an enabled, editable field; node ${entry.id} is ${describeField(node)}${instead}`);
     }
-    if (field && node.states?.focused !== true) {
+    if (field && !(await this.keepsFocus(entry, operation, input))) {
       if (node.states?.disabled === true) {
         throw notActionable(`node ${entry.id} is ${describeField(node)}, which a tap does not focus, so the key would not reach it; nothing was sent. Wait until it is enabled (expect(locator).toBeEnabled()) before pressing`);
       }
       const aim = await reach();
       await input.send((call) => driver.tap(aim, call));
       if (operation.origin === 'agent') await this.settleScreen(input, operation.signal);
+      await this.tookFocus(entry, operation, input);
     }
     return input.send((call) => sendSoftKey(driver, sent, call));
+  }
+
+  private async keepsFocus(entry: NodeBinding, operation: EngineCall, input: InputBudget): Promise<boolean> {
+    if (entry.node.states?.focused !== true) return false;
+    return focusAfterTap(entry, (await this.fullScreen(operation, input)).index) === 'here';
+  }
+
+  private async tookFocus(entry: NodeBinding, operation: EngineCall, input: InputBudget): Promise<void> {
+    const until = Date.now() + Math.min(FOCUS_WAIT_MS, input.remainingMs() / 2);
+    for (;;) {
+      let unreadable: unknown;
+      try {
+        if (focusAfterTap(entry, (await this.readScreen(operation, input)).index) !== 'elsewhere') return;
+      } catch (cause) {
+        if (!isUnreadableScreen(cause)) throw cause;
+        unreadable = cause;
+      }
+      if (Date.now() + this.pollMs >= until) {
+        if (unreadable instanceof Error) throw unreadable;
+        throw notActionable(`node ${entry.id} did not take the focus after a tap, and another field has it, so the key was not sent`);
+      }
+      await sleep(this.pollMs, operation.signal);
+    }
   }
 
   async performAt(point: ViewportPoint, action: PointerAction, operation: EngineCall, input: InputBudget): Promise<void> {

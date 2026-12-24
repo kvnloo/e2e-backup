@@ -120,4 +120,3 @@ export function screenLink(input: string, linkBase: string | undefined): URL {
   }
   return linkTarget(joinLink(linkBase, trimmed));
 }
-

@@ -253,70 +253,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## aho-corasick 1.1.5 (Unlicense OR MIT), https://github.com/BurntSushi/aho-corasick; memchr 2.8.3 (Unlicense OR MIT), https://github.com/BurntSushi/memchr
-
-```text
-This project is dual-licensed under the Unlicense and MIT licenses.
-
-You may use this code under the terms of either license.
-```
-
-## aho-corasick 1.1.5 (Unlicense OR MIT), https://github.com/BurntSushi/aho-corasick; memchr 2.8.3 (Unlicense OR MIT), https://github.com/BurntSushi/memchr
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2015 Andrew Gallant
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-```
-
-## aho-corasick 1.1.5 (Unlicense OR MIT), https://github.com/BurntSushi/aho-corasick; memchr 2.8.3 (Unlicense OR MIT), https://github.com/BurntSushi/memchr
-
-```text
-This is free and unencumbered software released into the public domain.
-
-Anyone is free to copy, modify, publish, use, compile, sell, or
-distribute this software, either in source code form or as a compiled
-binary, for any purpose, commercial or non-commercial, and by any
-means.
-
-In jurisdictions that recognize copyright laws, the author or authors
-of this software dedicate any and all copyright interest in the
-software to the public domain. We make this dedication for the benefit
-of the public at large and to the detriment of our heirs and
-successors. We intend this dedication to be an overt act of
-relinquishment in perpetuity of all present and future rights to this
-software under copyright law.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
-OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
-ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
-OTHER DEALINGS IN THE SOFTWARE.
-
-For more information, please refer to <http://unlicense.org/>
-```
-
-## base64 0.23.1 (MIT OR Apache-2.0), https://github.com/marshallpierce/rust-base64; bitflags 2.13.2 (MIT OR Apache-2.0), https://github.com/bitflags/bitflags; cfg-if 1.0.5 (MIT OR Apache-2.0), https://github.com/rust-lang/cfg-if; equivalent 1.0.3 (Apache-2.0 OR MIT), https://github.com/indexmap-rs/equivalent; flate2 1.1.11 (MIT OR Apache-2.0), https://github.com/rust-lang/flate2-rs; hashbrown 0.17.2 (MIT OR Apache-2.0), https://github.com/rust-lang/hashbrown; indexmap 2.15.0 (Apache-2.0 OR MIT), https://github.com/indexmap-rs/indexmap; jpeg-decoder 0.3.2 (MIT OR Apache-2.0), https://github.com/image-rs/jpeg-decoder; png 0.18.1 (MIT OR Apache-2.0), https://github.com/image-rs/image-png; regex 1.13.2 (MIT OR Apache-2.0), https://github.com/rust-lang/regex; regex-automata 0.4.19 (MIT OR Apache-2.0), https://github.com/rust-lang/regex; regex-syntax 0.8.12 (MIT OR Apache-2.0), https://github.com/rust-lang/regex
+## base64 0.23.1 (MIT OR Apache-2.0), https://github.com/marshallpierce/rust-base64; bitflags 2.13.2 (MIT OR Apache-2.0), https://github.com/bitflags/bitflags; cfg-if 1.0.5 (MIT OR Apache-2.0), https://github.com/rust-lang/cfg-if; equivalent 1.0.3 (Apache-2.0 OR MIT), https://github.com/indexmap-rs/equivalent; flate2 1.1.11 (MIT OR Apache-2.0), https://github.com/rust-lang/flate2-rs; hashbrown 0.17.2 (MIT OR Apache-2.0), https://github.com/rust-lang/hashbrown; indexmap 2.15.0 (Apache-2.0 OR MIT), https://github.com/indexmap-rs/indexmap; jpeg-decoder 0.3.2 (MIT OR Apache-2.0), https://github.com/image-rs/jpeg-decoder; png 0.18.1 (MIT OR Apache-2.0), https://github.com/image-rs/image-png
 
 ```text
 Apache License
@@ -548,7 +485,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## bitflags 2.13.2 (MIT OR Apache-2.0), https://github.com/bitflags/bitflags; regex 1.13.2 (MIT OR Apache-2.0), https://github.com/rust-lang/regex; regex-automata 0.4.19 (MIT OR Apache-2.0), https://github.com/rust-lang/regex; regex-syntax 0.8.12 (MIT OR Apache-2.0), https://github.com/rust-lang/regex
+## bitflags 2.13.2 (MIT OR Apache-2.0), https://github.com/bitflags/bitflags
 
 ```text
 Copyright (c) 2014 The Rust Project Developers
@@ -2528,6 +2465,69 @@ NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE US
 THIS SOFTWARE.
 ```
 
+## memchr 2.8.3 (Unlicense OR MIT), https://github.com/BurntSushi/memchr
+
+```text
+This project is dual-licensed under the Unlicense and MIT licenses.
+
+You may use this code under the terms of either license.
+```
+
+## memchr 2.8.3 (Unlicense OR MIT), https://github.com/BurntSushi/memchr
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2015 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+## memchr 2.8.3 (Unlicense OR MIT), https://github.com/BurntSushi/memchr
+
+```text
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or
+distribute this software, either in source code form or as a compiled
+binary, for any purpose, commercial or non-commercial, and by any
+means.
+
+In jurisdictions that recognize copyright laws, the author or authors
+of this software dedicate any and all copyright interest in the
+software to the public domain. We make this dedication for the benefit
+of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of
+relinquishment in perpetuity of all present and future rights to this
+software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <http://unlicense.org/>
+```
+
 ## miniz_oxide 0.8.9 (MIT OR Zlib OR Apache-2.0), https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide; miniz_oxide 0.9.1 (MIT OR Zlib OR Apache-2.0), https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 
 ```text
@@ -3599,7 +3599,7 @@ SOFTWARE.
 ## zlib-rs 0.6.9 (Zlib), https://github.com/trifectatechfoundation/zlib-rs
 
 ```text
-(C) 2024 Trifecta Tech Foundation 
+(C) 2024 Trifecta Tech Foundation
 
 This software is provided 'as-is', without any express or implied
 warranty. In no event will the authors be held liable for any damages

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { nativeDriver, type DriverCall, type NativeMobileDriver } from '../../src/driver.ts';
+import { loadNativeDriver, nativeDriver, type NativeMobileDriver } from '../../src/addon.ts';
+import type { DriverCall } from '../../src/driver.ts';
 import { buildEngine, mobileRuntime } from '../../src/engine.ts';
 import type { MobileOptions } from '../../src/options.ts';
 import type { MobileHandle } from '../../src/handle.ts';
@@ -108,6 +109,19 @@ it('cancels the native request an aborted call started, on its own session, and 
   expect(fake.calls).toHaveLength(before);
 });
 
+it('cancels an aborted close on the session it closes', async () => {
+  const fake = addon();
+  const session = await nativeDriver(() => fake.native).openSession({ platform: 'ios', deviceId: 'A' }, call(new AbortController().signal));
+  if (!session.ok) throw new Error(session.error.message);
+  const started = fake.hang('closeSession');
+  const controller = new AbortController();
+  const closing = session.value.close(call(controller.signal));
+  await started;
+  controller.abort();
+  expect(await closing).toEqual({ ok: false, error: CANCELLED });
+  expect(fake.cancelled).toEqual([['native-1', (fake.calls.at(-1)!.args.at(-1) as { requestId: string }).requestId]]);
+});
+
 it('closes a session that opens after its call was cancelled', async () => {
   const fake = addon();
   const controller = new AbortController();
@@ -144,4 +158,19 @@ it('cancels a hardware button press still pending when the input budget runs out
   void fake.hang('pressButton');
   await expect(contextOn(handle, stepFactory(new AbortController().signal, 100)).pressButton('power')).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
   expect(fake.cancelled).toHaveLength(1);
+});
+
+it.each([
+  ['linux', 'arm64'],
+  ['win32', 'arm64'],
+] as const)('reports %s on %s as unsupported: no driver is built for it', (platform, arch) => {
+  const real = { platform: Object.getOwnPropertyDescriptor(process, 'platform')!, arch: Object.getOwnPropertyDescriptor(process, 'arch')! };
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+  Object.defineProperty(process, 'arch', { value: arch, configurable: true });
+  try {
+    expect(() => loadNativeDriver()).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining(`no native driver for ${platform} on ${arch}`) }));
+  } finally {
+    Object.defineProperty(process, 'platform', real.platform);
+    Object.defineProperty(process, 'arch', real.arch);
+  }
 });

@@ -1,11 +1,4 @@
-import { randomUUID } from 'node:crypto';
-import { createRequire } from 'node:module';
-import path from 'node:path';
-import { EngineError } from '@e2e-dev/core/engine';
-import type * as native from './native.ts';
-import type { DeviceInfo, DeviceList, DeviceSessionConfig, DoctorReport, DriverErrorCode, DriverFailure, Envelope, Platform, SessionInfo } from './wire.ts';
-
-export type NativeMobileDriver = typeof native;
+import type { AlertAction, AppInstallParams, AppOpenParams, Appearance, BiometricParams, CoordinateUnit, DeviceInfo, DeviceList, DeviceSessionConfig, DoctorReport, DragParams, DriverErrorCode, DriverFailure, EnrollBiometricParams, Envelope, FillParams, FoldPose, ForegroundAppInfo, HardwareButton, ImageFormat, InstalledAppInfo, LocaleChange, LocationParams, LongPressParams, MultiTapParams, Orientation, PermissionParams, Platform, Point, PressKeyParams, RawSnapshot, RemoteKey, ScreenshotParams, SettleParams, SettleResult, SnapshotParams, SwipeParams, TapParams, TypeParams, VideoStartParams, VideoStopResult } from './wire.ts';
 
 /** What every driver call carries: when to give up, and the signal that stops it. */
 export interface DriverCall {
@@ -15,70 +8,174 @@ export interface DriverCall {
   readonly signal: AbortSignal;
 }
 
-const OPERATIONS = [
-  'openApp',
-  'closeApp',
-  'installApp',
-  'uninstallApp',
-  'listApps',
-  'clearAppData',
-  'foregroundApp',
-  'snapshot',
-  'screenshot',
-  'settle',
-  'tap',
-  'multiTap',
-  'longPress',
-  'hover',
-  'swipe',
-  'drag',
-  'fill',
-  'typeText',
-  'pressKey',
-  'dismissKeyboard',
-  'back',
-  'home',
-  'pressButton',
-  'pressRemote',
-  'alert',
-  'shake',
-  'lock',
-  'unlock',
-  'isLocked',
-  'setPermission',
-  'setLocation',
-  'clearLocation',
-  'setAppearance',
-  'setLocale',
-  'setOrientation',
-  'setWifi',
-  'setAirplaneMode',
-  'fold',
-  'biometric',
-  'enrollBiometric',
-  'clearKeychain',
-  'readClipboard',
-  'writeClipboard',
-  'startVideo',
-  'stopVideo',
-] as const satisfies readonly (keyof NativeMobileDriver)[];
-
-export type DriverOperation = (typeof OPERATIONS)[number];
-
-type OnSession<Operation> = Operation extends (sessionId: string, ...rest: [...infer Params, native.CallOptions]) => infer Answer
-  ? (...rest: [...Params, call: DriverCall]) => Answer
-  : never;
+/** A picture of the screen. */
+export interface ScreenshotImage {
+  /** The encoded file. */
+  readonly data: Buffer;
+  /** Pixels, as `height` is. */
+  readonly width: number;
+  readonly height: number;
+  /** Pixels per unit of the session. */
+  readonly scale: number;
+  readonly format: ImageFormat;
+}
 
 /**
- * Every operation on an open device, as the native driver has it. A call
- * never rejects: it answers `{ ok: true, value }`, or `{ ok: false, error }`,
- * where `error.delivered` says that input may have reached the device. The
- * engine never sends such a call again.
+ * Every operation on an open device. A call never rejects: it answers
+ * `{ ok: true, value }`, or `{ ok: false, error }`, where `error.delivered`
+ * says that input may have reached the device. The engine never sends such a
+ * call again.
  */
-export type MobileDriverOperations = { readonly [Name in DriverOperation]: OnSession<NativeMobileDriver[Name]> };
+export interface MobileDriverOperations {
+  /** Opens an app, or a link in one, and answers what is in front then. */
+  openApp(params: AppOpenParams, call: DriverCall): Promise<Envelope<ForegroundAppInfo>>;
+  /** Ends the app if it runs. */
+  closeApp(bundleId: string, call: DriverCall): Promise<Envelope<null>>;
+  /** Installs a build, over the one that is there unless `reinstall` is set. */
+  installApp(params: AppInstallParams, call: DriverCall): Promise<Envelope<InstalledAppInfo>>;
+  /** Removes an app and its data. False when it was not installed. */
+  uninstallApp(bundleId: string, call: DriverCall): Promise<Envelope<boolean>>;
+  /** The installed apps. */
+  listApps(call: DriverCall): Promise<Envelope<InstalledAppInfo[]>>;
+  /** Clears the app's data, and leaves it installed and closed. */
+  clearAppData(bundleId: string, call: DriverCall): Promise<Envelope<null>>;
+  /** The app in front; `null` on the home screen, except on Android while an app the session opened is not closed: then it is the launcher. */
+  foregroundApp(call: DriverCall): Promise<Envelope<ForegroundAppInfo | null>>;
+  /** Reads the accessibility tree. */
+  snapshot(params: SnapshotParams, call: DriverCall): Promise<Envelope<RawSnapshot>>;
+  /** Captures the screen. */
+  screenshot(params: ScreenshotParams, call: DriverCall): Promise<Envelope<ScreenshotImage>>;
+  /** Waits for the screen to hold still. */
+  settle(params: SettleParams, call: DriverCall): Promise<Envelope<SettleResult>>;
+  /** Taps once. */
+  tap(params: TapParams, call: DriverCall): Promise<Envelope<null>>;
+  /** Taps several times in a row on one spot. */
+  multiTap(params: MultiTapParams, call: DriverCall): Promise<Envelope<null>>;
+  /** Presses and holds. */
+  longPress(params: LongPressParams, call: DriverCall): Promise<Envelope<null>>;
+  /** Moves the pointer over a point without a press. */
+  hover(point: Point, call: DriverCall): Promise<Envelope<null>>;
+  /** Moves a finger from one point to another. */
+  swipe(params: SwipeParams, call: DriverCall): Promise<Envelope<null>>;
+  /** Picks an element up, carries it, and drops it. */
+  drag(params: DragParams, call: DriverCall): Promise<Envelope<null>>;
+  /** Replaces what a field holds. */
+  fill(params: FillParams, call: DriverCall): Promise<Envelope<null>>;
+  /** Types into whatever has the focus. */
+  typeText(params: TypeParams, call: DriverCall): Promise<Envelope<null>>;
+  /** Presses a key that has a name of its own. */
+  pressKey(params: PressKeyParams, call: DriverCall): Promise<Envelope<null>>;
+  /** Hides the software keyboard. */
+  dismissKeyboard(call: DriverCall): Promise<Envelope<null>>;
+  /** Goes back one screen. */
+  back(call: DriverCall): Promise<Envelope<null>>;
+  /** Goes to the home screen. */
+  home(call: DriverCall): Promise<Envelope<null>>;
+  /** Presses a button on the side of the device. */
+  pressButton(button: HardwareButton, call: DriverCall): Promise<Envelope<null>>;
+  /** Presses a button of a TV remote. */
+  pressRemote(key: RemoteKey, call: DriverCall): Promise<Envelope<null>>;
+  /** Answers the system alert that is up. */
+  alert(action: AlertAction, call: DriverCall): Promise<Envelope<null>>;
+  /** Shakes the device. */
+  shake(call: DriverCall): Promise<Envelope<null>>;
+  /** Locks the screen. */
+  lock(call: DriverCall): Promise<Envelope<null>>;
+  /** Unlocks the screen. */
+  unlock(call: DriverCall): Promise<Envelope<null>>;
+  /** Whether the screen is locked. */
+  isLocked(call: DriverCall): Promise<Envelope<boolean>>;
+  /** Grants, denies, or resets a permission of an app. */
+  setPermission(params: PermissionParams, call: DriverCall): Promise<Envelope<null>>;
+  /** Puts the device at a place. */
+  setLocation(params: LocationParams, call: DriverCall): Promise<Envelope<null>>;
+  /** Ends what `setLocation` set. */
+  clearLocation(call: DriverCall): Promise<Envelope<null>>;
+  /** Turns dark mode on or off. */
+  setAppearance(appearance: Appearance, call: DriverCall): Promise<Envelope<null>>;
+  /** Sets the language and region from a BCP 47 tag, or removes the setting with `null`, and answers what it replaced. */
+  setLocale(locale: string | null, call: DriverCall): Promise<Envelope<LocaleChange>>;
+  /** Turns the interface. */
+  setOrientation(orientation: Orientation, call: DriverCall): Promise<Envelope<null>>;
+  /** Turns Wi-Fi on or off. */
+  setWifi(enabled: boolean, call: DriverCall): Promise<Envelope<null>>;
+  /** Turns airplane mode on or off. */
+  setAirplaneMode(enabled: boolean, call: DriverCall): Promise<Envelope<null>>;
+  /** Folds or unfolds the device. */
+  fold(pose: FoldPose, call: DriverCall): Promise<Envelope<null>>;
+  /** Answers the biometric prompt that is up. */
+  biometric(params: BiometricParams, call: DriverCall): Promise<Envelope<null>>;
+  /** Enrolls a face or a finger, or removes it. */
+  enrollBiometric(params: EnrollBiometricParams, call: DriverCall): Promise<Envelope<null>>;
+  /** Empties the keychain. */
+  clearKeychain(call: DriverCall): Promise<Envelope<null>>;
+  /** The text on the clipboard; empty when it holds none. */
+  readClipboard(call: DriverCall): Promise<Envelope<string>>;
+  /** Puts text on the clipboard. */
+  writeClipboard(text: string, call: DriverCall): Promise<Envelope<null>>;
+  /** Starts recording the screen, and resolves once frames are written. */
+  startVideo(params: VideoStartParams, call: DriverCall): Promise<Envelope<null>>;
+  /** Ends the recording, and resolves once its file is complete. */
+  stopVideo(call: DriverCall): Promise<Envelope<VideoStopResult>>;
+}
+
+export type DriverOperation = keyof MobileDriverOperations;
+
+export const OPERATIONS = Object.keys({
+  openApp: true,
+  closeApp: true,
+  installApp: true,
+  uninstallApp: true,
+  listApps: true,
+  clearAppData: true,
+  foregroundApp: true,
+  snapshot: true,
+  screenshot: true,
+  settle: true,
+  tap: true,
+  multiTap: true,
+  longPress: true,
+  hover: true,
+  swipe: true,
+  drag: true,
+  fill: true,
+  typeText: true,
+  pressKey: true,
+  dismissKeyboard: true,
+  back: true,
+  home: true,
+  pressButton: true,
+  pressRemote: true,
+  alert: true,
+  shake: true,
+  lock: true,
+  unlock: true,
+  isLocked: true,
+  setPermission: true,
+  setLocation: true,
+  clearLocation: true,
+  setAppearance: true,
+  setLocale: true,
+  setOrientation: true,
+  setWifi: true,
+  setAirplaneMode: true,
+  fold: true,
+  biometric: true,
+  enrollBiometric: true,
+  clearKeychain: true,
+  readClipboard: true,
+  writeClipboard: true,
+  startVideo: true,
+  stopVideo: true,
+} satisfies Record<DriverOperation, true>) as readonly DriverOperation[];
 
 /** The device an adapter drives, and the unit it measures in. */
-export interface DriverSessionInfo extends Pick<SessionInfo, 'sessionId' | 'unit' | 'scale'> {
+export interface DriverSessionInfo {
+  readonly sessionId: string;
+  /** What points and frames are measured in. */
+  readonly unit: CoordinateUnit;
+  /** Pixels per unit. */
+  readonly scale: number;
   readonly device: Omit<DeviceInfo, 'backend'>;
 }
 
@@ -93,6 +190,7 @@ export interface MobileDriverAdapter extends Partial<Omit<MobileDriverOperations
   close(call: DriverCall): Promise<Envelope<null>>;
 }
 
+/** An open device with every operation: one its adapter leaves out answers `UNSUPPORTED_CAPABILITY`. */
 export type OpenMobileDriver = MobileDriverOperations & Pick<MobileDriverAdapter, 'session' | 'close'>;
 
 export interface MobileDriver {
@@ -102,83 +200,8 @@ export interface MobileDriver {
   openSession(config: DeviceSessionConfig, call: DriverCall): Promise<Envelope<MobileDriverAdapter>>;
 }
 
-const NATIVE_PLATFORMS: Readonly<Record<string, string>> = {
-  'darwin-arm64': 'darwin-arm64',
-  'darwin-x64': 'darwin-x64',
-  'linux-x64': 'linux-x64-gnu',
-  'win32-x64': 'win32-x64',
-};
-
-const ownRequire = createRequire(import.meta.url);
-
-export function loadNativeDriver(): NativeMobileDriver {
-  const platform = NATIVE_PLATFORMS[`${process.platform}-${process.arch}`];
-  if (platform === undefined) {
-    throw new EngineError('UNSUPPORTED_CAPABILITY', `@e2e-dev/mobile-experimental has no native driver for ${process.platform} on ${process.arch}`, { retryable: false });
-  }
-  const packageName = `@e2e-dev/mobile-experimental-${platform}`;
-  const failures: string[] = [];
-  for (const specifier of [path.join(import.meta.dirname, '..', `mobile-experimental.${platform}.node`), packageName]) {
-    try {
-      return ownRequire(specifier) as NativeMobileDriver;
-    } catch (cause) {
-      failures.push(`${specifier}: ${(cause as Error).message.split('\n')[0] ?? ''}`);
-    }
-  }
-  throw new EngineError('ENGINE_FAILURE', `the mobile engine's native driver could not be loaded; install ${packageName} beside @e2e-dev/mobile-experimental (${failures.join('; ')})`, { retryable: false });
-}
-
-const MAX_TIMEOUT_MS = 2 ** 31 - 1;
-
-function wireTimeout(timeoutMs: number): number {
-  return Math.min(MAX_TIMEOUT_MS, Math.max(1, Math.ceil(timeoutMs)));
-}
-
 export function refused(code: DriverErrorCode, message: string): { readonly ok: false; readonly error: DriverFailure } {
   return { ok: false, error: { code, message, delivered: false, retryable: false } };
-}
-
-const CLOSE_LATE_SESSION_MS = 10_000;
-
-export function nativeDriver(load: () => NativeMobileDriver = loadNativeDriver): MobileDriver {
-  let loaded: NativeMobileDriver | undefined;
-  const addon = (): NativeMobileDriver => (loaded ??= load());
-
-  async function cancellable<T>(sessionId: string | null, { signal, timeoutMs }: DriverCall, start: (options: native.CallOptions) => Promise<Envelope<T>>): Promise<Envelope<T>> {
-    if (signal.aborted) return refused('CANCELLED', 'the call was cancelled before it was sent');
-    const requestId = randomUUID();
-    const cancel = (): void => {
-      addon().cancel(sessionId, requestId);
-    };
-    signal.addEventListener('abort', cancel, { once: true });
-    try {
-      return await start({ requestId, timeoutMs: wireTimeout(timeoutMs) });
-    } finally {
-      signal.removeEventListener('abort', cancel);
-    }
-  }
-
-  function adapter(session: SessionInfo): MobileDriverAdapter {
-    const { sessionId } = session;
-    const operations: Record<string, unknown> = Object.fromEntries(OPERATIONS.map((name) => {
-      const operation = addon()[name] as (sessionId: string, ...rest: unknown[]) => Promise<Envelope<unknown>>;
-      return [name, (...rest: unknown[]) => cancellable(sessionId, rest.at(-1) as DriverCall, (options) => operation(sessionId, ...rest.slice(0, -1), options))];
-    }));
-    return { ...(operations as MobileDriverOperations), session, close: (call) => cancellable(null, call, (options) => addon().closeSession(sessionId, options)) };
-  }
-
-  return {
-    listDevices: (platform, call) => cancellable(null, call, (options) => addon().listDevices(platform, options)),
-    bootDevice: (platform, deviceId, call) => cancellable(null, call, (options) => addon().bootDevice(platform, deviceId, options)),
-    doctor: (platform, deviceId, call) => cancellable(null, call, (options) => addon().doctor(platform, deviceId, options)),
-    openSession: async (config, call) => {
-      const opened = await cancellable(null, call, (options) => addon().openSession(config, options));
-      if (!opened.ok) return opened;
-      if (!call.signal.aborted) return { ok: true, value: adapter(opened.value) };
-      await addon().closeSession(opened.value.sessionId, { timeoutMs: CLOSE_LATE_SESSION_MS });
-      return refused('CANCELLED', 'the call was cancelled while the session opened');
-    },
-  };
 }
 
 export function isDriverAdapter(value: unknown): value is MobileDriverAdapter {
@@ -188,7 +211,7 @@ export function isDriverAdapter(value: unknown): value is MobileDriverAdapter {
 }
 
 export function withEveryOperation(adapter: MobileDriverAdapter): OpenMobileDriver {
-  const operations: Record<string, unknown> = Object.fromEntries(OPERATIONS.map((name) => {
+  const operations: Partial<Record<DriverOperation, unknown>> = Object.fromEntries(OPERATIONS.map((name) => {
     const operation = adapter[name] as ((...args: unknown[]) => unknown) | undefined;
     return [name, operation?.bind(adapter) ?? (async () => refused('UNSUPPORTED_CAPABILITY', `this device does not support ${name}`))];
   }));

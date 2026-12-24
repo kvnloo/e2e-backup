@@ -16,7 +16,7 @@ export interface JsonObject {
  * - `adb`: an Android device an ADB server lists as `serial`. The server is
  *   the local one unless `adbHost` and `adbPort` name another.
  * - `ios-xctest`: an e2e XCTest runner that already runs on the device, with
- *   the secret it was started with.
+ *   the secret it was started with as `token`: visible ASCII, no spaces.
  * - `webdriver`: a W3C WebDriver session an Appium server has open.
  *   `createWebDriverSession` from `@e2e-dev/mobile-experimental/webdriver` makes one.
  * - `custom`: anything else. The provider's own `connect()` turns `data` into
@@ -27,7 +27,7 @@ export interface JsonObject {
  */
 export type DeviceTransport =
   | { readonly kind: 'adb'; readonly serial: string; readonly adbHost?: string; readonly adbPort?: number }
-  | { readonly kind: 'ios-xctest'; readonly host: string; readonly port: number; readonly token?: string; readonly udid?: string; readonly http?: boolean }
+  | { readonly kind: 'ios-xctest'; readonly host: string; readonly port: number; readonly token: string; readonly udid?: string; readonly http?: boolean }
   | { readonly kind: 'webdriver'; readonly url: string; readonly sessionId: string; readonly headers?: Readonly<Record<string, string>>; readonly platform: MobilePlatform }
   | { readonly kind: 'custom'; readonly platform: MobilePlatform; readonly data: JsonObject };
 
@@ -91,8 +91,12 @@ export function reservationId(platform: MobilePlatform, id: string): string {
   return platform === 'ios' && UDID.test(id) ? id.toUpperCase() : id;
 }
 
+export function isEmulatorSerial(id: string): boolean {
+  return EMULATOR_SERIAL.test(id);
+}
+
 export function readsAsDeviceId(device: string): boolean {
-  return UDID.test(device) || EMULATOR_SERIAL.test(device);
+  return UDID.test(device) || isEmulatorSerial(device);
 }
 
 export function pinnedApp(app: Pick<MobileAppDeclaration, 'bundleId'>, installedApp: string | undefined): string | undefined {
@@ -135,6 +139,18 @@ function text(value: unknown, name: string): string {
   if (value.length > MAX_TEXT) return reject(`${name} is longer than ${MAX_TEXT} characters`);
   if (CONTROL_CHARACTERS.test(value)) return reject(`${name} has a control character`);
   return value;
+}
+
+const ASCII_GRAPHIC = /^[\x21-\x7E]+$/;
+
+function runnerToken(value: unknown): string {
+  const token = text(value, 'transport.token');
+  return ASCII_GRAPHIC.test(token) ? token : reject('transport.token must be visible ASCII characters without spaces');
+}
+
+function sessionIdOf(value: unknown): string {
+  const id = text(value, 'transport.sessionId');
+  return /^\.{1,2}$/.test(id) ? reject('transport.sessionId is not a session id') : id;
 }
 
 function optional<T>(value: unknown, read: (value: unknown) => T): T | undefined {
@@ -231,7 +247,7 @@ export function deviceTransport(value: unknown, platform: MobilePlatform): Devic
         kind: 'ios-xctest' as const,
         host: loopbackHost(fields['host'], 'transport.host'),
         port: portOf(fields['port'], 'transport.port'),
-        token: optional(fields['token'], (token) => text(token, 'transport.token')),
+        token: runnerToken(fields['token']),
         udid: optional(fields['udid'], (udid) => text(udid, 'transport.udid')),
         http,
       });
@@ -241,7 +257,7 @@ export function deviceTransport(value: unknown, platform: MobilePlatform): Devic
       return obj({
         kind: 'webdriver' as const,
         url: serverUrl(fields['url']),
-        sessionId: text(fields['sessionId'], 'transport.sessionId'),
+        sessionId: sessionIdOf(fields['sessionId']),
         headers: optional(fields['headers'], requestHeaders),
         platform: onPlatform(fields['platform'], platform),
       });
@@ -281,7 +297,7 @@ function secretsOf(transport: DeviceTransport): string[] {
     case 'adb':
       return [];
     case 'ios-xctest':
-      return transport.token === undefined ? [] : [transport.token];
+      return [transport.token];
     case 'webdriver': {
       const url = new URL(transport.url);
       const headers = Object.values(transport.headers ?? {}).flatMap((header) => [header, ...header.split(' ')]);
@@ -292,8 +308,24 @@ function secretsOf(transport: DeviceTransport): string[] {
   }
 }
 
-export function withoutSecrets(message: string, transport: DeviceTransport): string {
-  return secretsOf(transport)
+const SECRET_NAME = /access.?key|api.?key|token|secret|passw|passcode|credential|auth/i;
+
+function urlSecrets(value: string): string[] {
+  if (!URL.canParse(value)) return [];
+  const { username, password, search, searchParams } = new URL(value);
+  if (password === '' && search === '') return [];
+  return [value, `${username}:${password}`, password, decodeURIComponent(password), search, ...searchParams.values()];
+}
+
+export function namedSecrets(data: JsonValue, secret = false): string[] {
+  if (typeof data === 'string') return secret ? [data, encodeURIComponent(data)] : urlSecrets(data);
+  if (typeof data === 'number') return secret ? [String(data)] : [];
+  if (typeof data !== 'object' || data === null) return [];
+  return Object.entries(data).flatMap(([name, value]) => namedSecrets(value, secret || SECRET_NAME.test(name)));
+}
+
+export function withoutSecrets(message: string, transport: DeviceTransport, others: readonly string[] = []): string {
+  return [...secretsOf(transport), ...others]
     .filter((secret) => secret.length >= MIN_SECRET_LENGTH)
     .toSorted((a, b) => b.length - a.length)
     .reduce((shown, secret) => shown.replaceAll(secret, '[redacted]'), message);

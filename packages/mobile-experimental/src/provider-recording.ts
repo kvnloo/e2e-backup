@@ -38,7 +38,7 @@ export interface ProviderRecording {
   stop(context: ProviderRecordingStopContext): Promise<ProviderRecordingResult>;
 }
 
-export interface ProviderRecordingTarget {
+interface ProviderRecordingTarget {
   readonly dir: string;
   readonly provider: string;
   readonly leaseId: string;

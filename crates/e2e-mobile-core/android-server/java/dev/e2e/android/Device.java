@@ -121,14 +121,15 @@ final class Device {
     return (Configuration) Class.forName("android.app.IActivityManager").getMethod("getConfiguration").invoke(activityManager());
   }
 
+  /** Every language of the device, in order and between commas, as `setLocale` takes them. */
   String locale() throws ReflectiveOperationException {
     LocaleList locales = configuration().getLocales();
-    return locales.isEmpty() ? null : locales.get(0).toLanguageTag();
+    return locales.isEmpty() ? null : locales.toLanguageTags();
   }
 
-  void setLocale(String tag) throws ReflectiveOperationException {
+  void setLocale(String tags) throws ReflectiveOperationException {
     Configuration configuration = configuration();
-    configuration.setLocales(LocaleList.forLanguageTags(tag));
+    configuration.setLocales(LocaleList.forLanguageTags(tags));
     Configuration.class.getField("userSetLocale").setBoolean(configuration, true);
     Class<?> manager = Class.forName("android.app.IActivityManager");
     try {

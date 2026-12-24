@@ -10,8 +10,7 @@ export type { MobileEngine, MobileExtension, MobileLaunchOptions } from './engin
 export { mobile as default } from './engine.ts';
 export type { DevicePermission, LaunchPermissions, MobileAppOptions, MobileOptions, MobilePlatform } from './options.ts';
 export type { DeviceTransport, JsonObject, JsonValue, WebDriverTransport } from './bindings.ts';
-export type { DriverCall, DriverOperation, DriverSessionInfo, MobileDriverAdapter, MobileDriverOperations } from './driver.ts';
-export type { BiometricSensor, DriverErrorCode, DriverFailure, Envelope, FoldPose, HardwareButton, PermissionState, RawNode, RawSnapshot, RemoteKey } from './wire.ts';
+export type * from './driver-types.ts';
 export type { DeviceConnectContext, DeviceLease, DeviceProvider, DeviceProviderStorage, DeviceReleaseContext, DeviceRequest, DeviceStorageContext } from './provider.ts';
 export type { ProviderRecordContext, ProviderRecording, ProviderRecordingResult, ProviderRecordingStopContext } from './provider-recording.ts';
 export type { InstallAppOptions, InstalledApp } from './surface.ts';

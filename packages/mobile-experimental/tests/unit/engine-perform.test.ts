@@ -108,6 +108,37 @@ describe('perform', () => {
     ]);
   });
 
+  it.each([
+    ['one that was never focused', false],
+    ['one an earlier read showed focused', true],
+  ])('sends no Backspace to %s when a tap leaves the focus on another field', async (_name, wasFocused) => {
+    autoAdvanceTimers();
+    let focused = wasFocused ? 'Code' : 'Search';
+    const h = harness();
+    h.fake.respond('snapshot', () => ({
+      nodes: [
+        { depth: 0, role: 'Application' },
+        ...['Search', 'Code'].map((label, at) => ({ depth: 1, role: 'TextField', label, value: 'abc', focused: label === focused, rect: { x: 0, y: 100 + at * 60, width: 390, height: 44 } })),
+      ],
+    }));
+    await openHandle(h);
+    const code = await observed(h, 'Code');
+    focused = 'Search';
+    await sleep(1_000);
+    const before = h.fake.calls.length;
+    await expect(h.handle.perform!(code.ref, { kind: 'press', key: 'Backspace' }, operation())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringContaining('another field has it, so the key was not sent'),
+    });
+    expect(h.fake.sent(before)).toEqual([['tap', 'Code']]);
+
+    h.fake.respond('tap', () => {
+      focused = 'Code';
+    });
+    await h.handle.perform!(code.ref, { kind: 'press', key: 'Backspace' }, operation());
+    expect(h.fake.sent(before).slice(1)).toEqual([['tap', 'Code'], ['pressKey', { key: 'Backspace' }]]);
+  });
+
   it('refuses Backspace on a control that is not a text field, so it cannot delete from the field that kept focus', async () => {
     const h = harness();
     h.fake.respond('snapshot', () => ({
@@ -164,7 +195,7 @@ describe('perform', () => {
     const find = await observed(h, 'Find');
     const before = h.fake.calls.length;
     await h.handle.perform!(find.ref, { kind: 'press', key: 'Backspace' }, operation());
-    expect(h.fake.steps(before)).toEqual(['tap', 'pressKey']);
+    expect(h.fake.steps(before)).toEqual(['tap', 'snapshot', 'pressKey']);
   });
 
   it.each([
@@ -183,7 +214,7 @@ describe('perform', () => {
     const account = await observed(h, 'Account');
     let before = h.fake.calls.length;
     await h.handle.perform!(account.ref, { kind: 'press', key: 'Enter' }, operation());
-    expect(h.fake.steps(before)).toEqual(['tap', 'pressKey']);
+    expect(h.fake.steps(before)).toEqual(['tap', 'snapshot', 'pressKey']);
     before = h.fake.calls.length;
     await expect(h.handle.perform!(account.ref, { kind: 'press', key: 'Backspace' }, operation())).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
@@ -259,7 +290,7 @@ describe('perform', () => {
     const code = await observed(h, 'Code');
     const before = h.fake.calls.length;
     await h.handle.perform!(code.ref, { kind: 'press', key: 'Enter' }, operation());
-    expect(h.fake.steps(before)).toEqual(['tap', 'pressKey']);
+    expect(h.fake.steps(before)).toEqual(['tap', 'snapshot', 'pressKey']);
   });
 
   it('sends Enter to a disabled field that already holds focus, as before', async () => {

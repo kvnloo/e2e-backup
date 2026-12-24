@@ -2484,7 +2484,7 @@ describe('a covered target', () => {
 
     await h.handle.perform!(search.ref, { kind: 'press', key: 'a' }, test());
 
-    expect(h.fake.steps().slice(-2)).toEqual(['tap', 'typeText']);
+    expect(h.fake.steps().slice(-3)).toEqual(['tap', 'snapshot', 'typeText']);
   });
 
   it('does not press a key into an editable combobox that became a picker while it was covered, when the locator resolves it again', async () => {

@@ -217,7 +217,7 @@ describe('lifecycle', () => {
       message: expect.stringContaining('another context needs another ios device'),
     });
 
-    const transport = { kind: 'ios-xctest', host: '127.0.0.1', port: 8100, udid: 'sim-0' } as const;
+    const transport = { kind: 'ios-xctest', host: '127.0.0.1', port: 8100, token: 'runner-token', udid: 'sim-0' } as const;
     const leased = harness({ device: { name: 'toy-cloud', acquire: async () => ({ id: 'lease-0', transport }), release: async () => undefined } });
     await leased.start({
       resource: { binding: { leaseId: 'lease-0', transport }, session: 'e2e-lease-0', runId: 'run-1', targetName: 'ios' },
@@ -341,7 +341,7 @@ describe('lifecycle', () => {
   });
 
   it('lets a replacement worker open the leased device again, since a worker closes its own driver alone', async () => {
-    const transport = { kind: 'ios-xctest', host: '127.0.0.1', port: 8100, udid: 'sim-0' } as const;
+    const transport = { kind: 'ios-xctest', host: '127.0.0.1', port: 8100, token: 'runner-token', udid: 'sim-0' } as const;
     const release = vi.fn(async () => undefined);
     const h = harness({ device: { name: 'toy-cloud', acquire: async () => ({ id: 'lease-0', transport }), release } });
     const resource = { binding: { leaseId: 'lease-0', transport }, session: 'e2e-lease-0', runId: 'run-1', targetName: 'ios' };
@@ -408,6 +408,29 @@ describe('lifecycle', () => {
       expect.objectContaining({ code: 'INVALID_CONFIG', message: 'mobile: `coordinates` is Android only; iOS always uses points, so leave it out' }),
     );
     expect(() => harness({ platform: 'android', coordinates: 'px' })).not.toThrow();
+  });
+
+  it.each([
+    ['signingTeam', 'A1B2C3D4E5', '', 'a non-empty string'],
+    ['bundlePrefix', 'com.example.e2e', 7, 'a non-empty string'],
+    ['allowProvisioningUpdates', true, 'yes', 'true or false'],
+  ])('takes %s on iOS only', (name, value, wrong, expected) => {
+    expect(() => harness({ platform: 'android', [name]: value })).toThrowError(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining(`mobile: \`${name}\` is iOS only`) }),
+    );
+    expect(() => harness({ platform: 'ios', [name]: wrong })).toThrowError(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: `mobile: \`${name}\` must be ${expected}, got ${JSON.stringify(wrong)}` }),
+    );
+  });
+
+  it('opens a local iPhone with the signing options, when the run is prepared and in the worker', async () => {
+    const signing = { signingTeam: 'A1B2C3D4E5', bundlePrefix: 'com.example.e2e', allowProvisioningUpdates: true };
+    const h = harness({ device: IPHONE_ID, ...signing });
+    const { resources } = await h.prepare();
+    await h.start({ resource: resources![0]! });
+    await h.open();
+    const opened = { platform: 'ios', deviceId: IPHONE_ID, ...signing };
+    expect(h.fake.of('openSession')).toEqual([opened, opened]);
   });
 
   it('keeps worker slots reserved and rechecks dedicated clients before each device acquisition', async () => {

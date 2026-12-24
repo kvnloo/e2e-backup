@@ -135,6 +135,22 @@ describe('prepare', () => {
     expect(driven((await h.prepare({ demand: 2 })).resources)).toEqual(['iPhone 17']);
   });
 
+  it('boots a virtual device rather than a phone out of reach or an emulator that adb lists as offline', async () => {
+    const phone = { id: 'PHONE', name: 'iPhone 18 Pro', kind: 'device', osVersion: '28.0', booted: false } as const;
+    const ios = harness({ device: undefined });
+    ios.fake.list(phone, { name: 'iPhone 16', osVersion: '26.2', booted: false });
+    expect(driven((await ios.prepare()).resources)).toEqual(['iPhone 16']);
+
+    const android = harness({ platform: 'android', device: undefined });
+    android.fake.list({ id: 'emulator-5554', name: 'emulator-5554', booted: false }, { id: 'Pixel_9', name: 'Pixel_9', booted: false });
+    expect(driven((await android.prepare()).resources)).toEqual(['Pixel_9']);
+
+    const none = harness({ device: undefined });
+    none.fake.list(phone);
+    await expect(none.prepare()).rejects.toMatchObject({ code: 'TEST_SETUP_FAILED', message: expect.stringContaining('iPhone 18 Pro (PHONE) cannot be reached') });
+    expect(none.fake.methods()).toEqual(['listDevices']);
+  });
+
   it('says what the driver knows when no device is here, or none has the configured name', async () => {
     const none = harness({ device: undefined });
     none.fake.respond('listDevices', () => ({ devices: [], warnings: ['adb was not found'] }));

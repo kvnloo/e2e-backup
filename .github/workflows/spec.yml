@@ -498,13 +498,11 @@ jobs:
         env:
           REQUIRE_DESKTOP_NATIVE: '1'
         run: pnpm --filter @e2e-dev/core run build && pnpm --filter @e2e-dev/desktop exec vitest run tests/unit/driver.test.ts
-      # The TypeScript selector port answers when no addon loads, so the loader itself runs first.
       - name: Load the mobile addon through the engine
         working-directory: packages/mobile-experimental
         run: |
           pnpm exec turbo run build --filter=@e2e-dev/mobile-experimental
-          node --input-type=module -e "import { loadNativeDriver } from './dist/driver.js'; if (loadNativeDriver().cancel(null, 'none') !== false) process.exit(1);"
-          pnpm exec vitest run tests/unit/selector.test.ts
+          node --input-type=module -e "import { loadNativeDriver } from './dist/addon.js'; if (loadNativeDriver().cancel(null, 'none') !== false) process.exit(1);"
 
   # The experimental mobile engine's driver on Linux, where CI users run
   # Android: the crates' own checks there, and the addon built through the
@@ -539,13 +537,11 @@ jobs:
         run: |
           newest="$(grep -aoE 'GLIBC_2\.[0-9]+' mobile-experimental.linux-x64-gnu.node | sort -uV | tail -n 1)"
           printf '%s\n' "$newest" GLIBC_2.28 | sort -VC || { echo "::error::the addon needs $newest"; exit 1; }
-      # The TypeScript selector port answers when no addon loads, so the loader itself runs first.
       - name: Load the mobile addon through the engine
         working-directory: packages/mobile-experimental
         run: |
           pnpm exec turbo run build --filter=@e2e-dev/mobile-experimental
-          node --input-type=module -e "import { loadNativeDriver } from './dist/driver.js'; if (loadNativeDriver().cancel(null, 'none') !== false) process.exit(1);"
-          pnpm exec vitest run tests/unit/selector.test.ts
+          node --input-type=module -e "import { loadNativeDriver } from './dist/addon.js'; if (loadNativeDriver().cancel(null, 'none') !== false) process.exit(1);"
 
   # Both drivers on Windows: the crates' own checks there (the desktop one's
   # Windows backend compiles nowhere else), the addons built through the
@@ -582,12 +578,10 @@ jobs:
         env:
           REQUIRE_DESKTOP_NATIVE: '1'
         run: pnpm --filter @e2e-dev/desktop exec vitest run tests/unit/driver.test.ts
-      # The TypeScript selector port answers when no addon loads, so the loader itself runs first.
       - name: Load the mobile addon through the engine
         working-directory: packages/mobile-experimental
         run: |
-          node --input-type=module -e "import { loadNativeDriver } from './dist/driver.js'; if (loadNativeDriver().cancel(null, 'none') !== false) process.exit(1);"
-          pnpm exec vitest run tests/unit/selector.test.ts
+          node --input-type=module -e "import { loadNativeDriver } from './dist/addon.js'; if (loadNativeDriver().cancel(null, 'none') !== false) process.exit(1);"
       - name: Windows testbed
         working-directory: apps/desktop-testbed
         run: pnpm build:app:windows && pnpm test:windows

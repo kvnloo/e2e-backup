@@ -1,5 +1,5 @@
 import { mobile } from '../../src/index.ts';
-import type { DeviceLease, DeviceProvider, DeviceRequest, DeviceSession, MobileOptions, MobileAppOpenOptions } from '../../src/index.ts';
+import type { AndroidCoordinates, DeviceLease, DeviceProvider, DeviceRequest, DeviceSession, MobileOptions, MobileAppOpenOptions, OpenMobileDriver, RawSnapshot } from '../../src/index.ts';
 
 ({ app: { bundleId: 'Settings' }, platform: 'ios', device: 'iPhone 16' }) satisfies MobileOptions;
 ({ app: { bundleId: 'Settings' }, platform: 'android', device: ['Pixel_8', 'Pixel_9'] }) satisfies MobileOptions;
@@ -33,6 +33,11 @@ mobile({ app: { bundleId: 'Settings' }, platform: 'ios', coordinates: 'px' });
 // @ts-expect-error the unit is dp or px.
 ({ app: { bundleId: 'Settings' }, platform: 'android', coordinates: 'pt' }) satisfies MobileOptions;
 mobile({ app: { bundleId: 'Settings' }, platform: 'android', coordinates: 'dp' });
+({ app: { bundleId: 'Settings' }, platform: 'ios', signingTeam: 'A1B2C3D4E5', bundlePrefix: 'com.example.e2e', allowProvisioningUpdates: true }) satisfies MobileOptions<'ios'>;
+// @ts-expect-error only an iOS target signs a runner.
+({ app: { bundleId: 'Settings' }, platform: 'android', signingTeam: 'A1B2C3D4E5' }) satisfies MobileOptions<'android'>;
+// @ts-expect-error a runner that already runs has the token it was started with.
+({ id: 'lease-1', transport: { kind: 'ios-xctest', host: '127.0.0.1', port: 8100 } }) satisfies DeviceLease;
 
 function mobileFor<P extends 'ios' | 'android'>(platform: P) {
   return mobile({ app: { bundleId: 'Settings' }, platform });
@@ -67,6 +72,9 @@ interface FarmOptions extends MobileOptions {
 const raw = {} as DeviceSession;
 const call = { signal: new AbortController().signal, timeoutMs: 1_000 };
 void raw.driver.setWifi(true, call);
+raw.driver satisfies OpenMobileDriver;
+raw.driver.session.unit satisfies AndroidCoordinates | 'pt';
+void (raw.driver.snapshot({ interactiveOnly: false }, call) satisfies Promise<{ ok: true; value: RawSnapshot } | { ok: false }>);
 // @ts-expect-error an operation takes its own parameters.
 void raw.driver.setWifi('on', call);
 // @ts-expect-error the driver has no such operation.

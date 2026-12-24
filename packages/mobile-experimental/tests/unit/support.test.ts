@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DriverErrorCode, Envelope } from '../../src/wire.ts';
-import { centringDrags, InputBudget, sanitizeFilename, screenLocation, swipeDrags } from '../../src/support.ts';
+import { centringDrags, InputBudget, screenLocation, swipeDrags } from '../../src/support.ts';
 
 const ok = <T>(value: T): Envelope<T> => ({ ok: true, value });
 const refusal = (code: DriverErrorCode, delivered: boolean): Envelope<never> => ({ ok: false, error: { code, message: 'covered', delivered, retryable: false } });
@@ -158,13 +158,6 @@ describe('support helpers', () => {
       expect(centringDrags({ x: 0, y: 131, width: 200, height: 420 }, list, 'px')).toEqual([]);
       expect(centringDrags({ x: 0, y: 132, width: 200, height: 420 }, list, 'px')).toEqual([{ x: 100, y: 400, dx: 0, dy: -32 }]);
     });
-  });
-
-  it('constrains labels to safe filenames', () => {
-    expect(sanitizeFilename('after checkout/1')).toBe('after_checkout_1');
-    expect(sanitizeFilename('')).toBe('artifact');
-    expect(sanitizeFilename('..')).toBe('artifact');
-    expect(sanitizeFilename('x'.repeat(100))).toHaveLength(64);
   });
 
   it.each(['caller cancels', 'budget ends'] as const)('aborts the call in flight when the %s, and reports the partial input', async (how) => {

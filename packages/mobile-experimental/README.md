@@ -4,10 +4,9 @@ An experimental mobile engine for [`e2e`](https://www.npmjs.com/package/e2e).
 It drives iOS simulators, iPhones and iPads, Android emulators, and Android
 phones through a Rust driver loaded into the test process, with no daemon.
 
-It implements the same `@e2e-dev/core/engine` contract as
-[`@e2e-dev/mobile`](https://www.npmjs.com/package/@e2e-dev/mobile), so a test
-written against `screen`, `expect`, `app`, `agent`, and `context` runs on
-either one.
+It has the same API as [`@e2e-dev/mobile`](https://www.npmjs.com/package/@e2e-dev/mobile),
+so a test written against `screen`, `expect`, `app`, `agent`, and `context`
+runs on either one.
 
 > [!WARNING]
 > **This package is experimental.** Its API and behavior can change in any
@@ -16,18 +15,19 @@ either one.
 
 ## Set up
 
-The engine needs Xcode with a simulator runtime for iOS, and the Android SDK
-for Android. The native driver has builds for macOS (arm64 and x64), Linux
-x64 with glibc, and Windows x64. In a checkout of this repository, build it for your machine with
-[rustup](https://rustup.rs) installed:
-
 ```bash
-pnpm install
-pnpm build
-pnpm --filter @e2e-dev/mobile-experimental run build:native
+npm install --save-dev --save-exact e2e @e2e-dev/mobile-experimental
 ```
 
-Then pick the engine in the config:
+npm installs the native driver for your machine with it. There are builds for
+macOS (arm64 and x64), Linux x64 with glibc, and Windows x64. No Rust
+toolchain is needed.
+
+- **iOS** needs a Mac with Xcode, and a simulator runtime or a paired iPhone
+  or iPad. On Linux and Windows, an iOS target needs a device provider.
+- **Android** needs the Android SDK, on any of the three systems.
+
+Pick the engine in the config:
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -42,6 +42,32 @@ export default {
 ```
 
 `npx e2e doctor` checks the setup before a run.
+
+### iPhones and iPads
+
+A physical iPhone or iPad runs signed code only, so its target names the Apple
+team that signs the driver's runner. Simulators ignore these options.
+
+```ts
+mobile({
+  platform: 'ios',
+  device: 'My iPhone',
+  app: { bundleId: 'com.example.app' },
+  signingTeam: 'A1B2C3D4E5',
+});
+```
+
+| Option | What it does |
+| --- | --- |
+| `signingTeam` | The team id: 10 capital letters and digits, under Membership details at developer.apple.com/account |
+| `bundlePrefix` | Start of the runner's bundle ids. Default: `dev.e2e.` and the team id in lowercase |
+| `allowProvisioningUpdates` | Lets Xcode register the phone and create provisioning profiles in the team's account. Default: `false` |
+
+### Typing on a simulator during a run
+
+A session disconnects the simulator's hardware keyboard. To type in that
+simulator yourself afterwards, turn on I/O > Keyboard > Connect Hardware
+Keyboard in the Simulator menu.
 
 ## Move from `@e2e-dev/mobile`
 
@@ -63,9 +89,22 @@ These parts differ:
 | --- | --- |
 | `@e2e-dev/mobile-experimental` | `mobile()`, its types, and `test` with typed device methods on `context` |
 | `@e2e-dev/mobile-experimental/engine` | `mobile()` and its types without the test runner, for `@e2e-dev/core` programs |
-| `@e2e-dev/mobile-experimental/tools` | `mobileTools()` and `unstable_deviceSession()` for agents |
+| `@e2e-dev/mobile-experimental/tools` | `mobileTools()`, `tvTools()`, `foldTools()`, and `unstable_deviceSession()` for agents |
 | `@e2e-dev/mobile-experimental/webdriver` | `createWebDriverSession()` and `deleteWebDriverSession()` for Appium servers |
 | `@e2e-dev/mobile-experimental/provider` | Helpers and driver types for a provider's `connect()` |
+
+## Building the driver
+
+In a checkout of this repository, `cargo` builds the driver
+(`crates/e2e-mobile-napi`) for your machine into this package's directory, and
+the engine loads it from there. It needs [rustup](https://rustup.rs), and on
+Windows the MSVC build tools:
+
+```bash
+pnpm install
+pnpm build
+pnpm --filter @e2e-dev/mobile-experimental run build:native
+```
 
 ## License
 

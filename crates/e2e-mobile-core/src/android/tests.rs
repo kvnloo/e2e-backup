@@ -247,21 +247,32 @@ fn a_denied_permission_is_denied_for_good_and_a_reset_one_may_be_asked_for() {
 }
 
 #[test]
-fn a_place_that_could_not_be_set_up_is_taken_back_whole() {
-    let (adb, mut session) = printing(|command| (command == "location providers add-test-provider network").then_some("Exception: no provider"));
-    let failure = session.place_by_provider(1.0, 2.0, &call(5000)).unwrap_err();
-    assert!(failure.delivered);
-    let commands = commands(&adb);
-    let taken_back = commands.iter().position(|command| command.starts_with("location providers remove-test-provider")).unwrap();
-    assert_eq!(
-        commands[taken_back..],
-        [
-            "location providers remove-test-provider gps",
-            "location providers remove-test-provider network",
-            "appops set com.android.shell android:mock_location default"
-        ]
-    );
-    assert!(session.stand_in.left() == (false, &[][..]));
+fn a_place_that_could_not_be_set_up_leaves_the_phone_as_it_was() {
+    for (mode, set_back, enabled) in [
+        ("No operations.\nDefault mode: deny\n", "default", "true\n"),
+        ("Uid mode: MOCK_LOCATION: deny\nMOCK_LOCATION: allow; time=+1m2s ago\n", "allow", "false\n"),
+    ] {
+        let (adb, mut session) = printing(move |command| match command {
+            "location is-location-enabled" => Some(enabled),
+            "appops get com.android.shell android:mock_location" => Some(mode),
+            "location providers add-test-provider network" => Some("Exception: no provider"),
+            _ => None,
+        });
+        let failure = session.place_by_provider(1.0, 2.0, &call(5000)).unwrap_err();
+        assert!(failure.delivered);
+        let commands = commands(&adb);
+        let taken_back = commands.iter().position(|command| command.starts_with("location providers remove-test-provider")).unwrap();
+        let mut expected = vec![
+            "location providers remove-test-provider gps".to_owned(),
+            "location providers remove-test-provider network".to_owned(),
+            format!("appops set com.android.shell android:mock_location {set_back}"),
+        ];
+        if enabled == "false\n" {
+            expected.push("location set-location-enabled false".to_owned());
+        }
+        assert_eq!(commands[taken_back..], expected);
+        assert!(session.stand_in.left() == (false, &[][..]));
+    }
 }
 
 #[test]
@@ -269,16 +280,47 @@ fn a_part_of_a_place_that_stays_is_taken_back_the_next_time() {
     let stuck = Arc::new(AtomicBool::new(true));
     let stays = stuck.clone();
     let (adb, mut session) = printing(move |command| match command {
+        "location is-location-enabled" => Some("false\n"),
         "location providers add-test-provider network" => Some("Exception: no provider"),
-        "location providers remove-test-provider gps" if stays.load(Ordering::SeqCst) => Some("Exception: busy"),
+        "location providers remove-test-provider gps" | "location set-location-enabled false" if stays.load(Ordering::SeqCst) => Some("Exception: busy"),
         _ => None,
     });
     session.place_by_provider(1.0, 2.0, &call(5000)).unwrap_err();
     assert_eq!(session.stand_in.left(), (false, &["gps"][..]), "the rest is taken back all the same");
     stuck.store(false, Ordering::SeqCst);
     let before = commands(&adb).len();
-    session.forget_place(&call(5000)).unwrap();
+    session.close(&call(5000)).unwrap();
     assert_eq!(commands(&adb)[before..], ["location providers remove-test-provider gps", "location set-location-enabled false"]);
+}
+
+#[test]
+fn the_locale_is_put_back_with_every_language_the_device_had() {
+    let languages = Arc::new(Mutex::new("en-US,pl-PL".to_owned()));
+    let (now, ignored) = (languages.clone(), Arc::new(AtomicBool::new(false)));
+    let ignores = ignored.clone();
+    let (_adb, mut session) = phone(
+        |_, _| false,
+        move |operation, arguments| {
+            let mut now = now.lock().unwrap();
+            if operation == Operation::WriteLocale as u8 {
+                let wanted = String::from_utf8(arguments.to_vec()).unwrap();
+                // A device that takes only what it had.
+                *now = if ignores.load(Ordering::SeqCst) && wanted != "en-US,pl-PL" { "de-DE".into() } else { wanted };
+                return Vec::new();
+            }
+            Wire::default().text(&now).0
+        },
+    );
+    let previous = session.set_locale(Some("fr-FR"), &call(5000)).unwrap().previous;
+    assert_eq!((previous.as_deref(), languages.lock().unwrap().as_str()), (Some("en-US,pl-PL"), "fr-FR"));
+    session.set_locale(previous.as_deref(), &call(5000)).unwrap();
+    assert_eq!(*languages.lock().unwrap(), "en-US,pl-PL");
+    // Its first language is that already, and the others are no reason to touch it.
+    session.set_locale(Some("en-US"), &call(5000)).unwrap();
+    assert_eq!(*languages.lock().unwrap(), "en-US,pl-PL");
+    ignored.store(true, Ordering::SeqCst);
+    assert!(session.set_locale(Some("fr-FR"), &call(300)).unwrap_err().delivered);
+    assert_eq!(*languages.lock().unwrap(), "en-US,pl-PL", "a change that did not show is taken back");
 }
 
 fn video(name: &str, show_touches: bool) -> VideoStartParams {

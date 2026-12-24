@@ -173,10 +173,20 @@ fn a_busy_runner_is_waited_for_and_then_gets_the_input_once() {
     let runner = Runner::start(|_, count| if count < 3 { Answer::Refuse("BUSY", false) } else { Answer::Json(Value::Null) });
     runner.client().send(Effect::Act, tap(), &call(5000)).unwrap();
     assert_eq!(runner.ops().len(), 4);
-    let taken = Runner::start(|_, _| Answer::Refuse("BUSY", false));
-    let failure = taken.client().send(Effect::Act, tap(), &call(300)).err().unwrap();
+
+    // The first request finds it busy, and from then on nothing answers, so the time ends before the input is sent again.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let link = Link { route: Route::Tcp { host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port() }, token: TOKEN.into() };
+    let (sender, seen) = channel();
+    let taken = std::thread::spawn(move || {
+        serve(listener.accept().unwrap().0, &sender, &mut 0, &mut |_, _| Answer::Refuse("BUSY", false));
+        listener
+    });
+    let failure = Client::new(link, None).send(Effect::Act, tap(), &call(1500)).err().unwrap();
     assert_eq!((failure.code, failure.delivered), (DriverErrorCode::Timeout, false));
     assert!(failure.message.contains("another client"));
+    assert_eq!(seen.iter().count(), 1);
+    drop(taken.join().unwrap());
 }
 
 #[test]
@@ -377,6 +387,91 @@ fn text_that_lost_a_key_is_typed_again_slowly() {
         let rates: Vec<_> =
             runner.requests().into_iter().filter(|request| request["text"] == "tester").map(|request| request["rate"].as_u64().unwrap()).collect();
         assert!(rates.len() == 2 && rates[1] < rates[0], "{rates:?}");
+    }
+}
+
+/// What a form holds, and which of its fields has the focus.
+struct Form {
+    kind: u32,
+    values: Vec<String>,
+    focused: usize,
+}
+
+/// A form of unnamed fields, one below the other, that hands each request's keys to `takes`. A backspace erases a character.
+fn form(kind: u32, values: &[&str], mut takes: impl FnMut(&mut Form, &str) + Send + 'static) -> (Runner, Arc<Mutex<Form>>) {
+    let form = Arc::new(Mutex::new(Form { kind, values: values.iter().map(|value| (*value).to_owned()).collect(), focused: 0 }));
+    let shared = Arc::clone(&form);
+    let runner = Runner::start(move |request, _| {
+        let mut form = shared.lock().unwrap();
+        match request["op"].as_str().unwrap() {
+            "snapshot" => {
+                let row =
+                    |(at, value): (usize, &String)| json!([2, form.kind, if form.focused == at { 4 } else { 0 }, 20, 100 + 100 * at, 360, 40, "", "", value]);
+                return Answer::Json(screen("com.example.shop", form.values.iter().enumerate().map(row).collect()));
+            }
+            "type_text" => {
+                let keys = request["text"].as_str().unwrap();
+                let text = keys.trim_start_matches('\u{8}');
+                let at = form.focused;
+                for _ in 0..keys.len() - text.len() {
+                    form.values[at].pop();
+                }
+                if !text.is_empty() {
+                    takes(&mut form, text);
+                }
+            }
+            _ => {}
+        }
+        Answer::Json(Value::Null)
+    });
+    (runner, form)
+}
+
+/// The texts that went out, each without the backspaces before it.
+fn typed_into(runner: &Runner) -> Vec<String> {
+    let texts = runner.requests().into_iter().filter(|request| request["op"] == "type_text");
+    texts.map(|request| request["text"].as_str().unwrap().trim_start_matches('\u{8}').to_owned()).filter(|text| !text.is_empty()).collect()
+}
+
+#[test]
+fn a_field_that_the_app_moves_on_to_is_neither_erased_nor_typed_into() {
+    // A code that goes on after its last digit, and a line break that goes on to the next field.
+    for (kind, text, next) in [(49, "1234", "1"), (49, "anna\n", "ann"), (50, "1234", "1")] {
+        let (runner, form) = form(kind, &["", next], |form, keys| {
+            form.values[0].push_str(keys.trim_end());
+            form.focused = 1;
+        });
+        runner.session().fill(&fill(text), &call(20_000)).unwrap();
+        assert_eq!(form.lock().unwrap().values, [text.trim_end(), next]);
+        assert_eq!(typed_into(&runner), [text]);
+    }
+}
+
+#[test]
+fn a_full_field_keeps_what_it_has_and_one_that_lost_its_last_keys_gets_them() {
+    for kind in [49, 50] {
+        let (runner, form) = form(kind, &[""], |form, keys| {
+            form.values[0].push_str(keys);
+            form.values[0].truncate(4);
+        });
+        runner.session().fill(&fill("123456"), &call(20_000)).unwrap();
+        assert_eq!(form.lock().unwrap().values, ["1234"]);
+        assert_eq!(typed_into(&runner), ["123456", "5"], "the text is not typed twice");
+    }
+    let mut first = true;
+    let (runner, form) = form(49, &[""], move |form, keys| form.values[0].push_str(if std::mem::take(&mut first) { "1234" } else { keys }));
+    runner.session().fill(&fill("123456"), &call(20_000)).unwrap();
+    assert_eq!(form.lock().unwrap().values, ["123456"]);
+    assert_eq!(typed_into(&runner), ["123456", "5", "6"]);
+}
+
+#[test]
+fn text_that_loses_a_key_twice_is_a_failure_and_not_typed_a_third_time() {
+    for kind in [49, 50] {
+        let (runner, _) = form(kind, &[""], |form, keys| form.values[0].push_str(&keys.replacen('2', "", 1)));
+        let failure = runner.session().fill(&fill("1234"), &call(20_000)).unwrap_err();
+        assert!(failure.delivered && !failure.message.contains("124"), "{}", failure.message);
+        assert_eq!(typed_into(&runner).iter().filter(|text| *text == "1234").count(), 2);
     }
 }
 

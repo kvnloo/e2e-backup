@@ -140,6 +140,22 @@ fn services(permission: Permission) -> &'static [&'static str] {
     }
 }
 
+/// Changes one service after another. Once one is changed, the failure of a later one comes after a change of the device.
+///
+/// Not every simctl knows the camera, and one that refuses it still sets the rest of `all`.
+fn change_each(services: &[&str], all: bool, mut change: impl FnMut(&str) -> Outcome<()>) -> Outcome<()> {
+    let mut changed = false;
+    for service in services {
+        match change(service) {
+            Ok(()) => changed = true,
+            // simctl ran to its end and said no.
+            Err(failure) if all && *service == "camera" && failure.code == DriverErrorCode::EngineFailure && !failure.delivered => {}
+            Err(failure) => return Err(if changed { failure.delivered() } else { failure }),
+        }
+    }
+    Ok(())
+}
+
 impl Host for Simctl {
     fn launch(&self, params: &AppOpenParams, bundle_id: &str, call: &Call) -> Outcome<Option<u32>> {
         let mut command = simctl(&["launch"])?;
@@ -231,7 +247,8 @@ impl Host for Simctl {
             PermissionState::Reset => "reset",
         };
         self.app_dir(&params.bundle_id, call)?;
-        services.iter().try_for_each(|service| self.act(&["privacy", &self.udid, action, service, &params.bundle_id], call))
+        let change = |service: &str| self.act(&["privacy", &self.udid, action, service, &params.bundle_id], call);
+        change_each(services, params.permission == Permission::All, change)
     }
 
     fn clear_keychain(&self, call: &Call) -> Outcome<()> {
@@ -281,5 +298,35 @@ mod tests {
         let found = find_in(&listed, "aa").unwrap();
         assert_eq!((found.name.as_str(), found.os_version.as_deref(), found.booted), ("iPhone 18 Pro", Some("27.0"), true));
         assert_eq!(find_in(&listed, "BB"), None);
+    }
+
+    #[test]
+    fn a_permission_that_fails_after_another_was_set_is_delivered() {
+        let failing = |at: &'static str, failure: DriverFailure| move |service: &str| if service == at { Err(failure.clone()) } else { Ok(()) };
+        let refused = || DriverFailure::engine("Invalid service");
+        let stopped = || DriverFailure::new(DriverErrorCode::Cancelled, "cancelled");
+        let photos = services(Permission::Photos);
+        for failure in [refused(), stopped()] {
+            assert!(change_each(photos, false, failing("photos-add", failure.clone())).unwrap_err().delivered);
+            assert!(!change_each(photos, false, failing("photos", failure)).unwrap_err().delivered);
+        }
+    }
+
+    #[test]
+    fn all_permissions_do_without_a_camera_that_simctl_does_not_know() {
+        let mut asked = Vec::new();
+        let mut refuse = |failure: DriverFailure, permission| {
+            asked.clear();
+            let outcome = change_each(services(permission), permission == Permission::All, |service| {
+                asked.push(service.to_owned());
+                if service == "camera" { Err(failure.clone()) } else { Ok(()) }
+            });
+            (outcome.map_err(|failure| failure.code), asked.len())
+        };
+        let refused = DriverFailure::engine("Invalid service");
+        assert_eq!(refuse(refused.clone(), Permission::All), (Ok(()), services(Permission::All).len()));
+        assert_eq!(refuse(refused.clone(), Permission::Camera), (Err(DriverErrorCode::EngineFailure), 1));
+        assert_eq!(refuse(refused.delivered(), Permission::All).1, 1, "simctl did not run to its end");
+        assert_eq!(refuse(DriverFailure::new(DriverErrorCode::Timeout, "no time"), Permission::All).1, 1);
     }
 }

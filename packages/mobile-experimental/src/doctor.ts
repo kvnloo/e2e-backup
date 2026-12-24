@@ -12,7 +12,7 @@ import type { MobileRuntime } from './worker.ts';
 
 const DOCTOR_MS = 120_000;
 
-export interface DoctorInfo {
+interface DoctorInfo {
   readonly app: MobileAppDeclaration;
   readonly projectRoot: string;
   readonly signal: AbortSignal;

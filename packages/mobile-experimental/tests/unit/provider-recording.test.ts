@@ -7,7 +7,7 @@ import type { DeviceLease, DeviceProvider } from '../../src/provider.ts';
 import { cleanup, harness, testCall, type Harness } from '../helpers/harness.ts';
 import { deferred } from '../helpers/engine.ts';
 
-const transport: DeviceTransport = { kind: 'ios-xctest', host: '127.0.0.1', port: 8100 };
+const transport: DeviceTransport = { kind: 'ios-xctest', host: '127.0.0.1', port: 8100, token: 'runner-token' };
 
 const plainProvider: DeviceProvider = {
   name: 'toy-cloud',
