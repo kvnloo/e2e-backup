@@ -320,6 +320,16 @@ describe('page sources', () => {
     expect(keyboard).toEqual({ state: 'visible', frame: { x: 0, y: 583, width: 390, height: 261 } });
   });
 
+  it.each([
+    ['traits="Selected, Button"', true],
+    ['traits="Button, Selected" selected="false"', false],
+    ['traits="Button" selected="true"', true],
+    ['traits="Button, NotSelected"', false],
+  ])('reads the selection of an iOS control from %s', (attributes, selected) => {
+    const { nodes } = parseIosSource(`<XCUIElementTypeButton label="Week" ${attributes} x="0" y="0" width="50" height="30"/>`, ios);
+    expect(nodes[0]).toMatchObject({ label: 'Week', selected });
+  });
+
   it('reads an Android hierarchy in dp or pixels, without the text of a password field', () => {
     const xml = `<hierarchy><node class="android.widget.FrameLayout" package="com.example.app" bounds="[0,0][1080,2400]">
 <node class="android.widget.EditText" package="com.example.app" password="true" text="1234" content-desc="PIN" bounds="[0,300][300,600]"/>

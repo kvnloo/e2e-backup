@@ -48,6 +48,64 @@ describe('context apps and settings', () => {
     expect(h.fake.lastArgs('openApp')).toMatchObject({ bundleId: SETTINGS_ID, relaunch: true, arguments: ['--fresh'] });
   });
 
+  it('launches the pinned app afresh after an upgrade of it, and not after an install of another app', async () => {
+    const h = harness({ launchArguments: ['-Mode', 'audit'] });
+    h.fake.respond('openApp', () => ({ name: 'Settings', bundleId: SETTINGS_ID }));
+    const handle = await openHandle(h);
+    const open = async (options?: { readonly launchArguments: string[] }): Promise<unknown> => {
+      await handle.openApp!(options, operation());
+      return h.fake.lastArgs('openApp');
+    };
+    h.fake.respond('installApp', () => ({ bundleId: 'com.example.helper' }));
+    await appFor(h).install('/project/b/Helper.app');
+    await handle.observe!({}, operation());
+    expect(await open()).toMatchObject({ relaunch: false, arguments: [] });
+
+    h.fake.respond('installApp', () => ({ bundleId: SETTINGS_ID }));
+    await appFor(h).install('/project/b/App.app');
+    await expect(handle.observe!({}, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect(await open()).toMatchObject({ relaunch: true, arguments: ['-Mode', 'audit'] });
+    await appFor(h).install('/project/b/App.app');
+    expect(await open({ launchArguments: ['--fresh'] })).toMatchObject({ relaunch: true, arguments: ['--fresh'] });
+  });
+
+  it('starts an app that a permission change may have ended with its launch arguments, without restarting one that still runs', async () => {
+    const h = harness({ launchArguments: ['-Mode', 'audit'], permissions: { camera: 'grant' } });
+    const handle = await openHandle(h);
+    const change = async (front: string | null): Promise<number> => {
+      await contextFor(h).setPermission('camera', 'deny');
+      h.fake.respond('foregroundApp', () => (front === null ? null : { bundleId: front }));
+      return h.fake.calls.length;
+    };
+    const launchArguments = ['--fresh'];
+
+    let before = await change(SETTINGS_ID);
+    await expect(handle.openApp!({ launchArguments }, operation())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await handle.openApp!(undefined, operation());
+    expect(h.fake.sent(before)).toEqual([opening(SETTINGS_ID, { relaunch: false })]);
+
+    before = await change(null);
+    await handle.openApp!(undefined, operation());
+    expect(h.fake.sent(before), 'the arguments reach it only if it has to start, and the test keeps its permission').toEqual([
+      opening(SETTINGS_ID, { relaunch: false, arguments: ['-Mode', 'audit'] }),
+    ]);
+
+    before = await change(null);
+    await handle.openApp!({ launchArguments }, operation());
+    expect(h.fake.sent(before)).toEqual([opening(SETTINGS_ID, { arguments: launchArguments })]);
+
+    before = await change(null);
+    await navigatorFor(h)('myapp://orders/42');
+    expect(h.fake.sent(before)).toEqual([
+      opening(SETTINGS_ID, { relaunch: false, arguments: ['-Mode', 'audit'] }),
+      opening(SETTINGS_ID, { relaunch: false, url: 'myapp://orders/42' }),
+    ]);
+
+    before = h.fake.calls.length;
+    await handle.openApp!(undefined, operation());
+    expect(h.fake.of('foregroundApp', before)).toEqual([]);
+  });
+
   it('closes only a pinned app the handle launched, once, even across an unfinished launch', async () => {
     const h = harness();
     await h.start();

@@ -45,6 +45,7 @@ pub mod kind {
     pub const TEXT_FIELD: u16 = ElementType::TextField as u16;
     pub const SECURE_TEXT_FIELD: u16 = ElementType::SecureTextField as u16;
     pub const TEXT_VIEW: u16 = ElementType::TextView as u16;
+    pub const CELL: u16 = ElementType::Cell as u16;
     pub const MAP: u16 = ElementType::Map as u16;
     pub const WEB_VIEW: u16 = ElementType::WebView as u16;
     /// Content of another process, such as a web page. Not in XCTest's public table.
@@ -85,6 +86,13 @@ const PRESENTED: &str = "UIDropShadowView";
 
 /// A bar taller than this share of the screen is a container of floating ones, and hides nothing by itself.
 const TALLEST_BAR: f64 = 0.4;
+
+/// How far beyond its frame a floating search bar of iOS 26 and later takes the touches of a simulator: up to 29 points
+/// above it. Beside it was not measured, and counts alike.
+const SEARCH_BAR_REACH: f64 = 30.0;
+
+/// The least width and height of a clear part of an element that a tap aims for.
+const CLEAR_PART: f64 = 8.0;
 
 /// One element, with its frame on the screen.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -142,6 +150,11 @@ impl Element {
     /// is content, such as the row of a wheel that says `Timer`.
     fn spoken(&self) -> Spoken {
         if matches!(self.kind, OTHER | BUTTON) { spoken(&self.value) } else { Spoken::default() }
+    }
+
+    /// Whether it takes a tap itself, unlike a view that only holds others.
+    fn takes_tap(&self) -> bool {
+        matches!(self.kind, BUTTON | LINK) || self.is_field() || self.toggles()
     }
 
     /// Whether UIKit itself says that it is on or off.
@@ -250,11 +263,15 @@ enum CoverKind {
     Bar {
         above: usize,
     },
+    /// What a floating search bar takes touches on. The system still names the element behind it there.
+    SearchBar,
     Keyboard,
 }
 
 pub struct Tree {
     pub nodes: Vec<RawNode>,
+    /// Where a tap on each node goes: its center, unless only another part of it is clear.
+    pub taps: Vec<Point>,
     pub keyboard: KeyboardInfo,
     pub truncated: bool,
 }
@@ -265,9 +282,10 @@ pub fn read(elements: &[Element], viewport: ViewportSize, params: &SnapshotParam
     let screen = viewport.rect();
     let on_keyboard = keyboard_parts(elements, &ends, &screen);
     let keyboard = keyboard(elements, &on_keyboard, &screen);
-    let covers = covers(elements, &ends, viewport, &keyboard);
+    let front = Front { elements, ends: &ends, covers: covers(elements, &ends, viewport, &keyboard), controls: controls(elements, screen) };
     let on_screen = on_screen(elements, screen);
 
+    let mut taps: Vec<Point> = Vec::with_capacity(elements.len());
     let mut nodes: Vec<RawNode> = Vec::with_capacity(elements.len());
     let mut truncated = false;
     // Per open ancestor: its position, whether it was kept, and what it clips its content to.
@@ -283,12 +301,16 @@ pub fn read(elements: &[Element], viewport: ViewportSize, params: &SnapshotParam
         truncated |= too_deep && on_screen[at];
         let kept = !too_deep && on_screen[at] && element.class != SCROLL_INDICATOR && (!params.interactive_only || is_interactive(element));
         let clips = element.is_scroller() && !element.frame.is_empty();
+        let end_of = |holds: fn(&Element) -> bool| open.iter().rev().find(|(last, ..)| holds(&elements[*last])).map(|(last, ..)| ends[*last]);
+        // What comes after the list an element scrolls in, and is not of its cell, stays in front while the element moves.
+        let in_front = end_of(Element::is_scroller)
+            .map_or(0..0, |end| end.max(end_of(|holder| holder.kind == CELL).unwrap_or(0))..end_of(|holder| holder.kind == WINDOW).unwrap_or(elements.len()));
         open.push((at, kept, if clips { clip.clip(&element.frame) } else { clip }));
         if !kept {
             continue;
         }
         let (above, below) = if clips { hidden(elements, at, ends[at]) } else { (false, false) };
-        let reachable = !element.frame.is_empty() && clip.contains(element.frame.center());
+        let tap = front.tap_point(at, on_keyboard[at], &clip, &in_front);
         let Spoken { role, checked } = element.spoken();
         let secure = element.is_secure();
         let text = |text: &str| Some(text.to_owned()).filter(|text| !text.is_empty());
@@ -311,13 +333,14 @@ pub fn read(elements: &[Element], viewport: ViewportSize, params: &SnapshotParam
             scrollable: element.is_scroller(),
             hidden_above: above,
             hidden_below: below,
-            hittable: enabled && reachable && !is_covered(at, on_keyboard[at], elements, &ends, &covers),
+            hittable: enabled && tap.is_some(),
             on_keyboard: on_keyboard[at],
             window_id: text(&element.address).filter(|_| is_controller),
             ..RawNode::new(nodes.len() as u32, depth, name(element.kind))
         });
+        taps.push(tap.unwrap_or(element.frame.center()));
     }
-    Tree { nodes, keyboard, truncated }
+    Tree { nodes, taps, keyboard, truncated }
 }
 
 pub fn name(kind: u16) -> &'static str {
@@ -453,6 +476,13 @@ fn covers(elements: &[Element], ends: &[usize], viewport: ViewportSize, keyboard
         }
         open.push(at);
     }
+    for (at, _) in elements.iter().enumerate().filter(|(_, element)| element.kind == TOOLBAR) {
+        if let Some(bar) = floating_search_bar(elements, ends, at, viewport) {
+            let reach = SEARCH_BAR_REACH;
+            let rect = Rect { x: bar.x - reach, y: bar.y - reach, width: bar.width + 2.0 * reach, height: bar.height + reach };
+            covers.push(Cover { kind: CoverKind::SearchBar, at, end: ends[at], rect, over: 0..presentation_ends[at] });
+        }
+    }
     if let KeyboardInfo::Visible { frame } = keyboard {
         let end = elements.len();
         covers.push(Cover { kind: CoverKind::Keyboard, at: end, end, rect: *frame, over: 0..end });
@@ -460,11 +490,72 @@ fn covers(elements: &[Element], ends: &[usize], viewport: ViewportSize, keyboard
     covers
 }
 
-/// Whether something is in front of an element where a tap would land.
-fn is_covered(at: usize, on_keyboard: bool, elements: &[Element], ends: &[usize], covers: &[Cover]) -> bool {
-    let frame = elements[at].frame;
-    let bar_of = covers.iter().find(|cover| matches!(cover.kind, CoverKind::Bar { .. }) && (cover.at..cover.end).contains(&at));
-    covers.iter().any(|cover| {
+/// The elements that take a tap themselves, each with the part of it that its scrollers show.
+fn controls(elements: &[Element], screen: Rect) -> Vec<(usize, Rect)> {
+    let mut controls = Vec::new();
+    let mut open: Vec<(usize, Rect)> = Vec::new();
+    for (at, element) in elements.iter().enumerate() {
+        while open.pop_if(|(last, _)| elements[*last].depth >= element.depth).is_some() {}
+        let clip = open.last().map_or(screen, |(_, clip)| *clip);
+        let shown = clip.clip(&element.frame);
+        if element.takes_tap() && !shown.is_empty() {
+            controls.push((at, shown));
+        }
+        open.push((at, if element.is_scroller() && !element.frame.is_empty() { shown } else { clip }));
+    }
+    controls
+}
+
+/// The bar around the search field of a toolbar, when it floats: it stands clear of both sides of the screen.
+fn floating_search_bar(elements: &[Element], ends: &[usize], toolbar: usize, viewport: ViewportSize) -> Option<Rect> {
+    let field = (toolbar..ends[toolbar]).find(|at| elements[*at].kind == SEARCH_FIELD && !elements[*at].frame.is_empty())?;
+    let mut holders = (toolbar..=field).filter(|at| ends[*at] > field).map(|at| elements[at].frame);
+    let bar = holders.find(|frame| !frame.is_empty() && frame.height <= viewport.height * TALLEST_BAR)?;
+    (bar.x > 0.0 && bar.x + bar.width < viewport.width).then_some(bar)
+}
+
+/// What decides where a tap on an element goes.
+struct Front<'a> {
+    elements: &'a [Element],
+    ends: &'a [usize],
+    covers: Vec<Cover>,
+    controls: Vec<(usize, Rect)>,
+}
+
+impl Front<'_> {
+    /// Where a tap reaches an element: its center, or the middle of a part that is clear when something takes the touch at the
+    /// center. `clip` is what its scrollers show, and `in_front` which elements stay in front of it while it scrolls.
+    fn tap_point(&self, at: usize, on_keyboard: bool, clip: &Rect, in_front: &Range<usize>) -> Option<Point> {
+        let frame = self.elements[at].frame;
+        let center = frame.center();
+        if frame.is_empty() || !clip.contains(center) || self.is_covered(at, on_keyboard, center) {
+            return None;
+        }
+        let controls = self.controls.iter().filter(|(control, _)| in_front.contains(control) && self.elements[*control].frame != frame);
+        let mut taken: Vec<Rect> = controls.map(|(_, rect)| *rect).collect();
+        let is_blocked = taken.iter().any(|rect| rect.contains(center));
+        let bars = self.covers.iter().filter(|cover| cover.kind == CoverKind::SearchBar && self.is_in_front(cover, at, on_keyboard));
+        taken.extend(bars.map(|bar| bar.rect));
+        if !taken.iter().any(|rect| rect.contains(center)) {
+            return Some(center);
+        }
+        // A tap beside the center must not land on a control of the element's own either.
+        let own = self.controls.iter().filter(|(control, rect)| (at + 1..self.ends[at]).contains(control) && !rect.contains(center));
+        taken.extend(own.map(|(_, rect)| *rect));
+        clear_part(clip.clip(&frame), &taken)
+            .map(|part| part.center())
+            .filter(|point| !self.is_covered(at, on_keyboard, *point))
+            .or((!is_blocked).then_some(center))
+    }
+
+    fn is_covered(&self, at: usize, on_keyboard: bool, point: Point) -> bool {
+        let takes = |cover: &&Cover| cover.kind == CoverKind::Alert || (cover.kind != CoverKind::SearchBar && cover.rect.contains(point));
+        self.covers.iter().filter(takes).any(|cover| self.is_in_front(cover, at, on_keyboard))
+    }
+
+    fn is_in_front(&self, cover: &Cover, at: usize, on_keyboard: bool) -> bool {
+        let Self { elements, ends, covers, .. } = self;
+        let bar_of = covers.iter().find(|cover| matches!(cover.kind, CoverKind::Bar { .. }) && (cover.at..cover.end).contains(&at));
         let inside = (cover.at..cover.end).contains(&at);
         let is_ancestor = at < cover.at && ends[at] > cover.at;
         let is_behind = match (&cover.kind, bar_of.map(|bar| (bar.end, &bar.kind))) {
@@ -476,9 +567,26 @@ fn is_covered(at: usize, on_keyboard: bool, elements: &[Element], ends: &[usize]
             return false;
         }
         // The system lists some elements twice, once in the bar they are on and once beside it.
+        let frame = elements[at].frame;
         let twin = || cover.kind != CoverKind::Presented && elements.get(cover.at..cover.end).is_some_and(|parts| parts.iter().any(|part| part.frame == frame));
-        (cover.kind == CoverKind::Alert || cover.rect.contains(frame.center())) && !twin()
-    })
+        !twin()
+    }
+}
+
+/// The largest part of `rect` that is beside everything `taken`, found by cutting off what is in its middle.
+fn clear_part(mut rect: Rect, taken: &[Rect]) -> Option<Rect> {
+    while let Some(other) = taken.iter().find(|other| other.contains(rect.center())) {
+        let Rect { x, y, width, height } = rect;
+        let (right, bottom) = (other.x + other.width, other.y + other.height);
+        let parts = [
+            Rect { height: other.y - y, ..rect },
+            Rect { y: bottom, height: y + height - bottom, ..rect },
+            Rect { width: other.x - x, ..rect },
+            Rect { x: right, width: x + width - right, ..rect },
+        ];
+        rect = parts.into_iter().filter(|part| part.width >= CLEAR_PART && part.height >= CLEAR_PART).max_by(|a, b| a.area().total_cmp(&b.area()))?;
+    }
+    Some(rect)
 }
 
 /// Whether a vertical scroller has content above and below what it shows. Its indicator says how far it is scrolled and
@@ -702,7 +810,6 @@ mod tests {
         assert_eq!((read("1", SWITCH).1, read("0", SWITCH).1, read("1", SLIDER).1), (Some(Checked::State(true)), Some(Checked::State(false)), None));
     }
     const SLIDER: u16 = 33;
-    const CELL: u16 = 75;
 
     #[test]
     fn a_password_is_never_in_the_tree() {
@@ -734,6 +841,66 @@ mod tests {
         let tree = read(&elements, SCREEN, &ALL);
         let hittable: Vec<_> = tree.nodes.iter().filter(|node| node.hittable && node.role == "Button").filter_map(|node| node.label.as_deref()).collect();
         assert_eq!(hittable, ["back", "shown", "back twin"]);
+    }
+
+    fn tap(tree: &Tree, label: &str) -> Option<Point> {
+        let at = tree.nodes.iter().position(|node| node.label.as_deref() == Some(label)).unwrap_or_else(|| panic!("no {label}"));
+        tree.nodes[at].hittable.then_some(tree.taps[at])
+    }
+
+    #[test]
+    fn a_control_in_front_of_a_list_takes_the_tap_of_the_row_behind_it() {
+        let list = el(2, SCROLL_VIEW, "list", [0.0, 0.0, 390.0, 761.0]);
+        let row = |frame| el(3, BUTTON, "row", frame);
+        let footer = |kind| [el(2, OTHER, "", [0.0, 677.0, 390.0, 84.0]), el(3, kind, "Checkout", [0.0, 685.0, 390.0, 76.0])];
+        let seen = |parts: &[&[Element]]| tap(&read(&[&app(), parts.concat().as_slice()].concat(), SCREEN, &ALL), "row");
+        let half_covered = [list.clone(), row([0.0, 672.0, 390.0, 36.0])];
+        assert_eq!(seen(&[&half_covered, &footer(BUTTON)]), Some(Point { x: 195.0, y: 678.5 }), "the part above the footer");
+        assert_eq!(seen(&[&[list.clone(), row([0.0, 690.0, 390.0, 36.0])], &footer(BUTTON)]), None, "all of it is behind the footer");
+        let holder = el(3, OTHER, "row", [0.0, 672.0, 390.0, 36.0]);
+        let with_own = [list.clone(), holder, el(4, BUTTON, "More", [150.0, 672.0, 90.0, 13.0])];
+        assert_eq!(seen(&[&with_own, &footer(BUTTON)]), Some(Point { x: 315.0, y: 678.5 }), "beside its own button");
+
+        let center = Some(Point { x: 195.0, y: 690.0 });
+        assert_eq!(seen(&[&half_covered, &footer(OTHER)]), center, "a view that only holds others");
+        let cell = [
+            list.clone(),
+            el(3, CELL, "", [0.0, 672.0, 390.0, 36.0]),
+            el(4, SCROLL_VIEW, "", [0.0, 672.0, 390.0, 36.0]),
+            el(5, STATIC_TEXT, "row", [0.0, 672.0, 390.0, 36.0]),
+            el(4, SWITCH, "Notify", [150.0, 675.0, 90.0, 30.0]),
+        ];
+        assert_eq!(seen(&[&cell]), center, "a control of the same cell");
+        let inside = [list.clone(), row([0.0, 672.0, 390.0, 36.0]), el(4, BUTTON, "Edit", [150.0, 675.0, 90.0, 30.0])];
+        assert_eq!(seen(&[&inside]), center, "a control inside it");
+        let above = el(2, SCROLL_VIEW, "", [0.0, 0.0, 390.0, 600.0]);
+        assert_eq!(seen(&[&half_covered, &[above, el(3, BUTTON, "scrolled out", [0.0, 680.0, 390.0, 40.0])]]), center, "a row that another list hides");
+    }
+
+    /// Frames of the first screen of Settings on an iPhone 17 Pro with iOS 27.
+    #[test]
+    fn a_tap_stays_clear_of_what_a_floating_search_bar_takes_beyond_its_frame() {
+        let phone = ViewportSize { width: 402.0, height: 874.0 };
+        let full = [0.0, 0.0, 402.0, 874.0];
+        let seen = |y: f64, bar: [f64; 4], kind| {
+            let elements = [
+                el(0, APPLICATION, "Settings", full),
+                el(1, WINDOW, "", full),
+                el(2, COLLECTION_VIEW, "", full),
+                el(3, CELL, "General", [16.0, y, 370.0, 52.0]),
+                el(2, TOOLBAR, "", full),
+                el(3, OTHER, "", [0.0, 62.0, 0.0, 0.0]),
+                el(4, OTHER, "", bar),
+                el(5, kind, "Search", [bar[0], bar[1] + 10.0, bar[2], 28.0]),
+            ];
+            tap(&read(&elements, phone, &ALL), "General")
+        };
+        let floating = [28.0, 798.0, 346.0, 48.0];
+        assert_eq!(seen(755.0, floating, SEARCH_FIELD), Some(Point { x: 201.0, y: 761.5 }));
+        assert_eq!(seen(700.0, floating, SEARCH_FIELD), Some(Point { x: 201.0, y: 726.0 }), "clear of the bar");
+        assert_eq!(seen(766.0, floating, SEARCH_FIELD), Some(Point { x: 201.0, y: 792.0 }), "no part of it is clear");
+        assert_eq!(seen(755.0, floating, BUTTON), Some(Point { x: 201.0, y: 781.0 }), "a toolbar without a search field");
+        assert_eq!(seen(755.0, [0.0, 798.0, 402.0, 76.0], SEARCH_FIELD), Some(Point { x: 201.0, y: 781.0 }), "a bar that does not float");
     }
 
     /// Frames and classes of New Contact in Contacts on iOS 27: a sheet over a list, whose own bar is where the sheet's is.

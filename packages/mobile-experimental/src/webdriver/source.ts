@@ -143,6 +143,10 @@ function iosRole(name: string): string {
   return name.replace(/^XCUIElementType(?=[A-Z])/, '');
 }
 
+function hasTrait(traits: string | undefined, trait: string): boolean {
+  return traits?.split(',').some((each) => each.trim() === trait) === true;
+}
+
 const IOS_CHECKED: Readonly<Record<string, boolean>> = { '1': true, '0': false };
 const IOS_CHECKABLE: ReadonlySet<string> = new Set(['Switch', 'Toggle', 'CheckBox']);
 export const IOS_FIELDS: ReadonlySet<string> = new Set(['TextField', 'SecureTextField', 'SearchField', 'TextView']);
@@ -175,7 +179,7 @@ export function parseIosSource(source: string, facts: ScreenFacts): RawSnapshot 
       role,
       rect,
       enabled: given['enabled'] !== 'false',
-      selected: given['selected'] === 'true',
+      selected: given['selected'] === undefined ? hasTrait(given['traits'], 'Selected') : given['selected'] === 'true',
       focused: given['focused'] === 'true',
       secure,
       hintShowing: IOS_FIELDS.has(role) && placeholder !== undefined && given['value'] === placeholder,

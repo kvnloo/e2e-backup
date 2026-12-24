@@ -2,7 +2,7 @@ import { EngineError, SCROLL_STEP, type EngineCall, type LocatorAction, type Scr
 import { cancelled } from './errors.ts';
 import { scrollBoxAt, scrollBoxOf } from './nodes.ts';
 import type { MobileOptions } from './options.ts';
-import { aboveKeyboard, refind, type NodeBinding, type Screen, type ScreenRead } from './screen.ts';
+import { aboveKeyboard, bindNode, refind, type NodeBinding, type Screen, type ScreenRead } from './screen.ts';
 import { clipTo, dragToEdge, EDGE_DIRECTION, regionSignature, showsEdge } from './scroll-to.ts';
 import { centringDrags, dragWithin, measuresInDp, notActionable, sameRect, sleep, swipeDrags, type Drag, type InputBudget } from './support.ts';
 import type { SurfaceHost } from './surface-rest.ts';
@@ -97,7 +97,8 @@ export class SurfaceScroll {
       hiddenBelow: container.hiddenBelow || region.y + region.height < container.y + container.height - 1,
     };
     const androidUnit = measuresInDp(options) ? 'dp' : 'px';
-    const drags = centringDrags(rect, visible, options.platform === 'ios' ? 'points' : androidUnit);
+    const covered = container.hittable && bindNode(found, screen).aim?.blocked === 'covered';
+    const drags = centringDrags(rect, visible, options.platform === 'ios' ? 'points' : androidUnit, covered);
     if (drags.length === 0) return;
     await this.pan(drags, SCROLL_STEP.durationMs, input, operation.signal);
     rest.noteGesture(operation);

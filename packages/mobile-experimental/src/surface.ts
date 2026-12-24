@@ -24,7 +24,7 @@ import type { MobileAppDeclaration } from './app.ts';
 import { deviceLabel, isApksimId, type MobileResource, type SlotBinding } from './bindings.ts';
 import { closeDevice, OPEN_DEVICE_MS, openDevice, type DeviceAccess } from './connection.ts';
 import type { OpenMobileDriver } from './driver.ts';
-import { cancelled, densityUnknown, isAppNotOpen, isUnreadableScreen, runCommand } from './errors.ts';
+import { cancelled, densityUnknown, isAppNotOpen, isUnreadableScreen, message, runCommand } from './errors.ts';
 import { keyboardShownIn } from './keyboard.ts';
 import { requireLocale } from './locale.ts';
 import { resolveExpression } from './locate.ts';
@@ -443,9 +443,11 @@ export class NativeMobileSurface {
   async observe(operation: EngineCall, options: EngineObserveOptions | undefined, budget: InputBudget): Promise<EngineSnapshot> {
     this.apps.requireApp();
     if (options?.pixels === true && options.fullPage === true) throw unsupported('a device observation captures the screen; there is no page beyond it to capture');
-    const screen = await this.readScreen(operation, budget, this.settings.interactiveSnapshots);
+    const read = (): Promise<Screen> => this.readScreen(operation, budget, this.settings.interactiveSnapshots);
+    const first = await read();
+    const pixels = options?.pixels === true ? await this.screenshots.pixels(first, read, options.comparable === true, operation, budget) : undefined;
+    const screen = pixels?.screen ?? first;
     this.generation = new Map(screen.index.map((entry) => [entry.id, bindNode(entry, screen)]));
-    const pixels = options?.pixels === true ? await this.screenshots.pixels(screen, options.comparable === true, operation, budget) : undefined;
     const { state } = screen.capture.raw.keyboard;
     return {
       ...this.describeScreen(screen),
@@ -468,7 +470,7 @@ export class NativeMobileSurface {
     } catch (cause) {
       const arriving = isUnreadableScreen(cause) || (this.apps.isLaunching && isAppNotOpen(cause));
       if (operation.signal.aborted || !arriving || budget.remainingMs() < Date.now() - startedMs) throw cause;
-      return [];
+      throw new EngineError('NODE_STALE', message(cause), { retryable: true, cause });
     }
     const { handle } = this;
     const onEvent = handle?.traced === true ? handle.onEvent : undefined;
@@ -580,6 +582,6 @@ export class NativeMobileSurface {
   async screenshot(options: EngineScreenshotOptions, operation: EngineCall, budget: InputBudget): Promise<Blob> {
     this.apps.requireApp();
     rejectPartialScreenshot(options);
-    return this.screenshots.image(await this.readScreen(operation, budget), operation, budget);
+    return this.screenshots.image(() => this.readScreen(operation, budget), operation, budget);
   }
 }

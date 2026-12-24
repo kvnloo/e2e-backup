@@ -1551,6 +1551,19 @@ describe('deterministic actions', () => {
       expect(pans(h)).toEqual([]);
     });
 
+    it('drags a row that something in front of its scroll container covers to the middle, unless the container is covered too', async () => {
+      const covered = (...labels: readonly (string | undefined)[]) => ({
+        ...LIST_SNAPSHOT,
+        nodes: LIST_SNAPSHOT.nodes.map((node) => (labels.includes(node.label) ? { ...node, hittable: false } : node)),
+      });
+      const h = await listHarness(covered('Row 9'));
+      await h.handle.perform!((await observed(h, 'Row 9')).ref, { kind: 'scrollIntoView' }, operation());
+      expect(pans(h)).toEqual([{ from: { x: 195, y: 550 }, to: { x: 195, y: 280 }, durationMs: 800 }]);
+      const behindSheet = await listHarness(covered('Row 9', undefined));
+      await behindSheet.handle.perform!((await observed(behindSheet, 'Row 9')).ref, { kind: 'scrollIntoView' }, operation());
+      expect(pans(behindSheet)).toEqual([]);
+    });
+
     it("drags a node that reaches past its scroll container's edge to the middle", async () => {
       const h = await listHarness();
       await h.handle.perform!((await observed(h, 'Row 13')).ref, { kind: 'scrollIntoView' }, operation());

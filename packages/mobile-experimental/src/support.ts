@@ -196,13 +196,13 @@ export function dragWithin(box: Rect, direction: ScrollDirection, distance: numb
 
 const PX_TO_DP_ROUNDING = 0.01;
 
-export function centringDrags(rect: Rect, container: ScrollBox, unit: BoxUnit): Drag[] {
+export function centringDrags(rect: Rect, container: ScrollBox, unit: BoxUnit, covered = false): Drag[] {
   const top = container.y;
   const bottom = container.y + container.height;
   const end = rect.y + rect.height;
   const cutAbove = rect.y < top - 1 || (container.hiddenAbove && rect.y <= top + PX_TO_DP_ROUNDING);
   const cutBelow = end > bottom + 1 || (container.hiddenBelow && end >= bottom - PX_TO_DP_ROUNDING);
-  if (!cutAbove && !cutBelow) return [];
+  if (!covered && !cutAbove && !cutBelow) return [];
 
   const offset = rect.height > container.height
     ? Math.max(rect.y - top, 0) + Math.min(end - bottom, 0)

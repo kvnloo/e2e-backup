@@ -569,7 +569,7 @@ export function isWithin(entry: ProjectedNode, ancestor: ProjectedNode): boolean
   return false;
 }
 
-export function scrollBoxOf(entry: ProjectedNode | undefined): ScrollBox | undefined {
+export function scrollBoxOf(entry: ProjectedNode | undefined): (ScrollBox & { readonly hittable: boolean }) | undefined {
   for (let current = entry; current !== undefined; current = current.parent) {
     const box = current.kind === HORIZONTAL_SCROLL_KIND ? undefined : scrollBox(current);
     if (box !== undefined) return box;
@@ -591,12 +591,12 @@ const SCROLL_KINDS: ReadonlySet<string> = new Set([
   'grid-view',
 ]);
 
-function scrollBox(entry: ProjectedNode): ScrollBox | undefined {
+function scrollBox(entry: ProjectedNode): (ScrollBox & { readonly hittable: boolean }) | undefined {
   const rect = entry.node.rect;
   const scrolls = SCROLL_KINDS.has(entry.kind) || entry.raw.scrollable;
   if (!scrolls || entry.node.states?.hidden === true) return undefined;
   if (rect === undefined || rect.width <= 0 || rect.height <= 0) return undefined;
-  return { ...rect, hiddenAbove: entry.raw.hiddenAbove, hiddenBelow: entry.raw.hiddenBelow };
+  return { ...rect, hiddenAbove: entry.raw.hiddenAbove, hiddenBelow: entry.raw.hiddenBelow, hittable: entry.raw.hittable };
 }
 
 export function scrollBoxAt(index: readonly ProjectedNode[], point: Point, direction: ScrollDirection): ScrollBox | undefined {

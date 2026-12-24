@@ -474,7 +474,7 @@ impl State {
             |orientation| {
                 let viewport = self.viewport(orientation);
                 match target {
-                    Some(target) => Ok(self.locate(target, orientation, call)?.map(|(rect, look)| (rect.center(), Some(look)))),
+                    Some(target) => Ok(self.locate(target, orientation, call)?.map(|(point, look)| (point, Some(look)))),
                     None if viewport.contains(point) => Ok(Some((point, None))),
                     None => Err(DriverFailure::invalid_argument(format!(
                         "({}, {}) is outside the screen of {}x{} points",
@@ -486,11 +486,11 @@ impl State {
         Ok(Aim { seen, orientation, upright: hid::upright(seen, orientation, self.size), look })
     }
 
-    /// Where the target is, and the look that found it there. `None` once the interface no longer faces `orientation`.
-    fn locate(&mut self, target: &NodeTarget, orientation: Orientation, call: &Call) -> Outcome<Option<(Rect, Look)>> {
+    /// Where a tap reaches the target, and the look that found it there. `None` once the interface no longer faces `orientation`.
+    fn locate(&mut self, target: &NodeTarget, orientation: Orientation, call: &Call) -> Outcome<Option<(Point, Look)>> {
         const ALL: SnapshotParams = SnapshotParams { interactive_only: false, max_depth: None, max_children: None };
         let viewport = self.viewport(orientation);
-        let (mut last, mut turned) = (None, false);
+        let (mut last, mut tap, mut turned) = (None, None, false);
         let mut missing: Option<Instant> = None;
         let in_motion = self.in_motion.take();
         // Nobody watched whether the screen could be drawn on since a swipe, so it has to be still from here on.
@@ -507,7 +507,10 @@ impl State {
             if turned {
                 return Err(DriverFailure::engine("the device turned"));
             }
-            let seen = target.find(&tree::read(&look.list, viewport, &ALL).nodes).map(Seen::from);
+            let tree = tree::read(&look.list, viewport, &ALL);
+            let found = target.find(&tree.nodes);
+            tap = found.map(|node| tree.taps[node.index as usize]);
+            let seen = found.map(Seen::from);
             last = Some(look);
             if seen.is_some() {
                 missing = None;
@@ -530,7 +533,8 @@ impl State {
         if turned {
             return Ok(None);
         }
-        Ok(Some(rect?).zip(last))
+        rect?;
+        Ok(tap.zip(last))
     }
 
     fn swipe(&mut self, params: &SwipeParams, call: &Call) -> Outcome<()> {

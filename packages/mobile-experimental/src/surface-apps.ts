@@ -7,7 +7,6 @@ import { pinnedApp, type SlotBinding } from './bindings.ts';
 import { answered, appNotInstalled, cancelled, DriverCallError, isAppNotInstalled, isAppNotOpen, isUnreadableScreen, message, runCommand, translateError } from './errors.ts';
 import { launchArgumentList, launchArgumentsForOpen, type ResolvedLaunchArguments } from './launch-arguments.ts';
 import { assertAppId, linkLabel } from './links.ts';
-import { obj } from './objects.ts';
 import type { DevicePermission, LaunchPermissions, MobileOptions } from './options.ts';
 import { assertPermission, assertPermissions } from './permissions.ts';
 import { boundedCall, invalidState, sleep, unsupported, type InputBudget, type Operation } from './support.ts';
@@ -42,7 +41,9 @@ export interface AppLaunchOptions {
   readonly permissions?: LaunchPermissions | undefined;
 }
 
-type StartAppOptions = Pick<AppLaunchOptions, 'launchArguments' | 'permissions'> & { readonly relaunch?: boolean };
+type Running = 'yes' | 'no' | 'unknown';
+
+type StartAppOptions = Pick<AppLaunchOptions, 'launchArguments' | 'permissions'>;
 
 const LAUNCH_READ_RETRY_MS = 200;
 
@@ -50,6 +51,7 @@ const LAUNCH_READ_RETRY_CAP_MS = 10_000;
 
 interface OpenApps {
   readonly launched: Map<string, string>;
+  readonly uncertain: Set<string>;
   pinnedId: string | undefined;
   session: { readonly id: string | undefined } | undefined;
 }
@@ -88,7 +90,7 @@ export class SurfaceApps {
   }
 
   openHandle(): void {
-    this.open = { launched: new Map(), pinnedId: undefined, session: undefined };
+    this.open = { launched: new Map(), uncertain: new Set(), pinnedId: undefined, session: undefined };
   }
 
   closeHandle(): void {
@@ -127,9 +129,10 @@ export class SurfaceApps {
     this.host.screenReplaced();
   }
 
-  openApp(app: string, options: StartAppOptions, operation: Operation): Promise<void> {
+  openApp(app: string, { relaunch }: { readonly relaunch?: boolean }, operation: Operation): Promise<void> {
     return this.lifecycle(operation.signal, async () => {
-      await this.startApp(app, options, operation);
+      const brought = async (): Promise<Running> => ((await this.isRunning(app, operation)) === 'unknown' ? 'unknown' : 'yes');
+      await this.startApp(app, relaunch === true ? 'no' : await brought(), {}, operation);
       await this.ensureReadable(app, { signal: operation.signal, timeoutMs: LAUNCH_READ_RETRY_CAP_MS });
     });
   }
@@ -167,13 +170,21 @@ export class SurfaceApps {
     throw appNotInstalled(new DriverCallError({ code: 'APP_NOT_INSTALLED', message: `${app} is not installed`, delivered: false, retryable: false }), app, this.link.where, action);
   }
 
-  private async startApp(app: string, options: StartAppOptions, operation: Operation): Promise<void> {
+  private async isRunning(app: string, operation: Operation): Promise<Running> {
+    const id = this.open?.launched.get(app);
+    if (id === undefined) return 'no';
+    if (this.open?.uncertain.has(id) !== true) return 'yes';
+    const front = await this.link.command('foreground app', (driver, call) => driver.foregroundApp(call), operation).catch(() => null);
+    return front?.bundleId === id ? 'yes' : 'unknown';
+  }
+
+  private async startApp(app: string, running: Running, options: StartAppOptions, operation: Operation): Promise<void> {
     assertAppId(app);
     if (options.permissions !== undefined) assertPermissions('app.open({ permissions })', options.permissions, 'INVALID_ARGUMENT');
-    const relaunch = options.relaunch === true;
-    const configured = relaunch && app === this.pinnedApp;
-    const launchArguments = launchArgumentsForOpen(this.platform, options.launchArguments) ?? (configured ? this.declared.launchArguments : undefined);
-    const permissions = options.permissions ?? (configured ? this.declared.permissions : undefined);
+    const relaunch = running === 'no' || (running === 'unknown' && hasLaunchOptions(options));
+    const declared = app === this.pinnedApp ? this.declared : {};
+    const launchArguments = launchArgumentsForOpen(this.platform, options.launchArguments) ?? (running === 'yes' ? undefined : declared.launchArguments);
+    const permissions = options.permissions ?? (running === 'no' ? declared.permissions : undefined);
     if (permissions !== undefined) await this.presetPermissions(app, permissions, operation);
     await this.link.timed('launch', this.launchApp(app, relaunch, launchArguments, operation));
   }
@@ -239,6 +250,7 @@ export class SurfaceApps {
   private async permission(permission: Permission, state: PermissionState, app: string, operation: Operation): Promise<void> {
     const label = `permission ${permission} ${state}`;
     const bundleId = await this.bundleIdOf(app, operation, `${label} for`);
+    this.open?.uncertain.add(bundleId);
     await this.link.command(label, (driver, call) => driver.setPermission({ bundleId, permission, state }, call), operation).catch((error: unknown) => {
       throw appNotInstalled(error, app, this.link.where, `${label} for`);
     });
@@ -256,7 +268,10 @@ export class SurfaceApps {
       launched.set(target, id);
       if (name !== undefined) launched.set(name, id);
     }
-    if (id !== undefined) this.identity = id;
+    if (id !== undefined) {
+      open.uncertain.delete(id);
+      this.identity = id;
+    }
     this.launching = true;
     this.host.screenReplaced();
     this.host.rest.noteOpened();
@@ -277,12 +292,12 @@ export class SurfaceApps {
     return this.lifecycle(operation.signal, async () => {
       const app = options.app ?? this.pinnedApp;
       if (app === undefined) throw unsupported(`app.open() needs the target's \`app.bundleId\`, or ${UNINSTALLED_BUILD}`);
-      const running = this.open?.launched.has(app) === true;
-      if (running && options.restart !== true && (options.launchArguments !== undefined || options.permissions !== undefined)) {
+      const running = options.restart === true ? 'no' : await this.isRunning(app, operation);
+      if (running === 'yes' && hasLaunchOptions(options)) {
         const hint = app === this.pinnedApp ? ' or call app.close() first' : '';
         throw new TestError('INVALID_ARGUMENT', `the app is already running; pass { restart: true }${hint}`);
       }
-      await this.startApp(app, obj({ relaunch: !running || options.restart === true, launchArguments: options.launchArguments, permissions: options.permissions }), operation);
+      await this.startApp(app, running, options, operation);
       await this.ensureReadable(app, operation);
     });
   }
@@ -300,7 +315,10 @@ export class SurfaceApps {
           "screen.navigate() needs an app on iOS: pass { app }, or pin one with the engine's app.bundleId or app.appPath; the session observes the app a link is opened into",
         );
       }
-      if (target !== undefined && target === pinned && open?.launched.has(target) !== true) await this.startApp(target, { relaunch: true }, operation);
+      if (target !== undefined && target === pinned) {
+        const running = await this.isRunning(target, operation);
+        if (running !== 'yes') await this.startApp(target, running, {}, operation);
+      }
       const bundleId = target === undefined ? undefined : await this.bundleIdOf(target, operation, 'open');
       const params: AppOpenParams = { ...(bundleId === undefined ? {} : { bundleId }), url: url.href, relaunch: false, arguments: [], environment: {} };
       const driver = this.link.requireDriver();
@@ -343,10 +361,8 @@ export class SurfaceApps {
     const bundleId = app === undefined || app.includes('.') || !reinstall ? app : await this.findApp(app, operation);
     const named = bundleId?.includes('.') === true ? { bundleId } : {};
     const installed = await this.appCommand(`install ${resolved}`, (driver, call) => driver.installApp({ path: resolved, reinstall, ...named }, call), operation);
-    if (reinstall) {
-      this.forget(app);
-      this.forget(installed.bundleId);
-    }
+    if (reinstall) this.forget(app);
+    if (reinstall || this.open?.launched.has(installed.bundleId) === true) this.forget(installed.bundleId);
     if (engineBuild) {
       const pinned = this.pinnedApp;
       this.installedApp = installed.bundleId;
@@ -421,6 +437,10 @@ export class SurfaceApps {
     const isPinned = raw.appBundleId === undefined ? canonical(foreground) === pinnedId : raw.appBundleId === pinnedId;
     return isPinned ? 'app' : foreground;
   }
+}
+
+function hasLaunchOptions({ launchArguments, permissions }: StartAppOptions): boolean {
+  return launchArguments !== undefined || permissions !== undefined;
 }
 
 function linkFailure(cause: Error, url: URL, target: string | undefined, where: string | undefined): EngineError | ConfigurationError {

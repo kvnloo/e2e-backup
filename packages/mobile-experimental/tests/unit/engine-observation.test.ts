@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Refusal, unreadable, type DriverMethod } from '../helpers/fake-driver.ts';
 import { decodePng, encodePng } from '../helpers/png.ts';
+import { launch } from '@e2e-dev/core';
 import type { EngineSnapshot, EngineCall } from '@e2e-dev/core/engine';
+import { expect as expectScreen } from 'e2e';
 import { ANDROID_APP_PACKAGE, ANDROID_ID_SNAPSHOT, SETTINGS_NODES, SETTINGS_SNAPSHOT, type NodeFixture } from '../helpers/screens.ts';
 import { cleanup, harness, openHandle, operation, testCall, type Harness } from '../helpers/harness.ts';
 import { autoAdvanceTimers, named, observed, testIdQuery, walk } from '../helpers/engine.ts';
@@ -9,6 +11,9 @@ import { autoAdvanceTimers, named, observed, testIdQuery, walk } from '../helper
 afterEach(() => {
   vi.useRealTimers();
 });
+
+const pixelAt = (image: ReturnType<typeof decodePng>, x: number, y: number) =>
+  [...image.pixels.subarray((y * image.width + x) * image.channels, (y * image.width + x) * image.channels + 3)];
 
 const NOWHERE = { x: 0, y: 0, width: 0, height: 0 };
 
@@ -208,6 +213,69 @@ describe('observation', () => {
     expect(unbounded.maskedRegionCount).toBe(0);
     await expect(h.handle.artifacts!.screenshot({}, operation())).rejects.toMatchObject({ category: 'configuration', code: 'POLICY_DENIED' });
     expect(h.fake.of('screenshot')).toHaveLength(screenshots);
+  });
+
+  it('withholds the pixels of a cut tree, which may leave out a secure field, and keeps those of a small complete one', async () => {
+    const h = harness();
+    shoot(h, encodePng({ width: 195, height: 422, channels: 4, pixels: new Uint8Array(195 * 422 * 4).fill(255) }));
+    await openHandle(h);
+    const nodes = [{ depth: 0, role: 'Application', label: 'Bank' }];
+
+    h.fake.respond('snapshot', () => ({ nodes, truncated: true }));
+    const cut = await h.handle.observe!({ pixels: true }, operation());
+    expect(cut).toMatchObject({ truncated: true, maskedRegionCount: 0 });
+    expect(cut.pixels).toBeUndefined();
+    await expect(h.handle.artifacts!.screenshot({}, operation())).rejects.toMatchObject({ category: 'configuration', code: 'POLICY_DENIED' });
+    expect(h.fake.of('screenshot')).toEqual([]);
+
+    h.fake.respond('snapshot', () => ({ nodes, truncated: false }));
+    expect((await h.handle.observe!({ pixels: true }, operation())).pixels).toBeDefined();
+    await expect(h.handle.artifacts!.screenshot({}, operation())).resolves.toBeInstanceOf(Blob);
+  });
+
+  it('masks a secure field that moves during a capture where a second one finds it, and withholds the image while it keeps moving', async () => {
+    const h = harness();
+    shoot(h, encodePng({ width: 195, height: 422, channels: 4, pixels: new Uint8Array(195 * 422 * 4).fill(255) }));
+    await openHandle(h);
+    let tops: number[] = [];
+    const showAt = (...next: number[]): void => {
+      tops = next;
+      h.fake.respond('snapshot', () => ({
+        nodes: [
+          { depth: 0, role: 'Application', label: 'Bank', rect: { x: 0, y: 0, width: 390, height: 844 } },
+          { depth: 1, role: 'SecureTextField', label: 'PIN', secure: true, rect: { x: 0, y: tops.length > 1 ? tops.shift() : tops[0], width: 390, height: 40 } },
+        ],
+      }));
+    };
+    const colors = (data: Uint8Array): number[][] => [120, 620].map((y) => pixelAt(decodePng(data), 100, y / 2));
+
+    showAt(100, 600);
+    const moved = await h.handle.observe!({ pixels: true }, operation());
+    expect(moved.maskedRegionCount).toBe(1);
+    expect(named(moved.root, 'PIN').rect).toMatchObject({ y: 600 });
+    expect(colors(moved.pixels!.data)).toEqual([[255, 255, 255], [0, 0, 0]]);
+    showAt(100, 600);
+    const written = await h.handle.artifacts!.screenshot({}, operation());
+    expect(colors(new Uint8Array(await written.arrayBuffer()))).toEqual([[255, 255, 255], [0, 0, 0]]);
+
+    showAt(100, 300, 600);
+    const moving = await h.handle.observe!({ pixels: true }, operation());
+    expect(moving.pixels).toBeUndefined();
+    const before = h.fake.of('screenshot').length;
+    showAt(100, 300, 600);
+    await expect(h.handle.artifacts!.screenshot({}, operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('moved') });
+    expect(h.fake.of('screenshot')).toHaveLength(before + 2);
+  });
+
+  it('reads the screen once for an image with no secure field to mask', async () => {
+    const h = harness();
+    shoot(h, encodePng({ width: 195, height: 422, channels: 4, pixels: new Uint8Array(195 * 422 * 4) }));
+    await openHandle(h);
+    h.fake.respond('snapshot', () => ({ nodes: SETTINGS_NODES.filter((node) => node.secure !== true) }));
+    const before = h.fake.calls.length;
+    await h.handle.observe!({ pixels: true }, operation());
+    await h.handle.artifacts!.screenshot({}, operation());
+    expect(h.fake.methods(before)).toEqual(['snapshot', 'screenshot', 'snapshot', 'screenshot']);
   });
 
   it('masks a secure field on a screenshot that came back turned 90 degrees from the screen', async () => {
@@ -487,9 +555,6 @@ describe('Android coordinates', () => {
       screen(width, height, density, [{ depth: 1, role: 'android.widget.EditText', label: 'Password', secure: true, rect: dp(rect, density) }]),
     );
   const resolvedScale = ({ pixels, viewport }: EngineSnapshot) => pixels!.scale ?? decodePng(pixels!.data).width / viewport.width;
-  const pixelAt = (image: ReturnType<typeof decodePng>, x: number, y: number) =>
-    [...image.pixels.subarray((y * image.width + x) * image.channels, (y * image.width + x) * image.channels + 3)];
-
   const tapPad = (h: Harness) =>
     h.fake.respond('snapshot', () =>
       screen(1080, 2400, 2.625, [{ depth: 1, role: 'android.widget.Button', label: 'Pad', rect: dp({ x: 105, y: 1050, width: 630, height: 263 }, 2.625) }]),
@@ -722,20 +787,46 @@ describe('a screen the driver cannot read yet', () => {
     throw unreadable();
   };
 
-  it('returns empty for locate while unreadable so polling waits, but fails observe and other snapshot errors', async () => {
+  it('fails a locate as retryable while the screen is unreadable, so polling waits, but fails observe and other snapshot errors', async () => {
     const h = harness({ platform: 'android' });
     await openHandle(h);
     h.fake.respond('snapshot', refuse);
-    await expect(h.handle.locate!(ABOUT, operation())).resolves.toEqual([]);
+    await expect(h.handle.locate!(ABOUT, operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true, message: expect.stringContaining('no content to read yet') });
     await expect(h.handle.observe!({}, operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
 
     h.fake.respond('snapshot', () => SETTINGS_SNAPSHOT);
     await expect(h.handle.locate!(ABOUT, operation())).resolves.toHaveLength(1);
 
+    h.fake.respond('snapshot', () => ({ nodes: [] }));
+    await expect(h.handle.locate!(ABOUT, operation())).resolves.toEqual([]);
+
     h.fake.respond('snapshot', () => {
       throw new Refusal('ENGINE_FAILURE', 'adb went away');
     });
     await expect(h.handle.locate!(ABOUT, operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+  });
+
+  it('does not take an unreadable screen for one without the element', async () => {
+    const h = harness();
+    await using context = await launch(h.engine, { timeout: 5_000 });
+    await context.app.open();
+    const about = context.screen.getByText('About');
+    const missing = context.screen.getByText('Missing');
+    for (const matches of [
+      () => expectScreen(about).toHaveCount(0, { timeout: 300 }),
+      () => expectScreen(about).toBeHidden({ timeout: 300 }),
+    ]) {
+      let unread = true;
+      h.fake.respond('snapshot', () => {
+        if (!unread) return SETTINGS_SNAPSHOT;
+        unread = false;
+        throw unreadable();
+      });
+      await expect(matches()).rejects.toMatchObject({ code: 'ASSERTION_FAILED' });
+      expect(unread).toBe(false);
+    }
+    await expectScreen(missing).toHaveCount(0);
+    await expectScreen(missing).toBeHidden();
   });
 
   it('fails a locate whose capture spent the budget with the reason, so the wait ends saying why', async () => {
@@ -753,7 +844,7 @@ describe('a screen the driver cannot read yet', () => {
     }
   });
 
-  it('treats an app that is not open yet as empty only while launching after navigate, failing after a snapshot succeeds or after uninstall', async () => {
+  it('retries an app that is not open yet only while launching after navigate, failing after a snapshot succeeds or after uninstall', async () => {
     const notRunning = () => {
       throw new Refusal('APP_NOT_OPEN', 'com.foo is not running');
     };
@@ -761,7 +852,7 @@ describe('a screen the driver cannot read yet', () => {
     await openHandle(h);
     await h.handle.navigate!({ url: 'myapp://orders/42' }, { ...operation(), origin: 'test' });
     h.fake.respond('snapshot', notRunning);
-    await expect(h.handle.locate!(ABOUT, operation())).resolves.toEqual([]);
+    await expect(h.handle.locate!(ABOUT, operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
     h.fake.respond('snapshot', () => SETTINGS_SNAPSHOT);
     await expect(h.handle.locate!(ABOUT, operation())).resolves.toHaveLength(1);
     h.fake.respond('snapshot', notRunning);

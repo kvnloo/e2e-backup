@@ -2,17 +2,22 @@ import { ConfigurationError, EngineError, type EngineScreenshotOptions, type Obs
 import { cancelled, isDensityUnknown, runCommand } from './errors.ts';
 import type { MobileOptions } from './options.ts';
 import { maskPng, type PointScale } from './png.ts';
-import { secureBounds, type Screen } from './screen.ts';
+import { sameSecureBounds, secureBounds, type Screen } from './screen.ts';
 import { measuresInDp, unsupported, type InputBudget, type Operation } from './support.ts';
 import type { DriverLink } from './surface-link.ts';
 import type { Rect } from './wire.ts';
 
-type MaskedShot = { readonly data: Uint8Array; readonly problem?: undefined } | { readonly problem: 'density-changed' | 'size-mismatch' | 'unreadable' };
+type MaskedShot =
+  | { readonly data: Uint8Array; readonly masked: number; readonly screen: Screen; readonly problem?: undefined }
+  | { readonly problem: 'density-changed' | 'moved' | 'size-mismatch' | 'unplaced' | 'unreadable' };
 
 interface ScreenPixels {
   readonly pixels?: ObservationPixels;
   readonly masked: number;
+  readonly screen?: Screen;
 }
+
+type ReadScreen = () => Promise<Screen>;
 
 function withheld(reason: string): EngineError {
   return new EngineError('ENGINE_FAILURE', `${reason}; screenshot withheld`, { retryable: false });
@@ -35,16 +40,16 @@ export class SurfaceScreenshots {
     this.inDp = measuresInDp(options);
   }
 
-  async image(screen: Screen, operation: Operation, budget: InputBudget): Promise<Blob> {
-    const secure = secureBounds(screen);
-    if (secure === undefined) {
-      throw new ConfigurationError('POLICY_DENIED', 'a secure field on screen has no bounds to mask, so the screenshot is withheld');
-    }
-    const shot = await this.capture(screen, secure, false, operation, budget);
+  async image(read: ReadScreen, operation: Operation, budget: InputBudget): Promise<Blob> {
+    const shot = await this.capture(await read(), read, false, operation, budget);
     if (operation.signal.aborted) throw cancelled('screenshot cancelled');
     switch (shot.problem) {
       case undefined:
         return new Blob([shot.data.slice()], { type: 'image/png' });
+      case 'unplaced':
+        throw new ConfigurationError('POLICY_DENIED', 'the screen was read incompletely or a secure field on it has no bounds to mask, so the screenshot is withheld');
+      case 'moved':
+        throw withheld('the secure fields on screen moved while the screenshot was taken');
       case 'density-changed':
         throw withheld('the display density changed between the screen capture and the screenshot, so the secure fields on it can\'t be placed to mask them');
       case 'unreadable':
@@ -56,12 +61,10 @@ export class SurfaceScreenshots {
     }
   }
 
-  async pixels(screen: Screen, comparable: boolean, operation: Operation, budget: InputBudget): Promise<ScreenPixels | undefined> {
-    const secure = secureBounds(screen);
-    if (secure === undefined) return { masked: 0 };
+  async pixels(first: Screen, read: ReadScreen, comparable: boolean, operation: Operation, budget: InputBudget): Promise<ScreenPixels | undefined> {
     let shot: MaskedShot;
     try {
-      shot = await this.capture(screen, secure, comparable, operation, budget);
+      shot = await this.capture(first, read, comparable, operation, budget);
     } catch (cause) {
       if ((cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT') || isDensityUnknown(cause)) throw cause;
       return undefined;
@@ -69,19 +72,32 @@ export class SurfaceScreenshots {
     if (operation.signal.aborted) throw cancelled('screenshot cancelled');
     if (shot.problem === 'unreadable') return undefined;
     if (shot.problem !== undefined) return { masked: 0 };
+    const { data, masked, screen } = shot;
     const scale = this.isAndroid ? { scale: this.inDp ? screen.capture.raw.scale : 1 } : {};
-    return { pixels: { data: shot.data, mediaType: 'image/png', ...scale }, masked: secure.length };
+    return { pixels: { data, mediaType: 'image/png', ...scale }, masked, screen };
   }
 
-  private async capture(screen: Screen, secure: readonly Rect[], normalizeStatusBar: boolean, operation: Operation, budget: InputBudget): Promise<MaskedShot> {
-    const { raw } = screen.capture;
-    const shot = await runCommand('screenshot', () => budget.read((call) => this.link.requireDriver().screenshot({ format: 'png', normalizeStatusBar }, call)), operation.signal, this.link.where);
-    const data = new Uint8Array(shot.data);
-    if (secure.length === 0) return { data };
-    if (this.isAndroid && shot.scale !== raw.scale) return { problem: 'density-changed' };
+  private async capture(first: Screen, read: ReadScreen, normalizeStatusBar: boolean, operation: Operation, budget: InputBudget): Promise<MaskedShot> {
+    let screen = first;
+    for (;;) {
+      const secure = secureBounds(screen);
+      if (secure === undefined) return { problem: 'unplaced' };
+      const shot = await runCommand('screenshot', () => budget.read((call) => this.link.requireDriver().screenshot({ format: 'png', normalizeStatusBar }, call)), operation.signal, this.link.where);
+      const data = new Uint8Array(shot.data);
+      if (secure.length === 0 && screen === first) return { data, masked: 0, screen };
+      if (this.isAndroid && shot.scale !== screen.capture.raw.scale) return { problem: 'density-changed' };
+      const after = await read();
+      if (sameSecureBounds(screen, after)) return this.mask(screen, data, secure);
+      if (screen !== first) return { problem: 'moved' };
+      screen = after;
+    }
+  }
+
+  private async mask(screen: Screen, data: Uint8Array, secure: readonly Rect[]): Promise<MaskedShot> {
+    if (secure.length === 0) return { data, masked: 0, screen };
     try {
       const masked = await maskPng(data, secure, this.maskScale(screen));
-      return masked === 'size-mismatch' ? { problem: masked } : { data: masked };
+      return masked === 'size-mismatch' ? { problem: masked } : { data: masked, masked: secure.length, screen };
     } catch {
       return { problem: 'unreadable' };
     }
