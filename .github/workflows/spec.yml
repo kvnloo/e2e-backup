@@ -531,12 +531,7 @@ jobs:
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      # Two tests are skipped until they are fixed for Linux: the first one's fake ADB closes its socket with input
-      # unread, which Linux turns into a reset, and the second one races its own 150 ms timeout.
-      - run: >-
-          cargo test --locked --workspace --
-          --skip android::tests::a_recording_with_no_index_fails_once_and_the_next_one_starts
-          --skip ios_xctest::tests::a_busy_runner_is_waited_for_and_then_gets_the_input_once
+      - run: cargo test --locked --workspace
       - uses: ./.github/actions/workspace-install
       - run: node scripts/native/build-native.ts mobile-experimental --target x86_64-unknown-linux-gnu
       - name: Check the addon needs no newer glibc than Node

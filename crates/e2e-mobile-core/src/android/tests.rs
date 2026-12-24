@@ -289,6 +289,7 @@ fn video(name: &str, show_touches: bool) -> VideoStartParams {
 /// A recorder that ends at once when it is interrupted, and leaves a file with no index.
 fn recorder(asked: &str, stream: &mut TcpStream, interrupted: &AtomicBool) -> bool {
     if asked.contains("exec screenrecord") {
+        read_exact(stream, 5);
         interrupted.store(false, Ordering::SeqCst);
         let _ = stream.write_all(&packet(1, b"e2e-pid=42\n"));
         while !interrupted.load(Ordering::SeqCst) {

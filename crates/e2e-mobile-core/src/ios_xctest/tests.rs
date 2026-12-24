@@ -174,7 +174,7 @@ fn a_busy_runner_is_waited_for_and_then_gets_the_input_once() {
     runner.client().send(Effect::Act, tap(), &call(5000)).unwrap();
     assert_eq!(runner.ops().len(), 4);
     let taken = Runner::start(|_, _| Answer::Refuse("BUSY", false));
-    let failure = taken.client().send(Effect::Act, tap(), &call(150)).err().unwrap();
+    let failure = taken.client().send(Effect::Act, tap(), &call(300)).err().unwrap();
     assert_eq!((failure.code, failure.delivered), (DriverErrorCode::Timeout, false));
     assert!(failure.message.contains("another client"));
 }
