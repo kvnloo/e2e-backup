@@ -18,6 +18,7 @@ export const EDGE_DIRECTION: Readonly<Record<ScrollEdge, ScrollDirection>> = { t
 export interface EdgeDevice {
   readonly holdMs: number;
   readonly dragLength: number;
+  readonly springs: boolean;
   drag(count: number): Promise<void>;
   read(): Promise<string | undefined>;
   remainingMs(): number;
@@ -47,7 +48,9 @@ export async function dragToEdge(device: EdgeDevice, before: string | undefined)
     let after = await device.read();
     readMs = Date.now() - readStarted;
     const { frames } = device;
-    if (after === last || frames?.showsEdge() === true || bounces(last, after, device.dragLength * MOST_BOUNCE)) {
+    const atEdge = frames?.showsEdge();
+    const moreAhead = !device.springs && atEdge === false;
+    if (after === last ? !moreAhead || doubted : atEdge === true || (!moreAhead && bounces(last, after, device.dragLength * MOST_BOUNCE))) {
       const waitMs = Math.min(REST_CAP_MS, device.remainingMs() - readMs);
       if (frames !== undefined && waitMs > 0 && (await frames.cameToRest(waitMs))) after = await device.read();
       else if (after !== last) after = await readStill(device, after, readMs);

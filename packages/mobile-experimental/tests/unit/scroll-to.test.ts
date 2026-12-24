@@ -98,7 +98,7 @@ describe('scrollTo on the device surface', () => {
     expect(phases).not.toContain('mobile.input');
   });
 
-  it.each([['ios', 60], ['android', 300]] as const)('drags the %s screen until a drag moves nothing, sending more drags per read while it moves', async (platform, durationMs) => {
+  it.each([['ios', 60], ['android', 100]] as const)('drags the %s screen until a drag moves nothing, sending more drags per read while it moves', async (platform, durationMs) => {
     const h = harness({ platform, transition: 0 });
     await openHandle(h);
     const { root } = await h.handle.observe!({}, operation());
@@ -137,13 +137,41 @@ describe('scrollTo on the device surface', () => {
     expect(drags).toBe(1);
   });
 
+  const list = (offset: number, hiddenBelow: boolean): ScreenFixture => {
+    const base = scrolled(offset);
+    return { ...base, nodes: base.nodes.map((node) => (node.label === 'Scroller' ? { ...node, scrollable: true, hiddenBelow } : node)) };
+  };
+
+  it('reads an Android fling as a fling while the list reports more rows, and confirms the edge on a screen at rest', async () => {
+    const h = harness({ platform: 'android', transition: 0 });
+    await openHandle(h);
+    const { root } = await h.handle.observe!({}, operation());
+    let atRest = false;
+    let reads = 0;
+    const waitsAfterRead: number[] = [];
+    h.fake.respond('swipe', () => {
+      atRest = false;
+      return null;
+    });
+    h.fake.respond('settle', () => {
+      waitsAfterRead.push(reads);
+      atRest = true;
+      return { settled: true, waitedMs: 0, frames: 0 };
+    });
+    h.fake.respond('snapshot', () => {
+      reads += 1;
+      if (reads <= 3) return list(reads * 40, true);
+      return list(atRest && reads > 4 ? 200 : 160, false);
+    });
+    await h.handle.perform!(root.ref, { kind: 'scrollTo', edge: 'bottom' }, operation());
+    expect(waitsAfterRead[0]).toBe(4);
+    expect(atRest).toBe(true);
+    expect(h.fake.of('settle')).toEqual(h.fake.of('settle').map(() => expect.objectContaining({ quietMs: 300 })));
+  });
+
   it('drags once more when a drag moved nothing while the list still reports rows past the edge', async () => {
     const h = await opened();
     const { root } = await h.handle.observe!({}, operation());
-    const list = (offset: number, hiddenBelow: boolean): ScreenFixture => {
-      const base = scrolled(offset);
-      return { ...base, nodes: base.nodes.map((node) => (node.label === 'Scroller' ? { ...node, scrollable: true, hiddenBelow } : node)) };
-    };
     screens(h, [list(0, true), list(0, true), list(90, false)]);
     const before = h.fake.calls.length;
     await h.handle.perform!(root.ref, { kind: 'scrollTo', edge: 'bottom' }, operation());

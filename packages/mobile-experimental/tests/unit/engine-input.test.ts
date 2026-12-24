@@ -656,12 +656,15 @@ describe('deterministic actions', () => {
   });
 
   it.each([
-    ['650 ms after its last change was read, once frames stop', true, 0, 850],
-    ['650 ms after a later read of another change', true, 500, 1_250],
-    ['after another round when the read that follows the wait shows another change', true, 700, 1_500],
-    ['no sooner than the whole transition while frames still change', false, 0, 2_000],
-  ] as const)('taps on a changed simulator screen %s', async (_name, settled, changesAt, expected) => {
-    const h = harness({ transition: 2_000 });
+    ['ios', '650 ms after its last change was read, once frames stop', true, 0, 850],
+    ['ios', '650 ms after a later read of another change', true, 500, 1_250],
+    ['ios', 'after another round when the read that follows the wait shows another change', true, 700, 1_500],
+    ['ios', 'no sooner than the whole transition while frames still change', false, 0, 2_000],
+    ['android', '300 ms after its last change was read, once frames stop', true, 0, 600],
+    ['android', '300 ms after a later read of another change', true, 500, 900],
+    ['android', 'no sooner than the whole transition while frames still change', false, 0, 2_000],
+  ] as const)('taps on a changed %s screen %s', async (platform, _name, settled, changesAt, expected) => {
+    const h = harness({ platform, transition: 2_000 });
     await openHandle(h);
     h.fake.respond('settle', () => ({ settled, waitedMs: 0, frames: 0 }));
     await sleep(2_100);
@@ -1869,7 +1872,7 @@ describe('deterministic actions', () => {
     await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
 
     expect(h.fake.lastArgs('tap')).toMatchObject({ point: { y: 142 }, target: { label: 'About' } });
-    expect(Date.now() - startedAt).toBe(400);
+    expect(Date.now() - startedAt).toBe(200);
     const reads = h.fake.of('snapshot').length;
     await tapsAtOnce(h, await observed(h, 'About'));
     expect(h.fake.of('snapshot')).toHaveLength(reads + 1);
@@ -1889,7 +1892,7 @@ describe('deterministic actions', () => {
 
     await h.handle.perform!(about.ref, { kind: 'tap' }, test());
 
-    expect(Date.now() - startedAt).toBe(2_000);
+    expect(Date.now() - startedAt).toBe(2_100);
     expect(h.fake.lastArgs('tap')).toMatchObject({ point: { y: y + 22 }, target: { label: 'About' } });
   });
 
@@ -1907,7 +1910,7 @@ describe('deterministic actions', () => {
 
     await h.handle.perform!(about.ref, { kind: 'tap' }, test());
 
-    expect(Date.now() - startedAt).toBe(200);
+    expect(Date.now() - startedAt).toBe(100);
     expect(h.fake.lastArgs('tap')).toMatchObject({ point: { y: 142 }, target: { label: 'About' } });
   });
 
@@ -1981,7 +1984,7 @@ describe('deterministic actions', () => {
 
     await h.handle.perform!(about.ref, { kind: 'tap' }, test());
 
-    expect(Date.now() - startedAt).toBe(100);
+    expect(Date.now() - startedAt).toBe(50);
     expect(captures).toBe(reads + 1);
     expect(h.fake.tapped().at(-1)).toBe('About');
   });
@@ -2077,7 +2080,7 @@ describe('deterministic actions', () => {
     expect(h.fake.of('snapshot')).toHaveLength(reads);
   });
 
-  it('holds the first tap after an Android launch 100 ms past the transition budget, until the screen reads as resting', async () => {
+  it('holds the first tap after an Android launch past the transition budget, until the screen reads as resting', async () => {
     const h = harness({ platform: 'android', transition: 120 });
     await openHandle(h);
     await sleep(100);
@@ -2086,7 +2089,7 @@ describe('deterministic actions', () => {
 
     await h.handle.perform!(about.ref, { kind: 'tap' }, test());
 
-    expect(Date.now() - startedAt).toBe(120);
+    expect(Date.now() - startedAt).toBe(70);
   });
 
   it('reads the screen 100 ms after a tap before tapping the same control again when nothing read it in between', async () => {

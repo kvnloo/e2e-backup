@@ -124,7 +124,9 @@ export interface MobileContextMembers {
   clearKeychain(): Promise<void>;
   /**
    * The app in front, read from the device. `INVALID_STATE` when no app is,
-   * such as on the home screen.
+   * such as on the home screen of an iPhone. On Android the home screen is an
+   * app too, and the answer is the launcher while an app the test opened has
+   * not been closed.
    */
   foregroundApp(): Promise<ForegroundApp>;
   /** Sends the device to its home screen. */

@@ -87,7 +87,7 @@ pub trait MobileSession: Send {
         fn list_apps() -> Vec<InstalledAppInfo>;
         /// Clears the app's data, and leaves it installed and closed.
         fn clear_app_data(bundle_id: &str) -> ();
-        /// `None` on the home screen.
+        /// `None` on the home screen, except on Android while an app the session opened is not closed: then it is the launcher.
         fn foreground_app() -> Option<ForegroundAppInfo>;
 
         fn snapshot(params: &SnapshotParams) -> RawSnapshot;

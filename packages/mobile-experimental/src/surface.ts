@@ -141,11 +141,9 @@ const SAME_SCREEN_READ_MS = 100;
 
 const STEADY_MS = 2_000;
 
-const STEADY_POLL_MS = 100;
+const POLL_MS = 100;
 
 const STEADY_REST_MS = 500;
-
-const COVER_POLL_MS = 100;
 
 const COVER_READ_MAX_AGE_MS = 1_000;
 
@@ -154,9 +152,20 @@ const CHECKED_MARGIN_MS = 50;
 
 const CAPTURE_REUSE_MS = 500;
 
-const REST_QUIET_MS = { control: 150, screen: 500, scroll: 100, gesture: 50 } as const;
+interface RestTiming {
+  readonly control: number;
+  readonly screen: number;
+  readonly scroll: number;
+  readonly gesture: number;
+  readonly edge: number;
+  readonly afterChange: number;
+  readonly pollMs: number;
+}
 
-const SCREEN_CHANGE_MS = 650;
+const REST_TIMING: Readonly<Record<MobileOptions['platform'], RestTiming>> = {
+  ios: { control: 150, screen: 500, scroll: 100, gesture: 50, edge: 100, afterChange: 650, pollMs: POLL_MS },
+  android: { control: 150, screen: 150, scroll: 100, gesture: 50, edge: 300, afterChange: 300, pollMs: 50 },
+};
 
 interface RestCondition {
   readonly quietMs: number;
@@ -168,10 +177,17 @@ const SETTLE_CAP_MS = 3_000;
 const DRAG_HOLD_MS = 600;
 const DRAG_MS = 500;
 
-const EDGE_DRAG_MS = 300;
+interface EdgeDrag {
+  readonly durationMs: number;
+  readonly gapMs: number;
+}
 
-const EDGE_FLICK_MS = 60;
-const EDGE_FLICK_GAP_MS = 150;
+const SLOW_EDGE_DRAG: EdgeDrag = { durationMs: 300, gapMs: 0 };
+
+const EDGE_DRAG: Readonly<Record<MobileOptions['platform'], EdgeDrag>> = {
+  ios: { durationMs: 60, gapMs: 150 },
+  android: { durationMs: 100, gapMs: 0 },
+};
 
 const MAX_LOCATED_REFS = 2048;
 
@@ -881,7 +897,8 @@ export class NativeMobileSurface {
 
   private changesLayout(screen: Screen): boolean {
     const known = this.layoutChangedAt === undefined ? this.screenBeforeAction : this.latestScreen;
-    return known?.read.layout !== screen.read.layout;
+    if (known?.read.layout !== screen.read.layout) return true;
+    return this.options.platform === 'android' && known.read.keyboardVisible !== screen.read.keyboardVisible;
   }
 
   private inDp(): boolean {
@@ -1003,7 +1020,7 @@ export class NativeMobileSurface {
 
   private retriesCover(cause: unknown, operation: EngineCall, input: InputBudget, nextTryMs: number): boolean {
     if (operation.origin !== 'test' || !isCoveredRefusal(cause) || input.hasSent) return false;
-    return input.remainingMs() > COVER_POLL_MS + nextTryMs;
+    return input.remainingMs() > this.pollMs + nextTryMs;
   }
 
   private async waitOutTransition(operation: EngineCall, budget: InputBudget, interval = this.settings.transitionMs, rest?: RestCondition): Promise<void> {
@@ -1034,7 +1051,15 @@ export class NativeMobileSurface {
   }
 
   private get seesFrames(): boolean {
-    return this.options.platform === 'ios' && this.driver?.session.device.kind === 'simulator';
+    return this.driver?.session.device.kind === (this.options.platform === 'ios' ? 'simulator' : 'emulator');
+  }
+
+  private get restTiming(): RestTiming {
+    return REST_TIMING[this.options.platform];
+  }
+
+  private get pollMs(): number {
+    return this.seesFrames ? this.restTiming.pollMs : POLL_MS;
   }
 
   private async cameToRest(quietMs: number, limitMs: number, budget: InputBudget): Promise<boolean> {
@@ -1046,14 +1071,16 @@ export class NativeMobileSurface {
   }
 
   private restAfterChange(): RestCondition {
-    return { quietMs: REST_QUIET_MS.control, notBefore: this.layoutChangedAt === undefined ? 0 : this.layoutChangedAt + SCREEN_CHANGE_MS };
+    const { control, afterChange } = this.restTiming;
+    return { quietMs: control, notBefore: this.layoutChangedAt === undefined ? 0 : this.layoutChangedAt + afterChange };
   }
 
   private restBeforeScreenAction(action: LocatorAction): RestCondition {
-    if (action.kind === 'swipe' && action.continuation) return { quietMs: REST_QUIET_MS.gesture, notBefore: 0 };
-    if (action.kind === 'swipe' && this.gestureAction === this.actions) return { quietMs: REST_QUIET_MS.scroll, notBefore: 0 };
+    const { gesture, scroll, screen, afterChange } = this.restTiming;
+    if (action.kind === 'swipe' && action.continuation) return { quietMs: gesture, notBefore: 0 };
+    if (action.kind === 'swipe' && this.gestureAction === this.actions) return { quietMs: scroll, notBefore: 0 };
     const changedBy = Math.max(this.layoutChangedAt ?? 0, this.lastActionAt + SAME_SCREEN_READ_MS);
-    return { quietMs: REST_QUIET_MS.screen, notBefore: changedBy + SCREEN_CHANGE_MS };
+    return { quietMs: screen, notBefore: changedBy + afterChange };
   }
 
   private readsLastAction(read: ScreenRead): boolean {
@@ -1121,7 +1148,7 @@ export class NativeMobileSurface {
     for (;;) {
       const wait = this.transitionWait(current);
       if (wait === 0 && fresh) return current;
-      const rest = swipesOn ? { quietMs: REST_QUIET_MS.scroll, notBefore: 0 } : this.restAfterChange();
+      const rest = swipesOn ? { quietMs: this.restTiming.scroll, notBefore: 0 } : this.restAfterChange();
       await this.waitOutTransition(operation, budget, wait, wait < this.settings.transitionMs ? undefined : rest);
       current = await this.relocated(current, operation, budget, input, pick);
       fresh = true;
@@ -1140,15 +1167,15 @@ export class NativeMobileSurface {
     if (this.rest?.read === entry.read) return entry;
     if (this.seesFrames && deadline > Date.now()) {
       const limitMs = Math.min(STEADY_REST_MS, deadline - Date.now(), budget.remainingMs());
-      if (await this.timed('wait.stability', this.cameToRest(REST_QUIET_MS.control, limitMs, budget))) return this.relocated(entry, operation, budget, input, pick);
+      if (await this.timed('wait.stability', this.cameToRest(this.restTiming.control, limitMs, budget))) return this.relocated(entry, operation, budget, input, pick);
     }
     for (;;) {
-      const startsAt = Date.now() + STEADY_POLL_MS;
+      const startsAt = Date.now() + this.pollMs;
       if (startsAt >= deadline) return current;
       if (startsAt + current.read.durationMs >= Date.now() + budget.remainingMs()) {
         throw new EngineError('OPERATION_TIMEOUT', 'the action budget cannot fit the check that the screen stopped moving', { retryable: false });
       }
-      await this.timed('wait.stability', sleep(STEADY_POLL_MS, operation.signal));
+      await this.timed('wait.stability', sleep(this.pollMs, operation.signal));
       if (operation.signal.aborted) throw cancelled('stability wait cancelled');
       const next = await this.relocated(current, operation, budget, input, pick);
       const steady =
@@ -1449,7 +1476,7 @@ export class NativeMobileSurface {
           }
           covered = { cause: refusal, locatedBy };
         }
-        await sleep(COVER_POLL_MS, signal);
+        await sleep(this.pollMs, signal);
       }
     };
     await this.track(tries());
@@ -1549,28 +1576,29 @@ export class NativeMobileSurface {
     const region = this.scrollRegion(rect, first.viewport, first.read, entry === undefined ? 'the screen' : `node ${entry.id}`);
     const signature = ({ index, read }: Screen): string | undefined => (read.complete ? regionSignature(index, region) : undefined);
     const { x, y, dx, dy } = dragWithin(region, EDGE_DIRECTION[edge], 0.5);
-    const flicks = this.seesFrames;
-    const durationMs = flicks ? EDGE_FLICK_MS : EDGE_DRAG_MS;
+    const { seesFrames } = this;
+    const { durationMs, gapMs } = seesFrames ? EDGE_DRAG[this.options.platform] : SLOW_EDGE_DRAG;
     const swipe = { from: { x, y }, to: { x: x + dx, y: y + dy }, durationMs };
     let shown = first;
     await dragToEdge({
-      holdMs: flicks ? EDGE_FLICK_MS + EDGE_FLICK_GAP_MS : EDGE_DRAG_MS,
+      holdMs: durationMs + gapMs,
       dragLength: Math.max(Math.abs(dx), Math.abs(dy)),
+      springs: this.options.platform === 'ios',
       drag: async (count) => {
         for (let sent = 0; sent < count; sent += 1) {
           if (operation.signal.aborted) throw cancelled('scrollTo cancelled');
           await input.swipe((call) => driver.swipe(swipe, call), durationMs);
-          if (flicks) await sleep(EDGE_FLICK_GAP_MS, operation.signal);
+          if (gapMs > 0) await sleep(gapMs, operation.signal);
         }
       },
       read: async () => {
         shown = await this.readScreen(operation, input);
         return signature(shown);
       },
-      ...(flicks
+      ...(seesFrames
         ? {
           frames: {
-            cameToRest: (limitMs) => this.cameToRest(REST_QUIET_MS.scroll, limitMs, input),
+            cameToRest: (limitMs) => this.cameToRest(this.restTiming.edge, limitMs, input),
             showsEdge: () => showsEdge(shown.index, region, edge),
           },
         }

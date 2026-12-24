@@ -219,7 +219,7 @@ operations! {
     fn list_apps = "listApps" "sessionId: string, call: CallOptions" -> "Promise<Envelope<InstalledAppInfo[]>>" |session, call| session.list_apps(call);
     #[doc = "Clears the app's data, and leaves it installed and closed."]
     fn clear_app_data = "clearAppData" "sessionId: string, bundleId: string, call: CallOptions" -> "Promise<Envelope<null>>" |session, call, bundle_id: String| session.clear_app_data(&bundle_id, call);
-    #[doc = "The app in front; `null` on the home screen."]
+    #[doc = "The app in front; `null` on the home screen, except on Android while an app the session opened is not closed: then it is the launcher."]
     fn foreground_app = "foregroundApp" "sessionId: string, call: CallOptions" -> "Promise<Envelope<ForegroundAppInfo | null>>" |session, call| session.foreground_app(call);
     #[doc = "Reads the accessibility tree."]
     fn snapshot = "snapshot" "sessionId: string, params: SnapshotParams, call: CallOptions" -> "Promise<Envelope<RawSnapshot>>" |session, call, params: SnapshotParams| session.snapshot(&params, call);

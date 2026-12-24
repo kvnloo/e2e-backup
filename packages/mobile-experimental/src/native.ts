@@ -59,7 +59,7 @@ export declare function fill(sessionId: string, params: FillParams, call: CallOp
 /** Folds or unfolds the device. */
 export declare function fold(sessionId: string, pose: FoldPose, call: CallOptions): Promise<Envelope<null>>
 
-/** The app in front; `null` on the home screen. */
+/** The app in front; `null` on the home screen, except on Android while an app the session opened is not closed: then it is the launcher. */
 export declare function foregroundApp(sessionId: string, call: CallOptions): Promise<Envelope<ForegroundAppInfo | null>>
 
 /** Goes to the home screen. */
