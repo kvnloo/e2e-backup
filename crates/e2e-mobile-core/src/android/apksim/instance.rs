@@ -69,7 +69,7 @@ impl Instances {
     pub fn instance(&self, name: &str, call: &Call) -> Outcome<Instance> {
         let refuse = |path: &Path, why: &str| {
             DriverFailure::invalid_config(format!("{}: {} {why}, so it is not used", call.label(), path.display()))
-                .with_hint("apksim instances belong to one user: remove the directory, and install the app again")
+                .with_hint("apksim instances belong to one user: take the others' access away with `chmod go-w`, or remove it and install the app again")
         };
         let directory = self.runs().join(name);
         for (path, seen) in [
@@ -80,7 +80,7 @@ impl Instances {
             match seen {
                 Ok(seen) if seen.is_symlink() => return Err(refuse(&path, "is a link")),
                 Ok(seen) if !seen.is_dir() => return Err(refuse(&path, "is no directory")),
-                Ok(seen) if !is_own(&seen) => return Err(refuse(&path, "belongs to another user or can be written by all")),
+                Ok(seen) if !is_own(&seen) => return Err(refuse(&path, "belongs to another user or can be written by others")),
                 Ok(_) => {}
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
                 Err(error) => return Err(DriverFailure::engine(format!("{}: could not look at {}: {error}", call.label(), path.display()))),
@@ -102,7 +102,7 @@ impl Instances {
 fn is_own(seen: &Metadata) -> bool {
     // SAFETY: takes nothing and cannot fail.
     let user = unsafe { libc::geteuid() };
-    seen.uid() == user && seen.mode() & 0o002 == 0
+    seen.uid() == user && seen.mode() & 0o022 == 0
 }
 
 pub struct Instance {

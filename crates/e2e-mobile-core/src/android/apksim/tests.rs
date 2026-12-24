@@ -1,3 +1,4 @@
+use super::cli::tests::{kill, started};
 use super::instance::{Instance, Instances};
 use super::secrets::{Ime, Secrets};
 use super::session::ApksimSession;
@@ -10,9 +11,10 @@ use crate::android::protocol::{Node, bits};
 use crate::driver::MobileSession;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -40,11 +42,16 @@ fn ok(payload: impl AsRef<[u8]>) -> Vec<u8> {
 /// The instances of a test, in a directory whose path is short enough for a socket.
 struct Home(PathBuf);
 
+/// One that only its user writes in, whatever this user lets others do by default.
+fn own_directory(path: &Path) {
+    std::fs::DirBuilder::new().recursive(true).mode(0o755).create(path).unwrap();
+}
+
 impl Home {
     fn new() -> Self {
         static HOMES: AtomicU64 = AtomicU64::new(0);
         let root = std::env::temp_dir().join(format!("as{}-{}", std::process::id(), HOMES.fetch_add(1, Ordering::Relaxed)));
-        std::fs::create_dir_all(root.join("run")).unwrap();
+        own_directory(&root.join("run"));
         Self(root)
     }
 
@@ -53,7 +60,7 @@ impl Home {
     }
 
     fn create(&self, name: &str) -> Instance {
-        std::fs::create_dir_all(self.0.join("run").join(name)).unwrap();
+        own_directory(&self.0.join("run").join(name));
         self.instances().instance(name, &call(5000)).unwrap()
     }
 }
@@ -225,6 +232,73 @@ fn an_engine_that_hangs_holds_no_call_past_its_cancel_or_deadline() {
 }
 
 #[test]
+fn an_engine_that_takes_no_connection_holds_no_call() {
+    let home = Home::new();
+    let instance = home.create("demo");
+    let listener = UnixListener::bind(instance.directory.join("control.sock")).unwrap();
+    // SAFETY: the socket is open. It listens already, and this makes its queue short.
+    assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 1) }, 0);
+    let control = instance.control();
+    // Each leaves a connection behind that nobody takes, until the queue is full and the command does not go out.
+    let full = (0..50).map(|_| control.act("back", &call(50)).unwrap_err()).find(|failure| !failure.delivered).unwrap();
+    assert_eq!(full.code, if cfg!(target_os = "linux") { DriverErrorCode::Timeout } else { DriverErrorCode::AppNotOpen });
+    assert_eq!(control.answers(&call(60_000)), Ok(false));
+    // macOS does not tell a full queue from no engine at all.
+    assert_eq!(control.listens(), cfg!(target_os = "linux"));
+
+    let token = CancelToken::default();
+    token.cancel();
+    let cancelled = control.act("back", &Call::new("test", Duration::from_secs(60), token)).unwrap_err();
+    assert_eq!((cancelled.code, cancelled.delivered), (DriverErrorCode::Cancelled, false));
+
+    let (engine, _) = started(&home.0.join("cli"));
+    let asked = Instant::now();
+    engine.stop(&instance, &call(60_000));
+    assert!(asked.elapsed() < Duration::from_secs(30), "an engine that takes no `quit` is killed");
+}
+
+#[test]
+fn a_session_ends_its_own_app_and_none_that_took_its_place() {
+    let (sender, app) = std::sync::mpsc::channel();
+    let engine = FakeEngine::replying(move |command| {
+        if command == "quit" {
+            kill(app.recv().unwrap());
+        }
+        ok("ok\n")
+    });
+    let session = |directory: &str| {
+        let (own, pid) = started(&engine.home.0.join(directory));
+        let mut session = engine.session();
+        session.engine = Some(own);
+        (session, pid)
+    };
+    let (mut replaced, pid) = session("replaced");
+    kill(pid);
+    let waiting = call(30_000);
+    while !replaced.engine.as_ref().unwrap().has_ended() {
+        waiting.wait(Duration::from_millis(5)).expect("the app ends");
+    }
+    replaced.close(&call(5000)).unwrap();
+    assert!(engine.changes().is_empty());
+
+    let (mut running, pid) = session("running");
+    sender.send(pid).unwrap();
+    running.close(&call(5000)).unwrap();
+    assert_eq!(engine.changes(), ["quit"]);
+}
+
+#[test]
+fn a_call_that_is_over_ends_no_app() {
+    let engine = FakeEngine::replying(|_| ok("ok\n"));
+    let mut session = engine.session();
+    session.engine = Some(started(&engine.home.0.join("cli")).0);
+    let failure = session.stop(&call(0)).unwrap_err();
+    assert_eq!((failure.code, failure.delivered), (DriverErrorCode::Timeout, false));
+    assert!(engine.changes().is_empty() && session.engine.as_ref().is_some_and(|engine| !engine.has_ended()));
+    drop(session.engine.take());
+}
+
+#[test]
 fn instances_are_found_by_their_sockets_and_only_where_no_other_user_writes() {
     let engine = FakeEngine::replying(|_| ok("pong\n"));
     let home = &engine.home;
@@ -233,10 +307,11 @@ fn instances_are_found_by_their_sockets_and_only_where_no_other_user_writes() {
         std::fs::create_dir(home.0.join("run").join(odd)).unwrap();
     }
     std::os::unix::fs::symlink(home.0.join("run/demo"), home.0.join("run/linked")).unwrap();
-    let open = home.create("open").directory;
-    std::fs::set_permissions(open, PermissionsExt::from_mode(0o777)).unwrap();
+    for (name, mode) in [("open", 0o757), ("shared", 0o775)] {
+        std::fs::set_permissions(home.create(name).directory, PermissionsExt::from_mode(mode)).unwrap();
+    }
     assert_eq!(home.instances().found(&call(5000)).unwrap(), [("demo".to_owned(), true), ("off".to_owned(), false)]);
-    for refused in ["linked", "open"] {
+    for refused in ["linked", "open", "shared"] {
         assert_eq!(home.instances().instance(refused, &call(5000)).err().map(|failure| failure.code), Some(DriverErrorCode::InvalidConfig), "{refused}");
     }
 }
@@ -495,14 +570,38 @@ fn a_text_shows_only_once_its_field_is_known_to_be_no_password() {
 }
 
 #[test]
-fn an_app_the_session_did_not_start_gets_no_secret_and_outlives_it() {
+fn no_app_gets_a_sensitive_text_and_one_the_session_did_not_start_outlives_it() {
     let engine = form(vec![field("", SECRET)]);
     let mut session = engine.session();
-    let failure = session.fill(&fill(0, "hunter2", true), &call(5000)).unwrap_err();
-    assert_eq!((failure.code, failure.delivered), (DriverErrorCode::UnsupportedCapability, false));
+    let typed = TypeParams { text: "hunter2".into(), sensitive: true, key_delay_ms: None };
+    for own in [Some(started(&engine.home.0.join("cli")).0), None] {
+        // One that is replaced ends unasked.
+        session.engine = own;
+        for failure in [session.fill(&fill(0, "hunter2", true), &call(5000)).unwrap_err(), session.type_text(&typed, &call(5000)).unwrap_err()] {
+            assert_eq!((failure.code, failure.delivered), (DriverErrorCode::UnsupportedCapability, false));
+            assert!(failure.message.contains("crash reports") && !format!("{failure:?}").contains("hunter2"), "{failure:?}");
+        }
+    }
     session.close(&call(5000)).unwrap();
     drop(session);
     assert!(engine.changes().is_empty());
+}
+
+#[test]
+fn a_keyboard_that_stays_after_the_focus_moved_is_a_failure_that_changed_something() {
+    for (tabs_that_work, delivered) in [(0, false), (1, true)] {
+        let mut tabs = 0;
+        let engine = FakeEngine::replying(move |command| match command {
+            "ping" => b"ERR no\n".to_vec(),
+            "input ime" => ok(r#"{ "startInputs": 1, "editorInputType": "0x1", "imeRequestedVisible": true }"#),
+            _ => {
+                tabs += 1;
+                if tabs > tabs_that_work { b"ERR no app process in this instance\n".to_vec() } else { ok("ok\n") }
+            }
+        });
+        let failure = engine.session().dismiss_keyboard(&call(5000)).unwrap_err();
+        assert_eq!((failure.code, failure.delivered), (DriverErrorCode::AppNotOpen, delivered));
+    }
 }
 
 fn ime(starts: u64, kind: u32) -> Ime {

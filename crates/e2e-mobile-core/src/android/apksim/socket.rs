@@ -4,9 +4,11 @@
 
 use crate::call::Call;
 use crate::types::{DriverErrorCode, DriverFailure, Outcome};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{Error, ErrorKind, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// How long one read or write blocks before the call's token and deadline are looked at again.
@@ -15,8 +17,9 @@ const SLICE: Duration = Duration::from_millis(20);
 /// How long an engine has to say that it is there.
 const PING: Duration = Duration::from_millis(500);
 
-/// macOS refuses a connection while the queue is full, as it does when nobody listens.
-const REFUSED_AGAIN: Duration = Duration::from_millis(10);
+/// How long an engine whose queue is full is left alone. Linux says that the queue is full, and macOS refuses the connection, as
+/// it does when nobody listens.
+const QUEUE_FULL: Duration = Duration::from_millis(10);
 
 const NO_APP_YET: &str = "no app process in this instance";
 
@@ -55,23 +58,25 @@ impl Control {
         let mut again = true;
         loop {
             call.check()?;
-            let connected = UnixStream::connect(&self.path).and_then(|stream| {
-                stream.set_read_timeout(Some(SLICE))?;
-                stream.set_write_timeout(Some(SLICE))?;
-                Ok(stream)
-            });
-            match connected {
-                Ok(stream) => return Ok(stream),
-                Err(error) if error.kind() == ErrorKind::ConnectionRefused && again => {
+            let error = match dial(&self.path) {
+                Ok(stream) => match connected(&stream, call)? {
+                    Ok(()) => return Ok(stream),
+                    Err(error) => error,
+                },
+                Err(error) => error,
+            };
+            match error {
+                error if is_slice_over(&error) => call.wait(QUEUE_FULL)?,
+                error if error.kind() == ErrorKind::ConnectionRefused && again => {
                     again = false;
-                    call.wait(REFUSED_AGAIN)?;
+                    call.wait(QUEUE_FULL)?;
                 }
-                Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => return Err(not_running(call)),
-                Err(error) if error.kind() == ErrorKind::InvalidInput => {
+                error if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => return Err(not_running(call)),
+                error if error.kind() == ErrorKind::InvalidInput => {
                     return Err(DriverFailure::invalid_config(format!("{}: the path of the apksim instance is too long for a socket", call.label()))
                         .with_hint("give the instance a shorter name, or set DROIDSIM_ROOT to a shorter path"));
                 }
-                Err(error) => return Err(DriverFailure::engine(format!("{}: could not reach the apksim instance: {error}", call.label()))),
+                error => return Err(DriverFailure::engine(format!("{}: could not reach the apksim instance: {error}", call.label()))),
             }
         }
     }
@@ -160,10 +165,82 @@ impl Control {
         Ok(pong)
     }
 
-    /// Whether something listens, though it may be too busy to answer.
+    /// Whether something listens, though it may be too busy to answer. This waits for nothing.
     pub fn listens(&self) -> bool {
-        UnixStream::connect(&self.path).is_ok()
+        dial(&self.path).map_or_else(|error| is_slice_over(&error), |_| true)
     }
+}
+
+/// Asks for a connection and does not wait for it. `UnixStream::connect` sleeps on Linux while the queue is full, which is for
+/// good when the engine takes no connection any more.
+fn dial(path: &Path) -> std::io::Result<UnixStream> {
+    let name = path.as_os_str().as_bytes();
+    // SAFETY: an address is plain data, for which zeros are a value.
+    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    if name.len() >= address.sun_path.len() || name.contains(&0) {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    for (to, from) in address.sun_path.iter_mut().zip(name) {
+        *to = *from as libc::c_char;
+    }
+    let stream = socket()?;
+    stream.set_nonblocking(true)?;
+    // SAFETY: the address is as long as it says, and its path ends with a zero.
+    let asked = unsafe { libc::connect(stream.as_raw_fd(), (&raw const address).cast(), size_of_val(&address) as libc::socklen_t) };
+    let error = Error::last_os_error();
+    if asked == 0 || error.raw_os_error() == Some(libc::EINPROGRESS) { Ok(stream) } else { Err(error) }
+}
+
+/// A socket that no child process inherits.
+fn socket() -> std::io::Result<UnixStream> {
+    #[cfg(target_os = "linux")]
+    const KIND: libc::c_int = libc::SOCK_STREAM | libc::SOCK_CLOEXEC;
+    #[cfg(not(target_os = "linux"))]
+    const KIND: libc::c_int = libc::SOCK_STREAM;
+    // SAFETY: takes no memory of this process.
+    let number = unsafe { libc::socket(libc::AF_UNIX, KIND, 0) };
+    if number == -1 {
+        return Err(Error::last_os_error());
+    }
+    // SAFETY: the socket was just made, so nothing else owns it.
+    let stream = unsafe { UnixStream::from_raw_fd(number) };
+    #[cfg(target_os = "macos")]
+    {
+        let on: libc::c_int = 1;
+        // SAFETY: the socket is open, and the option is as long as it says. An engine that hangs up is an error here, no signal.
+        let set = unsafe {
+            libc::fcntl(number, libc::F_SETFD, libc::FD_CLOEXEC) != -1
+                && libc::setsockopt(number, libc::SOL_SOCKET, libc::SO_NOSIGPIPE, (&raw const on).cast(), size_of_val(&on) as libc::socklen_t) != -1
+        };
+        if !set {
+            return Err(Error::last_os_error());
+        }
+    }
+    Ok(stream)
+}
+
+/// Waits until the connection is there, and gives each read and write on it a limit.
+fn connected(stream: &UnixStream, call: &Call) -> Outcome<std::io::Result<()>> {
+    let mut asked = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+    loop {
+        // SAFETY: `asked` is the one entry it is said to be.
+        match unsafe { libc::poll(&raw mut asked, 1, SLICE.as_millis() as libc::c_int) } {
+            0 => call.check()?,
+            -1 => match Error::last_os_error() {
+                error if is_slice_over(&error) => call.check()?,
+                error => return Ok(Err(error)),
+            },
+            _ => break,
+        }
+    }
+    let ready = || {
+        stream.take_error()?.map_or(Ok(()), Err)?;
+        stream.set_nonblocking(false)?;
+        stream.set_read_timeout(Some(SLICE))?;
+        stream.set_write_timeout(Some(SLICE))
+    };
+    Ok(ready())
 }
 
 fn failed(answer: &str) -> bool {

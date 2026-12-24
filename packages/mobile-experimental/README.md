@@ -112,6 +112,11 @@ one at a time.
 > only APKs you trust. The engine never picks an instance by itself, so set
 > `device`, `E2E_DEVICE`, or `--device`.
 
+The app does not inherit the runner's environment, so API keys and CI tokens
+there are not passed to it. It gets `HOME`, `PATH`, the user, temp, and locale
+variables, `JAVA_HOME`, the Android SDK paths, and names that start with `XDG_`
+or `DROIDSIM_`.
+
 What to expect:
 
 - Jetpack Compose and classic views work, with test tags and resource ids.
@@ -119,9 +124,17 @@ What to expect:
   up as one element with nothing in it.
 - A field's text is held back, as a password's is, until the field had the
   focus. apksim does not say which fields are passwords before that.
-- A sensitive fill needs an app that the session started, and apksim's log of
-  typed text is thrown away for it. If the app crashes, that text stays in
-  `~/.apksim/run/<instance>/last_crash.txt`.
+- `sensitive` input is refused with `UNSUPPORTED_CAPABILITY`. If an app crashes,
+  apksim writes the text that was typed to
+  `~/.apksim/run/<instance>/last_crash.txt`, and
+  [SECURITY.md](https://github.com/e2e-inc/e2e/blob/main/SECURITY.md) keeps
+  secrets out of logs. Use an Android emulator for passwords and other secrets.
+- A fill into a password field counts as sensitive too, and so does one into a
+  field whose text is still held back. If that field is no password, tap it,
+  then retry until the driver knows its type:
+  `await expect(() => field.fill('Ada')).toPass()`.
+- An instance directory that other users can write in is refused. Run
+  `chmod go-w` on it.
 - The session ends the app it started when it closes.
 - There is no home screen, lock, biometrics, clipboard, Wi-Fi or airplane mode,
   locale, video, or saved app state. Every permission is granted, and none can

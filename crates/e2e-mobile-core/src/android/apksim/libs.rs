@@ -1,6 +1,7 @@
 //! The native libraries of an APK. Android maps them from inside it, and the engine looks for them next to it, in a directory
 //! that its installer leaves empty.
 
+use crate::call::Call;
 use std::fs::File;
 use std::io::{Error, ErrorKind, Read, Result, Seek, SeekFrom, Take};
 use std::path::Path;
@@ -82,9 +83,19 @@ fn content<'a>(file: &'a mut File, library: &Stored) -> Result<Take<&'a mut File
     Ok(file.take(library.size))
 }
 
+/// A file that is read for as long as the call wants it. The error is the call's own `DriverFailure`.
+struct Wanted<'a, R>(R, &'a Call);
+
+impl<R: Read> Read for Wanted<'_, R> {
+    fn read(&mut self, bytes: &mut [u8]) -> Result<usize> {
+        self.1.check().map_err(Error::other)?;
+        self.0.read(bytes)
+    }
+}
+
 /// Puts the libraries of the app in `directory` where the engine looks for them, unless some are there. They come in with one
 /// rename, so an engine that starts meanwhile sees all of them or none.
-pub fn unpack(directory: &Path) -> Result<()> {
+pub fn unpack(directory: &Path, call: &Call) -> Result<()> {
     let lib = directory.join("lib");
     for (architecture, abi) in ARCHITECTURES {
         let place = lib.join(architecture);
@@ -99,7 +110,7 @@ pub fn unpack(directory: &Path) -> Result<()> {
         let copied = std::fs::create_dir(&staging).and_then(|()| {
             for library in &libraries {
                 let mut target = File::options().write(true).create_new(true).open(staging.join(&library.name))?;
-                if std::io::copy(&mut content(&mut apk, library)?, &mut target)? != library.size {
+                if std::io::copy(&mut Wanted(content(&mut apk, library)?, call), &mut target)? != library.size {
                     return Err(broken());
                 }
             }
@@ -116,6 +127,8 @@ pub fn unpack(directory: &Path) -> Result<()> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::android::adb::tests::call;
+    use crate::types::{DriverErrorCode, DriverFailure};
 
     /// A ZIP of stored files, or of files that say they are compressed.
     pub fn zip(files: &[(&str, &[u8], u16)]) -> Vec<u8> {
@@ -166,7 +179,7 @@ pub mod tests {
             ("lib/arm64-v8a/libd.so", b"six", 0),
         ];
         let directory = app("names", &zip(&files));
-        unpack(&directory).unwrap();
+        unpack(&directory, &call(30_000)).unwrap();
         let place = directory.join("lib").join("arm64");
         let mut names: Vec<_> = std::fs::read_dir(&place).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
@@ -179,10 +192,20 @@ pub mod tests {
     #[test]
     fn compressed_libraries_are_left_to_the_engine_and_a_broken_apk_is_an_error() {
         let directory = app("compressed", &zip(&[("lib/arm64-v8a/liba.so", b"one", 8)]));
-        unpack(&directory).unwrap();
+        unpack(&directory, &call(30_000)).unwrap();
         assert_eq!(std::fs::read_dir(directory.join("lib").join("arm64")).unwrap().count(), 0);
         std::fs::write(directory.join("base.apk"), b"PK no zip").unwrap();
-        assert!(unpack(&directory).is_err());
+        assert!(unpack(&directory, &call(30_000)).is_err());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_call_that_is_over_unpacks_nothing() {
+        let directory = app("over", &zip(&[("lib/arm64-v8a/liba.so", b"one", 0)]));
+        let failure = unpack(&directory, &call(0)).unwrap_err().downcast::<DriverFailure>().unwrap();
+        assert_eq!((failure.code, failure.delivered), (DriverErrorCode::Timeout, false));
+        assert_eq!(std::fs::read_dir(directory.join("lib").join("arm64")).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(directory.join("lib")).unwrap().count(), 1, "no staging directory is left");
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

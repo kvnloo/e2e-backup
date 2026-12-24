@@ -163,18 +163,8 @@ impl ApksimSession {
         self.move_finger(from, params.to, [params.hold_ms, params.duration_ms, REST_BEFORE_DROP_MS], call)
     }
 
-    /// The engine writes what is typed to its output. That goes nowhere for an app this session started, and into a file of
-    /// anybody's for another.
-    fn guard(&self, sensitive: bool, call: &Call) -> Outcome<()> {
-        if !sensitive || self.engine.as_ref().is_some_and(|engine| !engine.has_ended()) {
-            return Ok(());
-        }
-        Err(DriverFailure::unsupported(format!("{}: this session did not start the app, and apksim logs what is typed into it", call.label()))
-            .with_hint("relaunch the app in this session, which keeps no log"))
-    }
-
     pub(super) fn fill_field(&mut self, params: &FillParams, call: &Call) -> Outcome<()> {
-        self.guard(params.sensitive, call)?;
+        refuse_secret(params.sensitive, call)?;
         let at = self.aim(params.point, params.target.as_ref(), call)?;
         let before = self.look(Limits::default(), call)?;
         let starts = self.ime(call)?.starts;
@@ -274,7 +264,7 @@ impl ApksimSession {
     }
 
     pub(super) fn type_into_focus(&mut self, params: &TypeParams, call: &Call) -> Outcome<()> {
-        self.guard(params.sensitive, call)?;
+        refuse_secret(params.sensitive, call)?;
         let before = focused(&self.look(Limits::default(), call)?);
         if self.ime(call)?.kind == 0 {
             return Err(refused(call));
@@ -316,7 +306,7 @@ impl ApksimSession {
             if !ime.requested || ime.kind == 0 || ime.kind & MULTI_LINE != 0 {
                 break;
             }
-            self.key("TAB", call)?;
+            self.key("TAB", call).map_err(|failure| if tab > 0 { failure.delivered() } else { failure })?;
         }
         Ok(())
     }
@@ -333,6 +323,17 @@ impl ApksimSession {
         let at = self.aim_at_alert(action, call)?;
         self.finger("tap", at, call)
     }
+}
+
+/// The engine keeps a log of what is typed and writes it to the disk when the app crashes, whoever started the app. Nothing turns
+/// that off.
+fn refuse_secret(sensitive: bool, call: &Call) -> Outcome<()> {
+    if !sensitive {
+        return Ok(());
+    }
+    Err(DriverFailure::unsupported(format!("{}: apksim writes typed text to its crash reports, so it gets no sensitive text", call.label())).with_hint(
+        "use an Android emulator for sensitive fields; a field that is no password can count as one until it had the focus, so tap it and try again",
+    ))
 }
 
 fn refused(call: &Call) -> DriverFailure {

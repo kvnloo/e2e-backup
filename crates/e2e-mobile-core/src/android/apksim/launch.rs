@@ -71,8 +71,10 @@ impl ApksimSession {
         }
         let cli = Cli::find(call)?;
         let directory = self.instance.require_app(&package, call)?;
-        libs::unpack(&directory)
-            .map_err(|error| DriverFailure::engine(format!("{}: could not unpack the native libraries of {package}: {error}", call.label())))?;
+        libs::unpack(&directory, call).map_err(|error| {
+            let broken = |error| DriverFailure::engine(format!("{}: could not unpack the native libraries of {package}: {error}", call.label()));
+            error.downcast::<DriverFailure>().unwrap_or_else(broken)
+        })?;
         let ended = self.stop(call)?;
         self.start(&cli, &package, params, call).map_err(|failure| if ended { failure.delivered() } else { failure })?;
         Ok(self.about(&package))
@@ -153,8 +155,9 @@ impl ApksimSession {
         self.control.deliver(&command, refused, call).map(drop)
     }
 
-    /// Ends the app that runs, whoever started it. True when one did.
+    /// Ends the app that runs, whoever started it. True when one did. A call that is over by now leaves it running.
     pub(super) fn stop(&mut self, call: &Call) -> Outcome<bool> {
+        call.check()?;
         let own = self.engine.take().map(|engine| engine.stop(&self.instance, call)).is_some();
         let other = self.control.listens();
         if other {
@@ -184,9 +187,9 @@ impl ApksimSession {
         // The installer waits for a running app, and does not say so.
         let stopped = self.stop(call)?;
         let old = params.bundle_id.as_deref().filter(|package| params.reinstall && self.instance.app(package).is_some());
-        let installed =
-            old.map_or(Ok(()), |package| cli.uninstall(package, &self.instance, call)).and_then(|()| cli.install(&params.path, &self.instance, call));
-        let package = installed.map_err(|failure| if stopped { failure.delivered() } else { failure })?;
+        let changed = stopped || old.is_some();
+        old.map_or(Ok(()), |package| cli.uninstall(package, &self.instance, call)).map_err(|failure| if stopped { failure.delivered() } else { failure })?;
+        let package = cli.install(&params.path, &self.instance, call).map_err(|failure| if changed { failure.delivered() } else { failure })?;
         if params.reinstall && old.is_none() {
             self.wipe(&package, call).map_err(DriverFailure::delivered)?;
         }
@@ -199,8 +202,8 @@ impl ApksimSession {
             return Ok(false);
         }
         let cli = Cli::find(call)?;
-        self.stop(call)?;
-        cli.uninstall(package, &self.instance, call).map(|()| true)
+        let stopped = self.stop(call)?;
+        cli.uninstall(package, &self.instance, call).map(|()| true).map_err(|failure| if stopped { failure.delivered() } else { failure })
     }
 
     pub(super) fn installed_apps(&mut self, call: &Call) -> Outcome<Vec<InstalledAppInfo>> {
