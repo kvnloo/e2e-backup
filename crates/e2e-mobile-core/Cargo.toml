@@ -9,22 +9,23 @@ description = "The iOS and Android driver of @e2e-dev/mobile-experimental: sessi
 [dependencies]
 jpeg-decoder = { version = "0.3", default-features = false }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["unbounded_depth"] }
 sha2 = "0.11"
 
 # What only `ios_sim` links: CoreSimulator and the accessibility frameworks exist on a Mac alone. `ios_xctest` reads
 # Apple's property lists there, as Xcode runs nowhere else.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
-libc = "0.2"
 # CoreSimulator hands out proxies whose methods the runtime cannot look up, which objc2's debug checks would panic on.
 objc2 = { version = "0.6", features = ["exception", "disable-encoding-assertions"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSGeometry", "NSObject", "NSString", "NSURL", "NSUUID", "NSValue", "objc2-core-foundation"] }
 plist = { version = "1", default-features = false, features = ["serde"] }
+
+# What `apksim` needs, which speaks over a Unix socket. `ios_sim` has use for the first and the last.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+jpeg-encoder = "0.7"
 png = "0.18"
 
 [dev-dependencies]
 ts-rs = "12"
-
-[target.'cfg(unix)'.dev-dependencies]
-libc = "0.2"

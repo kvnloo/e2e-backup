@@ -2,10 +2,12 @@
 //!
 //! `adb` speaks to the ADB server, `agent` starts the server on the device and speaks to it over `protocol`, and `console`
 //! reaches an emulator's sensors. `input`, `control`, and `video` are the operations of a session on top of them, and `tree`
-//! is what the device's tree means. The device's side is in `android-server`.
+//! is what the device's tree means. The device's side is in `android-server`. `apksim` is a backend of its own, which runs an app
+//! with no device at all and shares the tree and the way to aim.
 
 mod adb;
 mod agent;
+mod apksim;
 mod artifacts;
 mod console;
 mod control;
@@ -22,6 +24,7 @@ use crate::types::*;
 pub(crate) use adb::Server;
 use adb::{Device, Listed};
 use agent::Agent;
+pub(crate) use apksim::Apksim;
 use control::StandIn;
 use input::keycode;
 use protocol::{Arguments, Hello, Operation, Reader};
@@ -38,8 +41,38 @@ const DESCRIBE: Duration = Duration::from_secs(3);
 
 const JPEG_QUALITY: u8 = 80;
 
+/// What droidsim says it is in ADB's list. Android Studio connects one there, and its ADB side runs no server of ours.
+const DROIDSIM: &str = "droidsim";
+
 #[derive(Default)]
 pub struct Android {}
+
+/// Whether a device id is one of apksim's, and no ADB serial.
+pub(crate) fn is_apksim(device_id: &str) -> bool {
+    apksim::instance_of(device_id).is_some()
+}
+
+fn is_droidsim(device: &Listed) -> bool {
+    device.model.as_deref() == Some(DROIDSIM)
+}
+
+/// The devices ADB lists, less the ones that only pretend to be Android.
+fn android_devices(server: &Server, call: &Call) -> Outcome<Vec<Listed>> {
+    Ok(server.devices(call)?.into_iter().filter(|device| !is_droidsim(device)).collect())
+}
+
+/// Refuses a serial behind which droidsim is, which would take a connection and then run nothing.
+fn refuse_droidsim(server: &Server, listed: &[Listed], serial: &str, call: &Call) -> Outcome<()> {
+    if !listed.iter().any(|device| device.serial == serial && is_droidsim(device)) {
+        return Ok(());
+    }
+    let limited = within(call, DESCRIBE);
+    let name = server.device(serial, &limited).and_then(|device| device.shell("getprop ro.droidsim.instance", &limited)).map(|answer| answer.text());
+    call.check()?;
+    let name = name.ok().filter(|name| !name.is_empty()).unwrap_or_else(|| "<instance>".to_owned());
+    Err(DriverFailure::unsupported(format!("{}: {serial} is droidsim, which does not run what this driver needs over ADB", call.label()))
+        .with_hint(format!("name it as {} instead", apksim::id_of(&name))))
+}
 
 /// A budget for cleaning up after a call that has none left.
 fn cleaning(call: &Call) -> Call {
@@ -93,7 +126,7 @@ impl MobileBackend for Android {
     fn list_devices(&self, call: &Call) -> Outcome<Vec<DeviceInfo>> {
         let server = Server::new(None, None);
         let avds = if server.is_local() { emulator::avds() } else { Vec::new() };
-        let mut devices = match server.devices(call) {
+        let mut devices = match android_devices(&server, call) {
             Ok(listed) => describe_all(&server, &listed, call),
             // The virtual devices of this machine are there to boot although no ADB server is.
             Err(failure) if avds.is_empty() || failure.code != DriverErrorCode::EngineFailure => return Err(failure),
@@ -113,6 +146,7 @@ impl MobileBackend for Android {
     fn boot(&self, device_id: &str, call: &Call) -> Outcome<DeviceInfo> {
         let server = Server::new(None, None);
         let listed = server.devices(call)?;
+        refuse_droidsim(&server, &listed, device_id, call)?;
         if listed.iter().any(|device| device.serial == device_id) {
             return emulator::wait_until_booted(&server, device_id, None, call);
         }
@@ -131,6 +165,7 @@ impl MobileBackend for Android {
 
     fn open(&self, config: &DeviceSessionConfig, claim: &Claim, call: &Call) -> Outcome<OpenedSession> {
         let server = claim.adb.clone().unwrap_or_else(|| Server::new(config.adb_host.as_deref(), config.adb_port));
+        refuse_droidsim(&server, &server.devices(call)?, &config.device_id, call)?;
         let session = AndroidSession::open(&server, config, call)?;
         Ok(OpenedSession { device: session.info.clone(), unit: session.geometry.unit(), scale: session.geometry.scale(), session: Box::new(session) })
     }

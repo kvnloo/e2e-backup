@@ -9,11 +9,11 @@ export type DeviceKind = "simulator" | "emulator" | "device" | "tv";
 /**
  * The module that drives a device.
  */
-export type DeviceBackend = "ios-sim" | "ios-xctest" | "android";
+export type DeviceBackend = "ios-sim" | "ios-xctest" | "android" | "apksim";
 
 export type DeviceInfo = {
 /**
- * A simulator or iPhone's UDID, or an Android serial.
+ * A simulator or iPhone's UDID, an Android serial, or `apksim:<instance>`.
  */
 id: string, name: string, platform: Platform, kind: DeviceKind,
 /**
@@ -38,7 +38,8 @@ export type AndroidCoordinates = "dp" | "px";
 
 export type DeviceSessionConfig = { platform: Platform, deviceId: string,
 /**
- * Omitted, the platform decides: Android has one backend, and an iOS device id is looked up among the simulators.
+ * Omitted, the platform decides: an Android id that starts with `apksim:` is one of apksim's, and an iOS
+ * one is looked up among the simulators.
  */
 backend?: DeviceBackend,
 /**
@@ -307,7 +308,8 @@ holdMs: number, durationMs: number, target?: NodeTarget, };
  */
 export type FillParams = { point: Point, target?: NodeTarget, text: string,
 /**
- * The text is a secret: it never goes through the clipboard, a log, or a failure's message.
+ * The text is a secret: it never goes through the clipboard, a log, or a failure's message. An app that crashes in
+ * apksim still leaves it in the engine's own report.
  */
 sensitive: boolean,
 /**

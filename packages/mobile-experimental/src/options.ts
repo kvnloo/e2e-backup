@@ -48,7 +48,9 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
   /**
    * Device to use: a simulator or emulator by name, simulator UDID, or
    * emulator serial (`emulator-5554`), or a connected phone by name, by its
-   * UDID on iOS or its adb serial on Android. A list
+   * UDID on iOS or its adb serial on Android. `apksim:<instance>` runs the
+   * APK as an unsandboxed process of this computer, and is only ever used
+   * when it is named. A list
    * is a pool: `provision` hands the run at most one worker per entry, so
    * `workers` at or above the pool size runs the target's files across every
    * device at once. `E2E_DEVICE` in the environment (`e2e run --device`)

@@ -13,7 +13,7 @@ const OLDEST_SDK: u32 = 28;
 
 const DEVICE: Duration = Duration::from_secs(10);
 
-fn check(name: &str, status: DoctorStatus, detail: impl Into<String>, hint: Option<&str>) -> DoctorCheck {
+pub(super) fn check(name: &str, status: DoctorStatus, detail: impl Into<String>, hint: Option<&str>) -> DoctorCheck {
     DoctorCheck { name: name.into(), status, detail: detail.into(), hint: hint.map(str::to_owned) }
 }
 
@@ -62,7 +62,7 @@ pub fn examine(server: &Server, serial: Option<&str>, call: &Call) -> Outcome<Ve
             return Ok(checks);
         }
     }
-    let devices = server.devices(call)?;
+    let devices = super::android_devices(server, call)?;
     let Some(serial) = serial else {
         let ready = devices.iter().filter(|device| device.is_ready()).count();
         checks.push(match (ready, devices.len()) {

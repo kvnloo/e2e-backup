@@ -42,13 +42,15 @@ pub enum DeviceBackend {
     IosSim,
     IosXctest,
     Android,
+    /// Google's droidsim, which runs an APK as a process of this machine.
+    Apksim,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceInfo {
-    /// A simulator or iPhone's UDID, or an Android serial.
+    /// A simulator or iPhone's UDID, an Android serial, or `apksim:<instance>`.
     pub id: String,
     pub name: String,
     pub platform: Platform,
@@ -86,7 +88,8 @@ pub enum AndroidCoordinates {
 pub struct DeviceSessionConfig {
     pub platform: Platform,
     pub device_id: String,
-    /// Omitted, the platform decides: Android has one backend, and an iOS device id is looked up among the simulators.
+    /// Omitted, the platform decides: an Android id that starts with `apksim:` is one of apksim's, and an iOS
+    /// one is looked up among the simulators.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backend: Option<DeviceBackend>,
     /// Android only; `dp` when omitted.
@@ -533,7 +536,8 @@ pub struct FillParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<NodeTarget>,
     pub text: String,
-    /// The text is a secret: it never goes through the clipboard, a log, or a failure's message.
+    /// The text is a secret: it never goes through the clipboard, a log, or a failure's message. An app that crashes in
+    /// apksim still leaves it in the engine's own report.
     pub sensitive: bool,
     /// Types one key at a time with this pause, for a field that formats as it goes.
     #[serde(skip_serializing_if = "Option::is_none")]

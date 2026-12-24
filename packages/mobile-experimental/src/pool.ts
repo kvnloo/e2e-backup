@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { ConfigurationError, EngineError, rejectUnknownOptions, TestError, type EngineProvisionResult } from '@e2e-dev/core/engine';
-import { isEmulatorSerial, readsAsDeviceId, reservationId, type MobileResource, type PoolPrepareInfo, type SlotBinding } from './bindings.ts';
+import { isApksimId, isEmulatorSerial, readsAsDeviceId, reservationId, type MobileResource, type PoolPrepareInfo, type SlotBinding } from './bindings.ts';
 import { withDevice, type DeviceAccess } from './connection.ts';
 import type { MobileDriver } from './driver.ts';
 import { answered, isHeldElsewhere, runCommand } from './errors.ts';
@@ -111,14 +111,17 @@ class BootedDevices implements LocalSource {
   ) {}
 
   async devices(signal: AbortSignal): Promise<readonly PoolDevice[]> {
-    const { devices, warnings } = await this.inventory(signal);
+    const { devices: listed, warnings } = await this.inventory(signal);
+    const devices = listed.filter(({ id }) => !isApksimId(id));
     const booted = devices.filter((device) => device.booted);
     if (booted.length > 0) return booted;
     const next = firstToBoot(devices);
     if (next !== undefined) return [next];
     const unready = devices.length === 0 ? '' : ` (${devices.map(formatDevice).join(', ')} cannot be reached: connect it, unlock it, and trust this computer)`;
     const problem = `no ${this.platform} device is here to drive${unready}; create a ${this.platform === 'ios' ? 'simulator in Xcode' : 'virtual device in Android Studio'}, or connect a phone`;
-    throw new ConfigurationError('TEST_SETUP_FAILED', [problem, ...warnings].join('. '));
+    const instances = listed.filter(({ id }) => isApksimId(id)).map(({ id }) => id);
+    const unchosen = instances.length === 0 ? [] : [`apksim runs apps with no sandbox, so set \`device\` to use ${instances.join(' or ')}`];
+    throw new ConfigurationError('TEST_SETUP_FAILED', [problem, ...unchosen, ...warnings].join('. '));
   }
 }
 

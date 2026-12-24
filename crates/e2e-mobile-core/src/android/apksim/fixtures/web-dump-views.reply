@@ -1,0 +1,160 @@
+OK 4047
+{
+  "display": {
+    "width": 1080,
+    "height": 2400,
+    "densityDpi": 420,
+    "rotation": 0
+  },
+  "windows": [
+    {
+      "name": "dev.e2e.fixture.webview\/dev.e2e.fixture.webview.FixtureActivity\/android.view.ViewRootImpl@e2a77f8",
+      "title": "dev.e2e.fixture.webview\/dev.e2e.fixture.webview.FixtureActivity",
+      "type": 1,
+      "frame": [
+        0,
+        0,
+        1080,
+        2400
+      ],
+      "relayouts": 1,
+      "drawsFinished": 1,
+      "focused": true,
+      "hasWindowFocus": true,
+      "inTouchMode": true,
+      "config": {
+        "screenWidthDp": 411,
+        "screenHeightDp": 914,
+        "smallestScreenWidthDp": 411,
+        "orientation": "portrait",
+        "densityDpi": 420,
+        "seq": 1,
+        "bounds": [
+          0,
+          0,
+          1080,
+          2400
+        ]
+      },
+      "appDisplay": {
+        "width": 1080,
+        "height": 2400,
+        "rotation": 0
+      },
+      "systemBarInsets": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "contentArea": [
+        0,
+        0,
+        1080,
+        2400
+      ],
+      "root": {
+        "class": "com.android.internal.policy.DecorView",
+        "id": null,
+        "resourceId": null,
+        "bounds": [
+          0,
+          0,
+          1080,
+          2400
+        ],
+        "visibility": "VISIBLE",
+        "shown": true,
+        "focused": false,
+        "hasFocus": false,
+        "hasWindowFocus": true,
+        "focusable": false,
+        "enabled": true,
+        "clickable": false,
+        "children": [
+          {
+            "class": "android.widget.LinearLayout",
+            "id": null,
+            "resourceId": null,
+            "bounds": [
+              0,
+              0,
+              1080,
+              2400
+            ],
+            "visibility": "VISIBLE",
+            "shown": true,
+            "focused": false,
+            "hasFocus": false,
+            "hasWindowFocus": true,
+            "focusable": false,
+            "enabled": true,
+            "clickable": false,
+            "children": [
+              {
+                "class": "android.view.ViewStub",
+                "id": "action_mode_bar_stub",
+                "resourceId": "android:id\/action_mode_bar_stub",
+                "bounds": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "visibility": "GONE",
+                "shown": false,
+                "focused": false,
+                "hasFocus": false,
+                "hasWindowFocus": true,
+                "focusable": false,
+                "enabled": true,
+                "clickable": false
+              },
+              {
+                "class": "android.widget.FrameLayout",
+                "id": "content",
+                "resourceId": "android:id\/content",
+                "bounds": [
+                  0,
+                  0,
+                  1080,
+                  2400
+                ],
+                "visibility": "VISIBLE",
+                "shown": true,
+                "focused": false,
+                "hasFocus": false,
+                "hasWindowFocus": true,
+                "focusable": false,
+                "enabled": true,
+                "clickable": false,
+                "children": [
+                  {
+                    "class": "android.webkit.WebView",
+                    "id": null,
+                    "resourceId": null,
+                    "bounds": [
+                      0,
+                      0,
+                      1080,
+                      2400
+                    ],
+                    "visibility": "VISIBLE",
+                    "shown": true,
+                    "focused": false,
+                    "hasFocus": false,
+                    "hasWindowFocus": true,
+                    "focusable": true,
+                    "enabled": true,
+                    "clickable": true,
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

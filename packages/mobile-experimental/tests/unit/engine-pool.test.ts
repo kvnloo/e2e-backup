@@ -66,6 +66,28 @@ describe('prepare', () => {
     expect(lines).toContain('booting Pixel 9 (Pixel_9)');
   });
 
+  it('chooses an apksim instance only when `device`, a list, or E2E_DEVICE names it', async () => {
+    const DEMO = { id: 'apksim:demo', name: 'apksim:demo', kind: 'simulator', backend: 'apksim' } as const;
+    const unnamed = harness({ device: undefined, platform: 'android' });
+    unnamed.fake.list(DEMO, { id: 'emulator-5554', name: 'Pixel 9' });
+    expect(driven((await unnamed.prepare({ demand: 2 })).resources)).toEqual(['emulator-5554']);
+
+    for (const booted of [true, false]) {
+      const alone = harness({ device: undefined, platform: 'android' });
+      alone.fake.list({ ...DEMO, booted });
+      await expect(alone.prepare()).rejects.toMatchObject({ code: 'TEST_SETUP_FAILED', message: expect.stringContaining('set `device` to use apksim:demo') });
+      expect(alone.fake.methods()).toEqual(['listDevices']);
+    }
+
+    for (const device of ['apksim:demo', ['apksim:demo']]) {
+      const named = harness({ device, platform: 'android' });
+      expect(driven((await named.prepare()).resources)).toEqual(['apksim:demo']);
+      expect(named.fake.methods()).not.toContain('listDevices');
+    }
+    vi.stubEnv('E2E_DEVICE', 'apksim:demo');
+    expect(driven((await harness({ device: undefined, platform: 'android' }).prepare()).resources)).toEqual(['apksim:demo']);
+  });
+
   it('names each slot\'s session after the run, the target, and the slot, or after the `session` option', () => {
     const { pool } = harness().runtime;
     expect(pool.sessionFor('0193a5b2-7c4d-7e8f-9a0b-1c2d3e4f5a6b', 1, 'ios')).toBe(`e2e-0193a5b2_7c4d_7e8f_9a0b_1c2d3e4f5a6b-${IOS_TARGET}-1`);

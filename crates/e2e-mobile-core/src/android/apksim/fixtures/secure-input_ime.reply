@@ -1,0 +1,14 @@
+OK 585
+{
+  "startInputs": 7,
+  "lastStartInput": "reason=WINDOW_FOCUS_GAIN window=Window{1 dev.e2e.fixture.form\/dev.e2e.examples.compose.MainActivity} editor{inputType=0x200081 imeOptions=0x2000006 fieldId=0xffffffff package=dev.e2e.fixture.form} connection=true softInputMode=0x10",
+  "editorInputType": "0x200081",
+  "imeRequestedVisible": true,
+  "imeVisibilityRequests": 1,
+  "connection": "androidx.compose.ui.platform.AndroidComposeView (NullableInputConnectionWrapperApi34, inputType=0x228001)",
+  "commits": 2,
+  "compositions": 0,
+  "deletes": 0,
+  "keysSent": 0,
+  "failures": 0
+}

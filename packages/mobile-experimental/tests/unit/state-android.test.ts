@@ -126,6 +126,13 @@ describe('Android state capture and restore', () => {
     expect(mock.calls.some((command) => /run-as|force-stop|rm -rf/.test(command))).toBe(false);
   });
 
+  it('offers no state for an apksim instance, whose id is no adb serial', async () => {
+    const mock = createAndroidRunner();
+    const { handle } = await bootStateHarness({ platform: 'android', bundleId: 'com.example.app', deviceId: 'apksim:demo', deviceKind: 'simulator', runner: mock.runner });
+    expect(handle.storage).toBeUndefined();
+    expect(mock.calls).toEqual([]);
+  });
+
   it('handles empty data, resolves ANDROID_SDK_ROOT, and distinguishes offline, missing, unrooted, and corrupted tar errors', async () => {
     const fakeSdk = makeTempDir('e2e-android-sdk-');
     const adbPath = path.join(fakeSdk, 'platform-tools', 'adb');

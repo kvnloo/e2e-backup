@@ -9,7 +9,7 @@ use crate::types::*;
 use std::time::{Duration, Instant};
 
 /// A screen where nothing was drawn for this long is not in the middle of a move.
-const STILL: Duration = Duration::from_millis(100);
+pub(super) const STILL: Duration = Duration::from_millis(100);
 
 /// Frames that look the same say nothing of a move for this long after the picture last changed. `UNSEEN_MS` of `Screen.java`
 /// is the same limit.
@@ -24,13 +24,13 @@ const STOPS_DRAWING: SettleParams = SettleParams { quiet_ms: 64, timeout_ms: 1_0
 const GONE: Duration = Duration::from_secs(1);
 
 /// Within the time Android takes two taps for a double tap, and past the 40 ms under which it ignores the second.
-const DOUBLE_TAP_MS: u32 = 80;
+pub(super) const DOUBLE_TAP_MS: u32 = 80;
 
 /// How long a drop target has to notice what is over it.
-const REST_BEFORE_DROP_MS: u32 = 100;
+pub(super) const REST_BEFORE_DROP_MS: u32 = 100;
 
 /// How long a field may take to get the focus after a tap on it.
-const FOCUS: Duration = Duration::from_secs(2);
+pub(super) const FOCUS: Duration = Duration::from_secs(2);
 
 /// The keys sent in one request, so a cancelled call stops inside a long text.
 const KEYS_AT_ONCE: usize = 32;
@@ -123,16 +123,26 @@ fn millis(limit: Duration, call: &Call) -> u32 {
     limit.min(call.remaining()).as_millis() as u32
 }
 
-impl AndroidSession {
+/// A screen on which an element is looked for before input goes to it.
+pub(super) trait Screen {
+    fn read_tree(&mut self, call: &Call) -> Outcome<Tree>;
+
+    /// The measures of the last tree.
+    fn geometry(&self) -> Geometry;
+
+    /// Whether nothing on the screen moved when the tree was read.
+    fn is_quiet(&self, tree: &Tree) -> bool;
+
+    fn wait_still(&mut self, params: &SettleParams, call: &Call) -> Outcome<SettleResult>;
+
     /// Where a tap reaches the target, in pixels. A control can be listed while it still slides in, so its box has to hold
     /// still first: one read tells on a screen where nothing moves. On any other, boxes that agree are not enough, since a
     /// window that comes in keeps its old ones for a while, and a list that coasts its last pixel takes a tap as a stop.
-    fn aim(&mut self, point: Point, target: Option<&NodeTarget>, call: &Call) -> Outcome<Point> {
-        let Some(target) = target else { return Ok(self.current_geometry(call)?.pixels(point)) };
+    fn aim_at(&mut self, target: &NodeTarget, call: &Call) -> Outcome<Point> {
         let (seen, quiet) = self.place_of(target, call)?;
-        let viewport = self.geometry.viewport();
+        let viewport = self.geometry().viewport();
         if quiet && let Placement::Still(rect) = BoundsTracker::new(viewport).observe(seen, Instant::now(), true) {
-            return Ok(self.geometry.pixels(rect.center()));
+            return Ok(self.geometry().pixels(rect.center()));
         }
         let mut missing: Option<Instant> = seen.is_none().then(Instant::now);
         loop {
@@ -147,7 +157,7 @@ impl AndroidSession {
             })?;
             self.wait_still(&STOPS_DRAWING, call)?;
             if self.place_of(target, call)?.0.is_some_and(|now| now.reach == Reach::Open && in_place(&held, &now.rect)) {
-                return Ok(self.geometry.pixels(held.center()));
+                return Ok(self.geometry().pixels(held.center()));
             }
         }
     }
@@ -156,7 +166,35 @@ impl AndroidSession {
     fn place_of(&mut self, target: &NodeTarget, call: &Call) -> Outcome<(Option<Seen>, bool)> {
         let tree = self.read_tree(call)?;
         let quiet = self.is_quiet(&tree);
-        Ok((target.find(&nodes(&tree, &self.geometry)).map(Seen::from), quiet))
+        Ok((target.find(&nodes(&tree, &self.geometry())).map(Seen::from), quiet))
+    }
+
+    /// Waits for an alert, and answers where the button is that `action` means.
+    fn aim_at_alert(&mut self, action: AlertAction, call: &Call) -> Outcome<Point> {
+        let looking = Instant::now();
+        let button = loop {
+            let tree = self.read_tree(call)?;
+            let nodes = nodes(&tree, &self.geometry());
+            if let Some(button) = alert_button(&nodes, action) {
+                break NodeTarget { role: button.role.clone(), identifier: button.identifier.clone(), label: button.label.clone(), rect: button.rect };
+            }
+            if looking.elapsed() >= ALERT_APPEARS {
+                return Err(DriverFailure::new(DriverErrorCode::ElementNotFound, format!("{}: no alert is up", call.label()))
+                    .with_hint("a dialog an app draws itself is not an alert: tap its button"));
+            }
+            call.wait(POLL)?;
+        };
+        self.aim_at(&button, call)
+    }
+}
+
+impl Screen for AndroidSession {
+    fn read_tree(&mut self, call: &Call) -> Outcome<Tree> {
+        AndroidSession::read_tree(self, call)
+    }
+
+    fn geometry(&self) -> Geometry {
+        self.geometry
     }
 
     fn is_quiet(&self, tree: &Tree) -> bool {
@@ -165,6 +203,19 @@ impl AndroidSession {
         let drew_nothing = since_change >= STILL && lasted(tree.quiet_ms).is_some_and(|quiet| quiet >= STILL);
         // A picture as old as the last change says that what it leads to did not show yet.
         drew_nothing || lasted(tree.unseen_ms).is_some_and(|unseen| unseen >= UNSEEN && unseen < since_change)
+    }
+
+    fn wait_still(&mut self, params: &SettleParams, call: &Call) -> Outcome<SettleResult> {
+        AndroidSession::wait_still(self, params, call)
+    }
+}
+
+impl AndroidSession {
+    fn aim(&mut self, point: Point, target: Option<&NodeTarget>, call: &Call) -> Outcome<Point> {
+        match target {
+            Some(target) => self.aim_at(target, call),
+            None => Ok(self.current_geometry(call)?.pixels(point)),
+        }
     }
 
     fn touch(&mut self, at: Point, count: u32, interval_ms: u32, hold_ms: u32, call: &Call) -> Outcome<()> {
@@ -317,20 +368,7 @@ impl AndroidSession {
     }
 
     pub(super) fn answer_alert(&mut self, action: AlertAction, call: &Call) -> Outcome<()> {
-        let looking = Instant::now();
-        let button = loop {
-            let tree = self.read_tree(call)?;
-            let nodes = nodes(&tree, &self.geometry);
-            if let Some(button) = alert_button(&nodes, action) {
-                break NodeTarget { role: button.role.clone(), identifier: button.identifier.clone(), label: button.label.clone(), rect: button.rect };
-            }
-            if looking.elapsed() >= ALERT_APPEARS {
-                return Err(DriverFailure::new(DriverErrorCode::ElementNotFound, format!("{}: no alert is up", call.label()))
-                    .with_hint("a dialog an app draws itself is not an alert: tap its button"));
-            }
-            call.wait(POLL)?;
-        };
-        let at = self.aim(button.rect.center(), Some(&button), call)?;
+        let at = self.aim_at_alert(action, call)?;
         self.touch(at, 1, 0, 0, call)
     }
 

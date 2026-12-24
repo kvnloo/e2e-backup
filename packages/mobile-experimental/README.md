@@ -25,7 +25,8 @@ toolchain is needed.
 
 - **iOS** needs a Mac with Xcode, and a simulator runtime or a paired iPhone
   or iPad. On Linux and Windows, an iOS target needs a device provider.
-- **Android** needs the Android SDK, on any of the three systems.
+- **Android** needs the Android SDK, on any of the three systems. [apksim](#android-apps-without-an-emulator-apksim)
+  needs the Android CLI instead.
 
 Pick the engine in the config:
 
@@ -89,6 +90,43 @@ A swipe of 800 ms, the default for scrolling, takes 400 ms on a simulator. It
 ends just as slowly, so the content stops where it would have. This is timing
 only and changes no setting.
 
+### Android apps without an emulator (apksim)
+
+`apksim`, part of Google's [Android CLI](https://developer.android.com/tools/agents/android-cli),
+runs an APK as a process on macOS or Linux. Name an instance to use it:
+
+```ts
+mobile({
+  platform: 'android',
+  device: 'apksim:demo',
+  app: { bundleId: 'com.example.app', appPath: './app-debug.apk' },
+});
+```
+
+Download it once with `ANDROID_CLI_APKSIM=1 android apksim -- instances`. The
+first install creates the instance, and each instance has its own apps and runs
+one at a time.
+
+> [!WARNING]
+> The app runs as you, with no sandbox: it can read and write your files. Run
+> only APKs you trust. The engine never picks an instance by itself, so set
+> `device`, `E2E_DEVICE`, or `--device`.
+
+What to expect:
+
+- Jetpack Compose and classic views work, with test tags and resource ids.
+  React Native has no `testID` here and can crash as it starts. A WebView shows
+  up as one element with nothing in it.
+- A field's text is held back, as a password's is, until the field had the
+  focus. apksim does not say which fields are passwords before that.
+- A sensitive fill needs an app that the session started, and apksim's log of
+  typed text is thrown away for it. If the app crashes, that text stays in
+  `~/.apksim/run/<instance>/last_crash.txt`.
+- The session ends the app it started when it closes.
+- There is no home screen, lock, biometrics, clipboard, Wi-Fi or airplane mode,
+  locale, video, or saved app state. Every permission is granted, and none can
+  be denied.
+
 ## Move from `@e2e-dev/mobile`
 
 Change the import. `mobile()` takes the same options for local devices, and
@@ -129,3 +167,7 @@ pnpm --filter @e2e-dev/mobile-experimental run build:native
 ## License
 
 Apache-2.0
+
+The driver has code of others, whose licenses are in the platform packages'
+`THIRD_PARTY_LICENSES.md`. This software is based in part on the work of the
+Independent JPEG Group.

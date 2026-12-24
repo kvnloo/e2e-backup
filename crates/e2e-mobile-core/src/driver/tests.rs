@@ -25,7 +25,7 @@ struct Fake {
 }
 
 fn device(id: &str, backend: DeviceBackend) -> DeviceInfo {
-    let platform = if backend == DeviceBackend::Android { Platform::Android } else { Platform::Ios };
+    let platform = if matches!(backend, DeviceBackend::Android | DeviceBackend::Apksim) { Platform::Android } else { Platform::Ios };
     DeviceInfo { id: id.into(), name: id.into(), platform, kind: DeviceKind::Simulator, backend, os_version: None, booted: true }
 }
 
@@ -98,6 +98,7 @@ fn rig() -> Rig {
         ios_sim: fake(DeviceBackend::IosSim, &["sim", "slow"]),
         ios_xctest: fake(DeviceBackend::IosXctest, &[]),
         android: fake(DeviceBackend::Android, &[]),
+        apksim: fake(DeviceBackend::Apksim, &["apksim:demo"]),
     };
     Rig { manager: Arc::new(SessionManager::new(backends, claims.clone())), journal, claims }
 }
@@ -419,6 +420,9 @@ fn a_config_that_cannot_work_is_refused_before_a_device_is_touched() {
         DeviceSessionConfig { backend: Some(DeviceBackend::Android), ..config("sim") },
         DeviceSessionConfig { backend: Some(DeviceBackend::IosSim), signing_team: team.clone(), ..config("sim") },
         DeviceSessionConfig { platform: Platform::Android, bundle_prefix: team, ..config("emulator-5596") },
+        DeviceSessionConfig { platform: Platform::Android, backend: Some(DeviceBackend::Android), ..config("apksim:demo") },
+        DeviceSessionConfig { platform: Platform::Android, backend: Some(DeviceBackend::Apksim), ..config("emulator-5596") },
+        DeviceSessionConfig { platform: Platform::Android, adb_port: Some(5038), ..config("apksim:demo") },
     ] {
         assert_eq!(code(rig.manager.open_session(&bad, &rig.ticket(None))), DriverErrorCode::InvalidConfig, "{bad:?}");
     }
@@ -431,7 +435,26 @@ fn a_backend_that_cannot_list_hides_no_devices_of_another() {
     let list = rig.manager.list_devices(Platform::Ios, &rig.ticket(None)).unwrap();
     assert_eq!(list.devices.iter().map(|device| device.id.as_str()).collect::<Vec<_>>(), ["sim", "slow"]);
     assert_eq!(list.warnings, ["ios-xctest found no tools"]);
-    assert_eq!(code(rig.manager.list_devices(Platform::Android, &rig.ticket(None))), DriverErrorCode::EngineFailure);
+    let android = rig.manager.list_devices(Platform::Android, &rig.ticket(None)).unwrap();
+    assert_eq!((android.devices[0].id.as_str(), &android.warnings[..]), ("apksim:demo", &["android found no tools".to_owned()][..]));
+    // Nothing listed by one is no answer for the other.
+    let fake = |backend| Box::new(Fake { backend, devices: Vec::new(), journal: Journal::default() });
+    let broken =
+        SessionManager::new(Backends { android: fake(DeviceBackend::Android), apksim: fake(DeviceBackend::Apksim), ..Backends::default() }, rig.claims.clone());
+    assert_eq!(code(broken.list_devices(Platform::Android, &rig.ticket(None))), DriverErrorCode::EngineFailure);
+}
+
+#[test]
+fn only_an_id_that_names_an_instance_reaches_apksim() {
+    let rig = rig();
+    let open = |device_id: &str| rig.manager.open_session(&DeviceSessionConfig { platform: Platform::Android, ..config(device_id) }, &rig.ticket(None));
+    assert_eq!(open("apksim:demo").unwrap().backend, DeviceBackend::Apksim);
+    assert_eq!(open("demo").unwrap().backend, DeviceBackend::Android);
+    assert!(open("apksim:demo").expect_err("one session has the instance").retryable);
+    let checked = |device_id| -> Vec<String> {
+        rig.manager.doctor(Platform::Android, device_id, &rig.ticket(None)).unwrap().checks.into_iter().map(|check| check.name).collect()
+    };
+    assert_eq!([checked(Some("apksim:demo")), checked(Some("emulator-5554")), checked(None)], [vec!["apksim"], vec!["android"], vec!["android", "apksim"]]);
 }
 
 #[test]

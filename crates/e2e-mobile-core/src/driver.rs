@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-/// One way to reach devices: CoreSimulator, an XCTest runner, or ADB.
+/// One way to reach devices: CoreSimulator, an XCTest runner, ADB, or apksim.
 ///
 /// Every method runs on a blocking thread, so it blocks freely as long as it keeps to its `Call`. Calls come from several
 /// threads at once.
@@ -143,6 +143,7 @@ pub struct Backends {
     pub ios_sim: Box<dyn MobileBackend>,
     pub ios_xctest: Box<dyn MobileBackend>,
     pub android: Box<dyn MobileBackend>,
+    pub apksim: Box<dyn MobileBackend>,
 }
 
 impl Default for Backends {
@@ -151,6 +152,7 @@ impl Default for Backends {
             ios_sim: Box::new(ios_sim::IosSim::default()),
             ios_xctest: Box::new(ios_xctest::IosXctest::default()),
             android: Box::new(android::Android::default()),
+            apksim: Box::new(android::Apksim::default()),
         }
     }
 }
@@ -161,6 +163,7 @@ impl Backends {
             DeviceBackend::IosSim => &*self.ios_sim,
             DeviceBackend::IosXctest => &*self.ios_xctest,
             DeviceBackend::Android => &*self.android,
+            DeviceBackend::Apksim => &*self.apksim,
         }
     }
 }
@@ -168,7 +171,16 @@ impl Backends {
 fn backends_of(platform: Platform) -> &'static [DeviceBackend] {
     match platform {
         Platform::Ios => &[DeviceBackend::IosSim, DeviceBackend::IosXctest],
-        Platform::Android => &[DeviceBackend::Android],
+        Platform::Android => &[DeviceBackend::Android, DeviceBackend::Apksim],
+    }
+}
+
+/// The backend that alone can have a device of this id. An iOS one takes a look at the simulators to tell.
+fn backend_of(platform: Platform, device_id: &str) -> Option<DeviceBackend> {
+    match platform {
+        Platform::Ios => None,
+        Platform::Android if android::is_apksim(device_id) => Some(DeviceBackend::Apksim),
+        Platform::Android => Some(DeviceBackend::Android),
     }
 }
 
@@ -273,18 +285,14 @@ impl SessionManager {
         true
     }
 
-    /// The devices every backend of the platform lists. It fails only when none of them could.
+    /// The devices every backend of the platform lists. It fails when one could not and the others have none.
     pub fn list_devices(&self, platform: Platform, ticket: &Ticket) -> Outcome<DeviceList> {
         let mut list = DeviceList { devices: Vec::new(), warnings: Vec::new() };
         let mut refused = None;
-        let mut listed = false;
         for backend in backends_of(platform) {
             ticket.call.check()?;
             match self.backends.get(*backend).list_devices(&ticket.call) {
-                Ok(devices) => {
-                    listed = true;
-                    list.devices.extend(devices);
-                }
+                Ok(devices) => list.devices.extend(devices),
                 Err(failure) => {
                     list.warnings.push(failure.message.clone());
                     refused.get_or_insert(failure);
@@ -292,7 +300,7 @@ impl SessionManager {
             }
         }
         match refused {
-            Some(failure) if !listed => Err(failure),
+            Some(failure) if list.devices.is_empty() => Err(failure),
             _ => Ok(list),
         }
     }
@@ -304,7 +312,8 @@ impl SessionManager {
 
     pub fn doctor(&self, platform: Platform, device_id: Option<&str>, ticket: &Ticket) -> Outcome<DoctorReport> {
         let mut checks = Vec::new();
-        for backend in backends_of(platform) {
+        let named = device_id.and_then(|id| backend_of(platform, id));
+        for backend in backends_of(platform).iter().filter(|backend| named.is_none_or(|named| named == **backend)) {
             ticket.call.check()?;
             match self.backends.get(*backend).doctor(device_id, &ticket.call) {
                 Ok(found) => checks.extend(found),
@@ -400,10 +409,10 @@ impl SessionManager {
         })
     }
 
-    /// Android has one backend. An iOS id is a simulator's when CoreSimulator lists it, and a phone's otherwise.
+    /// An Android id says whose it is. An iOS id is a simulator's when CoreSimulator lists it, and a phone's otherwise.
     fn backend_for(&self, platform: Platform, device_id: &str, call: &Call) -> Outcome<DeviceBackend> {
-        if platform == Platform::Android {
-            return Ok(DeviceBackend::Android);
+        if let Some(backend) = backend_of(platform, device_id) {
+            return Ok(backend);
         }
         let simulators = match self.backends.ios_sim.list_devices(call) {
             // Only a Mac has simulators.
@@ -416,7 +425,8 @@ impl SessionManager {
     /// A lock on the device's file, which the system releases when the process ends, however it ends.
     fn claim(&self, config: &DeviceSessionConfig) -> Outcome<Claim> {
         let device = &config.device_id;
-        let adb = (config.platform == Platform::Android).then(|| android::Server::new(config.adb_host.as_deref(), config.adb_port));
+        let adb =
+            (backend_of(config.platform, device) == Some(DeviceBackend::Android)).then(|| android::Server::new(config.adb_host.as_deref(), config.adb_port));
         // Two ADB servers can each have an `emulator-5554`.
         let server = adb.iter().flat_map(android::Server::qualifiers);
         let name = server.chain([device.clone()]).collect::<Vec<_>>().join("_");
@@ -445,6 +455,10 @@ fn validate(config: &DeviceSessionConfig) -> Outcome<()> {
     if config.platform == Platform::Ios && (config.adb_host.is_some() || config.adb_port.is_some()) {
         return Err(DriverFailure::invalid_config("adbHost and adbPort name an ADB server, which an iOS session does not use"));
     }
+    let named = backend_of(config.platform, &config.device_id);
+    if named == Some(DeviceBackend::Apksim) && (config.adb_host.is_some() || config.adb_port.is_some()) {
+        return Err(DriverFailure::invalid_config("adbHost and adbPort name an ADB server, which an apksim session does not use"));
+    }
     let runs_xctest = config.platform == Platform::Ios && config.backend != Some(DeviceBackend::IosSim);
     let signs = config.signing_team.is_some() || config.bundle_prefix.is_some() || config.allow_provisioning_updates.is_some();
     if !runs_xctest && (signs || config.runner.is_some()) {
@@ -456,6 +470,9 @@ fn validate(config: &DeviceSessionConfig) -> Outcome<()> {
         Some(backend) if !backends_of(config.platform).contains(&backend) => {
             Err(DriverFailure::invalid_config(format!("the {} backend does not drive this platform", backend_name(backend))))
         }
+        Some(backend) if named.is_some_and(|named| named != backend) => {
+            Err(DriverFailure::invalid_config(format!("the {} backend has no device {}", backend_name(backend), config.device_id)))
+        }
         _ => Ok(()),
     }
 }
@@ -465,6 +482,7 @@ fn backend_name(backend: DeviceBackend) -> &'static str {
         DeviceBackend::IosSim => "ios-sim",
         DeviceBackend::IosXctest => "ios-xctest",
         DeviceBackend::Android => "android",
+        DeviceBackend::Apksim => "apksim",
     }
 }
 

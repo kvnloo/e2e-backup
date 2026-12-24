@@ -1,0 +1,667 @@
+OK 36377
+{
+  "display": {
+    "width": 1080,
+    "height": 2400,
+    "densityDpi": 420,
+    "rotation": 0
+  },
+  "windows": [
+    {
+      "name": "dev.e2e.benchmark\/dev.e2e.benchmark.MainActivity\/android.view.ViewRootImpl@74e097c",
+      "title": "dev.e2e.benchmark\/dev.e2e.benchmark.MainActivity",
+      "type": 1,
+      "frame": [
+        0,
+        0,
+        1080,
+        2400
+      ],
+      "relayouts": 1,
+      "drawsFinished": 1,
+      "focused": true,
+      "hasWindowFocus": true,
+      "inTouchMode": true,
+      "config": {
+        "screenWidthDp": 411,
+        "screenHeightDp": 914,
+        "smallestScreenWidthDp": 411,
+        "orientation": "portrait",
+        "densityDpi": 420,
+        "seq": 1,
+        "bounds": [
+          0,
+          0,
+          1080,
+          2400
+        ]
+      },
+      "appDisplay": {
+        "width": 1080,
+        "height": 2400,
+        "rotation": 0
+      },
+      "systemBarInsets": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "contentArea": [
+        0,
+        0,
+        1080,
+        2400
+      ],
+      "root": {
+        "class": "com.android.internal.policy.DecorView",
+        "id": null,
+        "resourceId": null,
+        "bounds": [
+          0,
+          0,
+          1080,
+          2400
+        ],
+        "visibility": "VISIBLE",
+        "shown": true,
+        "focused": false,
+        "hasFocus": true,
+        "hasWindowFocus": true,
+        "focusable": false,
+        "enabled": true,
+        "clickable": false,
+        "children": [
+          {
+            "class": "android.widget.LinearLayout",
+            "id": null,
+            "resourceId": null,
+            "bounds": [
+              0,
+              0,
+              1080,
+              2400
+            ],
+            "visibility": "VISIBLE",
+            "shown": true,
+            "focused": false,
+            "hasFocus": true,
+            "hasWindowFocus": true,
+            "focusable": false,
+            "enabled": true,
+            "clickable": false,
+            "children": [
+              {
+                "class": "android.view.ViewStub",
+                "id": "action_mode_bar_stub",
+                "resourceId": "android:id\/action_mode_bar_stub",
+                "bounds": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "visibility": "GONE",
+                "shown": false,
+                "focused": false,
+                "hasFocus": false,
+                "hasWindowFocus": true,
+                "focusable": false,
+                "enabled": true,
+                "clickable": false
+              },
+              {
+                "class": "android.widget.FrameLayout",
+                "id": null,
+                "resourceId": null,
+                "bounds": [
+                  0,
+                  0,
+                  1080,
+                  2400
+                ],
+                "visibility": "VISIBLE",
+                "shown": true,
+                "focused": false,
+                "hasFocus": true,
+                "hasWindowFocus": true,
+                "focusable": false,
+                "enabled": true,
+                "clickable": false,
+                "children": [
+                  {
+                    "class": "androidx.appcompat.widget.FitWindowsLinearLayout",
+                    "id": "action_bar_root",
+                    "resourceId": "dev.e2e.benchmark:id\/action_bar_root",
+                    "bounds": [
+                      0,
+                      0,
+                      1080,
+                      2400
+                    ],
+                    "visibility": "VISIBLE",
+                    "shown": true,
+                    "focused": false,
+                    "hasFocus": true,
+                    "hasWindowFocus": true,
+                    "focusable": false,
+                    "enabled": true,
+                    "clickable": false,
+                    "children": [
+                      {
+                        "class": "androidx.appcompat.widget.ViewStubCompat",
+                        "id": "action_mode_bar_stub",
+                        "resourceId": "dev.e2e.benchmark:id\/action_mode_bar_stub",
+                        "bounds": [
+                          0,
+                          0,
+                          0,
+                          0
+                        ],
+                        "visibility": "GONE",
+                        "shown": false,
+                        "focused": false,
+                        "hasFocus": false,
+                        "hasWindowFocus": true,
+                        "focusable": false,
+                        "enabled": true,
+                        "clickable": false
+                      },
+                      {
+                        "class": "androidx.appcompat.widget.ContentFrameLayout",
+                        "id": "content",
+                        "resourceId": "android:id\/content",
+                        "bounds": [
+                          0,
+                          0,
+                          1080,
+                          2400
+                        ],
+                        "visibility": "VISIBLE",
+                        "shown": true,
+                        "focused": false,
+                        "hasFocus": true,
+                        "hasWindowFocus": true,
+                        "focusable": false,
+                        "enabled": true,
+                        "clickable": false,
+                        "children": [
+                          {
+                            "class": "com.facebook.react.runtime.ReactSurfaceView",
+                            "id": null,
+                            "resourceId": "#0x1",
+                            "bounds": [
+                              0,
+                              0,
+                              1080,
+                              2400
+                            ],
+                            "visibility": "VISIBLE",
+                            "shown": true,
+                            "focused": false,
+                            "hasFocus": true,
+                            "hasWindowFocus": true,
+                            "focusable": false,
+                            "enabled": true,
+                            "clickable": false,
+                            "children": [
+                              {
+                                "class": "com.th3rdwave.safeareacontext.SafeAreaProvider",
+                                "id": null,
+                                "resourceId": "#0x2",
+                                "bounds": [
+                                  0,
+                                  0,
+                                  1080,
+                                  2400
+                                ],
+                                "visibility": "VISIBLE",
+                                "shown": true,
+                                "focused": false,
+                                "hasFocus": true,
+                                "hasWindowFocus": true,
+                                "focusable": false,
+                                "enabled": true,
+                                "clickable": false,
+                                "children": [
+                                  {
+                                    "class": "com.swmansion.rnscreens.ScreenStack",
+                                    "id": null,
+                                    "resourceId": "#0xa8",
+                                    "bounds": [
+                                      0,
+                                      0,
+                                      1080,
+                                      2400
+                                    ],
+                                    "visibility": "VISIBLE",
+                                    "shown": true,
+                                    "focused": false,
+                                    "hasFocus": true,
+                                    "hasWindowFocus": true,
+                                    "focusable": false,
+                                    "enabled": true,
+                                    "clickable": false,
+                                    "children": [
+                                      {
+                                        "class": "com.swmansion.rnscreens.stack.views.ScreensCoordinatorLayout",
+                                        "id": null,
+                                        "resourceId": null,
+                                        "bounds": [
+                                          0,
+                                          0,
+                                          1080,
+                                          2400
+                                        ],
+                                        "visibility": "VISIBLE",
+                                        "shown": true,
+                                        "focused": false,
+                                        "hasFocus": true,
+                                        "hasWindowFocus": true,
+                                        "focusable": false,
+                                        "enabled": true,
+                                        "clickable": false,
+                                        "children": [
+                                          {
+                                            "class": "com.swmansion.rnscreens.Screen",
+                                            "id": null,
+                                            "resourceId": "#0xf4",
+                                            "bounds": [
+                                              0,
+                                              147,
+                                              1080,
+                                              2400
+                                            ],
+                                            "visibility": "VISIBLE",
+                                            "shown": true,
+                                            "focused": false,
+                                            "hasFocus": true,
+                                            "hasWindowFocus": true,
+                                            "focusable": false,
+                                            "enabled": true,
+                                            "clickable": false,
+                                            "children": [
+                                              {
+                                                "class": "com.swmansion.rnscreens.ScreenContentWrapper",
+                                                "id": null,
+                                                "resourceId": "#0xf0",
+                                                "bounds": [
+                                                  0,
+                                                  147,
+                                                  1080,
+                                                  2400
+                                                ],
+                                                "visibility": "VISIBLE",
+                                                "shown": true,
+                                                "focused": false,
+                                                "hasFocus": true,
+                                                "hasWindowFocus": true,
+                                                "focusable": false,
+                                                "enabled": true,
+                                                "clickable": false,
+                                                "children": [
+                                                  {
+                                                    "class": "com.facebook.react.views.scroll.ReactScrollView",
+                                                    "id": null,
+                                                    "resourceId": "#0xec",
+                                                    "bounds": [
+                                                      0,
+                                                      147,
+                                                      1080,
+                                                      2400
+                                                    ],
+                                                    "visibility": "VISIBLE",
+                                                    "shown": true,
+                                                    "focused": false,
+                                                    "hasFocus": true,
+                                                    "hasWindowFocus": true,
+                                                    "focusable": true,
+                                                    "enabled": true,
+                                                    "clickable": false,
+                                                    "children": [
+                                                      {
+                                                        "class": "com.facebook.react.views.view.ReactViewGroup",
+                                                        "id": null,
+                                                        "resourceId": "#0xea",
+                                                        "bounds": [
+                                                          0,
+                                                          147,
+                                                          1080,
+                                                          1247
+                                                        ],
+                                                        "visibility": "VISIBLE",
+                                                        "shown": true,
+                                                        "focused": false,
+                                                        "hasFocus": true,
+                                                        "hasWindowFocus": true,
+                                                        "focusable": false,
+                                                        "enabled": true,
+                                                        "clickable": false,
+                                                        "children": [
+                                                          {
+                                                            "class": "com.facebook.react.views.text.ReactTextView",
+                                                            "id": null,
+                                                            "resourceId": "#0xca",
+                                                            "bounds": [
+                                                              63,
+                                                              231,
+                                                              1017,
+                                                              278
+                                                            ],
+                                                            "visibility": "VISIBLE",
+                                                            "shown": true,
+                                                            "text": "Username (min 3 chars)",
+                                                            "focused": false,
+                                                            "hasFocus": false,
+                                                            "hasWindowFocus": true,
+                                                            "focusable": false,
+                                                            "enabled": true,
+                                                            "clickable": false
+                                                          },
+                                                          {
+                                                            "class": "com.facebook.react.views.textinput.ReactEditText",
+                                                            "id": null,
+                                                            "resourceId": "#0xcc",
+                                                            "bounds": [
+                                                              63,
+                                                              299,
+                                                              1017,
+                                                              414
+                                                            ],
+                                                            "visibility": "VISIBLE",
+                                                            "shown": true,
+                                                            "text": "s3cret0",
+                                                            "selection": [
+                                                              7,
+                                                              7
+                                                            ],
+                                                            "composing": null,
+                                                            "focused": false,
+                                                            "hasFocus": false,
+                                                            "hasWindowFocus": true,
+                                                            "focusable": true,
+                                                            "enabled": true,
+                                                            "clickable": true
+                                                          },
+                                                          {
+                                                            "class": "com.facebook.react.views.text.ReactTextView",
+                                                            "id": null,
+                                                            "resourceId": "#0xd0",
+                                                            "bounds": [
+                                                              63,
+                                                              455,
+                                                              1017,
+                                                              502
+                                                            ],
+                                                            "visibility": "VISIBLE",
+                                                            "shown": true,
+                                                            "text": "PIN (exactly 4 digits, secure)",
+                                                            "focused": false,
+                                                            "hasFocus": false,
+                                                            "hasWindowFocus": true,
+                                                            "focusable": false,
+                                                            "enabled": true,
+                                                            "clickable": false
+                                                          },
+                                                          {
+                                                            "class": "com.facebook.react.views.textinput.ReactEditText",
+                                                            "id": null,
+                                                            "resourceId": "#0xd2",
+                                                            "bounds": [
+                                                              63,
+                                                              523,
+                                                              1017,
+                                                              639
+                                                            ],
+                                                            "visibility": "VISIBLE",
+                                                            "shown": true,
+                                                            "text": "3",
+                                                            "selection": [
+                                                              1,
+                                                              1
+                                                            ],
+                                                            "composing": null,
+                                                            "focused": false,
+                                                            "hasFocus": false,
+                                                            "hasWindowFocus": true,
+                                                            "focusable": true,
+                                                            "enabled": true,
+                                                            "clickable": true
+                                                          },
+                                                          {
+                                                            "class": "com.facebook.react.views.text.ReactTextView",
+                                                            "id": null,
+                                                            "resourceId": "#0xe0",
+                                                            "bounds": [
+                                                              63,
+                                                              680,
+                                                              1017,
+                                                              727
+                                                            ],
+                                                            "visibility": "VISIBLE",
+                                                            "shown": true,
+                                                            "text": "Notes (multiline, min 10 chars) - 7\/10",
+                                                            "focused": false,
+                                                            "hasFocus": false,
+                                                            "hasWindowFocus": true,
+                                                            "focusable": false,
+                                                            "enabled": true,
+                                                            "clickable": false
+                                                          },
+                                                          {
+                                                            "class": "com.facebook.react.views.textinput.ReactEditText",
+                                                            "id": null,
+                                                            "resourceId": "#0xe2",
+                                                            "bounds": [
+                                                              63,
+                                                              748,
+                                                              1017,
+                                                              1000
+                                                            ],
+                                                            "visibility": "VISIBLE",
+                                                            "shown": true,
+                                                            "text": "s3cret2",
+                                                            "selection": [
+                                                              7,
+                                                              7
+                                                            ],
+                                                            "composing": null,
+                                                            "focused": true,
+                                                            "hasFocus": true,
+                                                            "hasWindowFocus": true,
+                                                            "focusable": true,
+                                                            "enabled": true,
+                                                            "clickable": true
+                                                          },
+                                                          {
+                                                            "class": "com.facebook.react.views.view.ReactViewGroup",
+                                                            "id": null,
+                                                            "resourceId": "#0xe8",
+                                                            "bounds": [
+                                                              63,
+                                                              1064,
+                                                              1017,
+                                                              1184
+                                                            ],
+                                                            "visibility": "VISIBLE",
+                                                            "shown": true,
+                                                            "focused": false,
+                                                            "hasFocus": false,
+                                                            "hasWindowFocus": true,
+                                                            "focusable": true,
+                                                            "enabled": false,
+                                                            "clickable": false,
+                                                            "children": [
+                                                              {
+                                                                "class": "com.facebook.react.views.text.ReactTextView",
+                                                                "id": null,
+                                                                "resourceId": "#0xe6",
+                                                                "bounds": [
+                                                                  472,
+                                                                  1095,
+                                                                  607,
+                                                                  1152
+                                                                ],
+                                                                "visibility": "VISIBLE",
+                                                                "shown": true,
+                                                                "text": "Submit",
+                                                                "focused": false,
+                                                                "hasFocus": false,
+                                                                "hasWindowFocus": true,
+                                                                "focusable": false,
+                                                                "enabled": true,
+                                                                "clickable": false
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              },
+                                              {
+                                                "class": "com.swmansion.rnscreens.ScreenStackHeaderConfig",
+                                                "id": null,
+                                                "resourceId": "#0xf2",
+                                                "bounds": [
+                                                  0,
+                                                  0,
+                                                  1080,
+                                                  0
+                                                ],
+                                                "visibility": "VISIBLE",
+                                                "shown": true,
+                                                "focused": false,
+                                                "hasFocus": false,
+                                                "hasWindowFocus": true,
+                                                "focusable": false,
+                                                "enabled": true,
+                                                "clickable": false,
+                                                "children": []
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "class": "com.google.android.material.appbar.AppBarLayout",
+                                            "id": null,
+                                            "resourceId": null,
+                                            "bounds": [
+                                              0,
+                                              0,
+                                              1080,
+                                              147
+                                            ],
+                                            "visibility": "VISIBLE",
+                                            "shown": true,
+                                            "focused": false,
+                                            "hasFocus": false,
+                                            "hasWindowFocus": true,
+                                            "focusable": false,
+                                            "enabled": true,
+                                            "clickable": false,
+                                            "children": [
+                                              {
+                                                "class": "com.swmansion.rnscreens.CustomToolbar",
+                                                "id": null,
+                                                "resourceId": null,
+                                                "bounds": [
+                                                  0,
+                                                  0,
+                                                  1080,
+                                                  147
+                                                ],
+                                                "visibility": "VISIBLE",
+                                                "shown": true,
+                                                "focused": false,
+                                                "hasFocus": false,
+                                                "hasWindowFocus": true,
+                                                "focusable": false,
+                                                "enabled": true,
+                                                "clickable": false,
+                                                "children": [
+                                                  {
+                                                    "class": "androidx.appcompat.widget.ActionMenuView",
+                                                    "id": null,
+                                                    "resourceId": null,
+                                                    "bounds": [
+                                                      1080,
+                                                      0,
+                                                      1080,
+                                                      147
+                                                    ],
+                                                    "visibility": "VISIBLE",
+                                                    "shown": true,
+                                                    "focused": false,
+                                                    "hasFocus": false,
+                                                    "hasWindowFocus": true,
+                                                    "focusable": false,
+                                                    "enabled": true,
+                                                    "clickable": false,
+                                                    "children": []
+                                                  },
+                                                  {
+                                                    "class": "androidx.appcompat.widget.AppCompatTextView",
+                                                    "id": null,
+                                                    "resourceId": null,
+                                                    "bounds": [
+                                                      189,
+                                                      38,
+                                                      683,
+                                                      109
+                                                    ],
+                                                    "visibility": "VISIBLE",
+                                                    "shown": true,
+                                                    "text": "Text Input Variations",
+                                                    "focused": false,
+                                                    "hasFocus": false,
+                                                    "hasWindowFocus": true,
+                                                    "focusable": false,
+                                                    "enabled": true,
+                                                    "clickable": false
+                                                  },
+                                                  {
+                                                    "class": "androidx.appcompat.widget.AppCompatImageButton",
+                                                    "id": null,
+                                                    "resourceId": null,
+                                                    "bounds": [
+                                                      0,
+                                                      0,
+                                                      147,
+                                                      147
+                                                    ],
+                                                    "visibility": "VISIBLE",
+                                                    "shown": true,
+                                                    "focused": false,
+                                                    "hasFocus": false,
+                                                    "hasWindowFocus": true,
+                                                    "focusable": true,
+                                                    "enabled": true,
+                                                    "clickable": true,
+                                                    "desc": "Navigate up"
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

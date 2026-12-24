@@ -1,0 +1,22 @@
+OK 1878
+ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)
+Display #0 (activities from top to bottom):
+  * Task{15f627d #1 type=standard A=10000:dev.e2e.examples.compose U=0 visible=true mode=fullscreen sz=1}
+    affinity=dev.e2e.examples.compose
+    intent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=dev.e2e.examples.compose/.MainActivity }
+    realActivity=dev.e2e.examples.compose/.MainActivity
+    mResumedActivity: ActivityRecord{43a10de u0 dev.e2e.examples.compose/.MainActivity t1 RESUMED}
+    mPausingActivity: null
+    inBackground=false stopping=[]
+    * Hist  #0: ActivityRecord{43a10de u0 dev.e2e.examples.compose/.MainActivity t1 RESUMED}
+        packageName=dev.e2e.examples.compose processName=dev.e2e.examples.compose
+        launchedFromUid=2000 launchedFromPackage=com.android.shell
+        intent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=dev.e2e.examples.compose/.MainActivity }
+        state=RESUMED finishing=false idle=true topResumed=true launched=true
+        launchMode=standard exported=true noHistory=false configChanges=0x407b
+        savedState=null
+        relaunches=0 handledConfigChanges=0 configSeq=1
+        overrideConfig={0.0 ?mcc0mnc ?localeList ldltr sw411dp w411dp h914dp 420dpi nrml long compactNeeded ?ldr ?wideColorGamut port ?uimode ?night ?touch ?keyb/?/? ?nav/? winConfig={ mBounds=Rect(0, 0 - 1080, 2400) mAppBounds=Rect(0, 0 - 1080, 2400) mMaxBounds=Rect(0, 0 - 1080, 2400) mDisplayRotation=ROTATION_0 mWindowingMode=fullscreen mActivityType=undefined mAlwaysOnTop=undefined mRotation=ROTATION_0} s.1 ?fontWeightAdjustment}
+
+  ResumedActivity: ActivityRecord{43a10de u0 dev.e2e.examples.compose/.MainActivity t1 RESUMED}
+  topResumedActivity=ActivityRecord{43a10de u0 dev.e2e.examples.compose/.MainActivity t1 RESUMED}

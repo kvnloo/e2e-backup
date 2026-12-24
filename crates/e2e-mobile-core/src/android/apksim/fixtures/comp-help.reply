@@ -1,0 +1,40 @@
+OK 2577
+ping         reply pong
+help         this list
+dump-views   JSON view hierarchy of every window (UI thread)
+windows      JSON window manager state
+screenshot   PNG of the display (binary payload; the compositor's output)
+layers       JSON of the compositor's layer tree
+back         press BACK in the resumed activity (UI thread)
+window       host window geometry and frame counters (or none)
+vsync        vsync source (presenter / timer), rate and counters
+gpu          renderer (gpu/software), GPU swap/readback and compositor counters
+input tap X Y                   touch at display pixel X,Y (down + up)
+input swipe X1 Y1 X2 Y2 [MS]    drag from X1,Y1 to X2,Y2 in MS ms (default 300)
+input down|move|up|cancel X Y   one touch phase (hold a press, drag step by step)
+input state                     JSON: focused window, touch mode, counters
+input key SPEC...               press+release keys: BACK, DEL, ENTER, CTRL+A, 67
+input keydown KEY | keyup KEY   hold / release a key (held keys repeat)
+input text TEXT                 host IME commitText (TEXT or a "JSON string")
+input compose TEXT              host IME setComposingText ("" cancels)
+input finish-compose            host IME finishComposingText
+input delete BEFORE [AFTER]     host IME deleteSurroundingText
+input ime                       JSON: host IME state
+input host-text TEXT | host-compose TEXT [START LEN]
+                                queue an SDL text event for the host window
+input host-key down|up SYM SCANCODE MOD
+                                queue an SDL key event through presenter translation
+input scroll X Y DV [DH]        mouse wheel at X,Y (DV > 0: away from the user)
+input pinch CX CY R1 R2 [MS]    two fingers around CX,CY, radius R1 -> R2
+rotate [0|90|180|270|left|right]  rotate the display (default +90; window follows)
+resize W H   make the display W x H pixels (window follows)
+display      JSON: display size, rotation, configuration seq, changes
+night [yes|no|auto]  the system night mode (cmd uimode night); no arg: show it
+am start|broadcast|force-stop ARGS   the activity manager (am help; P9.1)
+dumpsys activity|window|package [ARGS]   text dumps of the fakes (dumpsys -l)
+sensor [list]|get NAME|set NAME V1 [V2 V3]|pose POSE   the device's sensors
+location [state]|set LAT LON [ALT [ACC]]|route [loop] POINTS|enable|disable
+             the location providers' position and the location setting
+quit         finish the activities, then exit (status 0)
+logcat [-s] [-t N] [-f] [TAG:P|*:P ...]
+             the in-process log buffer (served by droidsim_launcher; logcat -h)

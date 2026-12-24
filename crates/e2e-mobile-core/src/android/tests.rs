@@ -28,6 +28,35 @@ fn a_device_that_cannot_be_asked_keeps_the_name_adb_has() {
     assert_eq!((offline.name.as_str(), offline.os_version, offline.booted), ("sdk gphone64", None, false));
 }
 
+#[test]
+fn droidsim_behind_adb_is_no_device_of_this_backend() {
+    let adb = FakeAdb::new(|asked, stream| {
+        let list = "emulator-5554 device model:sdk_gphone64_arm64\n127.0.0.1:5600 device product:droidsim model:droidsim device:droidsim\n";
+        let _ = match asked {
+            "host:devices-l" => write!(stream, "{:04x}{list}", list.len()),
+            _ => stream.write_all(&[packet(1, b"demo\n"), packet(3, &[0])].concat()),
+        };
+    });
+    let listed = android_devices(&adb.server, &call(5000)).unwrap();
+    assert_eq!(listed.iter().map(|device| device.serial.as_str()).collect::<Vec<_>>(), ["emulator-5554"]);
+    let config = DeviceSessionConfig {
+        platform: Platform::Android,
+        device_id: "127.0.0.1:5600".into(),
+        backend: None,
+        coordinates: None,
+        adb_host: None,
+        adb_port: None,
+        signing_team: None,
+        bundle_prefix: None,
+        allow_provisioning_updates: None,
+        runner: None,
+    };
+    let mut claim = Claim::on_nothing();
+    claim.adb = Some(adb.server.clone());
+    let refused = Android::default().open(&config, &claim, &call(5000)).err().unwrap();
+    assert_eq!((refused.code, refused.hint.as_deref()), (DriverErrorCode::UnsupportedCapability, Some("name it as apksim:demo instead")));
+}
+
 /// The words of a system service's command.
 fn words(service: &str) -> Option<String> {
     Some(service.strip_prefix("abb_exec:")?.replace('\0', " "))

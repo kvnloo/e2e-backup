@@ -34,7 +34,7 @@ import {
 } from '@e2e-dev/core/engine';
 import { DEFAULT_LONG_PRESS_MS, MAX_TAP_COUNT, pointerInteraction } from './actions.ts';
 import type { MobileAppDeclaration } from './app.ts';
-import { deviceLabel, pinnedApp, type MobileResource, type SlotBinding } from './bindings.ts';
+import { deviceLabel, isApksimId, pinnedApp, type MobileResource, type SlotBinding } from './bindings.ts';
 import { closeDevice, OPEN_DEVICE_MS, openDevice, type DeviceAccess } from './connection.ts';
 import type { DriverCall, OpenMobileDriver } from './driver.ts';
 import {
@@ -448,7 +448,7 @@ export class NativeMobileSurface {
     }
     const { id, kind } = driver.session.device;
     const host = this.stateRunner?.hostPlatform ?? process.platform;
-    if (platform === 'ios' && (host !== 'darwin' || kind === 'device')) return undefined;
+    if (isApksimId(id) || (platform === 'ios' && (host !== 'darwin' || kind === 'device'))) return undefined;
     return createLocalStorageBackend({
       platform,
       deviceId: id,
@@ -1076,7 +1076,8 @@ export class NativeMobileSurface {
   }
 
   private get seesFrames(): boolean {
-    return this.driver?.session.device.kind === (this.options.platform === 'ios' ? 'simulator' : 'emulator');
+    const kind = this.driver?.session.device.kind;
+    return kind === 'simulator' || kind === 'emulator';
   }
 
   private get restTiming(): RestTiming {
