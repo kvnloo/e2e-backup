@@ -70,16 +70,16 @@ export function droppedStepValue(
   instruction: string,
   params: Readonly<Record<string, JsonValue>> | undefined,
 ): string | undefined {
-  const shown = normalize(before);
+  const named = normalize([instruction, ...paramStrings(params)].join(' '));
   const kept = normalize(after);
-  return [instruction, ...paramStrings(params)]
-    .flatMap((text) => normalize(text).split(' '))
+  return normalize(before)
+    .split(' ')
     .flatMap((word) => {
       const parts = [...word.matchAll(/[\p{L}\p{N}]+/gu)];
       return parts.flatMap((from, start) => parts.slice(start).toReversed().map((to) => word.slice(from.index, to.index + to[0].length)));
     })
     .filter(isDataShaped)
-    .find((value) => hasWord(shown, value) && !hasWord(kept, value));
+    .find((value) => !hasWord(kept, value) && hasWord(named, value));
 }
 
 export function sameWording(left: string, right: string): boolean {
