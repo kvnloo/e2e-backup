@@ -18,6 +18,8 @@ import type { KeyModifier } from '../engine/contract.ts';
 import { bound, collapseText } from '../internal/text.ts';
 import type { ActionDetails, ActionEvent, ScrollDirection, Secret } from '../types.ts';
 
+export const DISMISS_KEYBOARD_SUMMARY = 'dismiss the keyboard';
+
 type TextFill = { readonly kind: 'literal'; readonly value: string } | ({ readonly kind: 'param' } & ParamTemplate);
 export type FillSource = TextFill | { readonly kind: 'secret'; readonly secret: Secret };
 
@@ -256,7 +258,7 @@ export function describeAction(action: RecordableAction, redaction: NodeRedactio
       case 'pressKey':
         return `press ${safe(action.key)} on the focused field`;
       case 'dismissKeyboard':
-        return 'dismiss the keyboard';
+        return DISMISS_KEYBOARD_SUMMARY;
       case 'tapAt':
       case 'hoverAt': {
         const at = `${POINT_ACTION_PROSE[action.name]} the point (${String(action.point.x)}, ${String(action.point.y)})`;

@@ -13,11 +13,11 @@ import {
 } from '../cache/trace.ts';
 import type { SemanticNode, ViewportPoint } from '../engine/surface.ts';
 import type { RedactedNode } from './observation.ts';
-import { hasCause, isUncertainCommit } from '../internal/errors.ts';
+import { hasCause } from '../internal/errors.ts';
 import { clampToViewport, containsPoint, type Box } from '../internal/geometry.ts';
 import { Deadline, isOperationTimeout, POLL_INTERVAL_MS, sleep, withScopedBudget } from '../internal/time.ts';
 import type { JsonValue, ScrollDirection } from '../types.ts';
-import { describeTarget } from './actions.ts';
+import { describeTarget, DISMISS_KEYBOARD_SUMMARY } from './actions.ts';
 import {
   isRuntimeHardStop,
   type ExecutorActions,
@@ -374,7 +374,8 @@ export async function replayTrace(
       }
       if (isReplayFatal(cause, host.signal)) throw cause;
       if (isUncertainCommit(cause)) {
-        return { ...stop('action-uncertain', partial()), uncertainAction: action.summary };
+        const uncertainAction = action.name === 'dismissKeyboard' ? DISMISS_KEYBOARD_SUMMARY : action.summary;
+        return { ...stop('action-uncertain', partial()), uncertainAction };
       }
       return stop('action-failed', partial(), firstLine(cause));
     }
@@ -823,6 +824,10 @@ function guardCause(cause: unknown): ReplayGuardError | undefined {
   const guards: ReplayGuardError[] = [];
   hasCause(cause, (error) => error instanceof ReplayGuardError && guards.push(error) > 0);
   return guards[0];
+}
+
+function isUncertainCommit(cause: unknown): boolean {
+  return hasCause(cause, ({ code }) => code === 'ACTION_MAY_HAVE_COMMITTED');
 }
 
 function isReplayFatal(cause: unknown, signal: AbortSignal): boolean {

@@ -354,7 +354,7 @@ describe('replayTrace', () => {
 
     const uncertain = makeHost({
       onAction: (name) => {
-        if (name === 'tap') {
+        if (name === 'tap' || name === 'dismissKeyboard') {
           const cause = Object.assign(new Error('input may have reached the app'), { code: 'ACTION_MAY_HAVE_COMMITTED' });
           throw new Error('action failed', { cause });
         }
@@ -365,6 +365,12 @@ describe('replayTrace', () => {
       executed: 1,
       stopReason: 'action-uncertain',
       uncertainAction: 'tap button "Upgrade"',
+    });
+
+    const edited = trace([{ name: 'dismissKeyboard', summary: 'hide keyboard' }]);
+    expect(await replayTrace(uncertain, edited)).toMatchObject({
+      stopReason: 'action-uncertain',
+      uncertainAction: 'dismiss the keyboard',
     });
 
     const hardStop = makeHost({

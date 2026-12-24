@@ -450,7 +450,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
               dismiss: async () => {
                 if (refused) throw new EngineError('UNSUPPORTED_CAPABILITY', 'no safe drag point', { retryable: false });
                 state = 'Exposed';
-                throw new EngineError('ENGINE_FAILURE', 'incomplete capture after drag', {
+                throw new EngineError('UNSUPPORTED_CAPABILITY', 'keyboard still open after drag', {
                   retryable: false,
                   cause: new EngineError('ACTION_MAY_HAVE_COMMITTED', 'drag sent', { retryable: false }),
                 });
@@ -462,10 +462,10 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
       const executor: StepExecutor = {
         name: 'keyboard-recovery',
         async runStep(context) {
-          await expect(context.actions.dismissKeyboard()).rejects.toThrow(refused ? 'no safe drag point' : 'incomplete capture after drag');
+          await expect(context.actions.dismissKeyboard()).rejects.toThrow(refused ? 'no safe drag point' : 'keyboard still open after drag');
           expect((await context.observe()).text).toContain('Exposed');
           await context.actions.tapAt({ x: 100, y: 720 });
-          return { status: 'passed', summary: 'submitted' };
+          return { status: 'passed', summary: 'submitted', verify: [{ role: 'status', name: 'Submitted', check: 'visible' }] };
         },
       };
       for (const replay of [false, true]) {
@@ -476,7 +476,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
         });
         const result = await session.agent.act('submit');
         await session.screen.getByRole('status', 'Submitted').waitFor();
-        expect(result.cache).toMatchObject(strict ? { mode: 'self-finalized' } : { reason: replay ? 'gap' : 'no-entry' });
+        expect(result.cache).toMatchObject(strict ? { mode: 'self-finalized' } : { reason: 'no-entry' });
       }
       expect(taps).toEqual(['Exposed', 'Exposed']);
     });
