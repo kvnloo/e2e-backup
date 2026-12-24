@@ -196,7 +196,7 @@ pub fn only_authenticates(springboard: &[Element]) -> bool {
 
 /// Whether there is a text field of a web page at the point.
 pub fn is_field_of_page(elements: &[Element], point: Point) -> bool {
-    let ends = subtree_ends(elements, |element| element.depth);
+    let ends = subtree_ends(elements);
     let mut pages = elements.iter().enumerate().filter(|(_, element)| element.kind == kind::WEB_VIEW);
     pages.any(|(page, _)| elements[page..ends[page]].iter().any(|element| element.is_field() && element.frame.contains(point)))
 }
