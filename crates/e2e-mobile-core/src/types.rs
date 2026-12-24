@@ -336,6 +336,9 @@ pub struct RawNode {
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     #[cfg_attr(test, ts(optional, as = "Option<Vec<String>>"))]
     pub actions: Vec<String>,
+    /// The Android view behind the node, by a number it keeps for as long as it lives.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view_id: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

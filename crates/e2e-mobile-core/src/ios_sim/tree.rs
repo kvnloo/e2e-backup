@@ -112,6 +112,11 @@ impl Element {
         matches!(self.kind, TEXT_FIELD | SECURE_TEXT_FIELD | TEXT_VIEW | SEARCH_FIELD)
     }
 
+    /// A field that breaks no lines.
+    pub fn has_one_line(&self) -> bool {
+        matches!(self.kind, TEXT_FIELD | SECURE_TEXT_FIELD | SEARCH_FIELD)
+    }
+
     pub fn is_secure(&self) -> bool {
         self.kind == SECURE_TEXT_FIELD || self.has(trait_bit::SECURE)
     }
@@ -189,6 +194,12 @@ pub fn only_authenticates(springboard: &[Element]) -> bool {
     !springboard[at + 1..].iter().take_while(|element| element.depth > depth).any(|element| matches!(element.kind, kind::BUTTON | kind::ALERT))
 }
 
+/// Whether there is a text field of a web page at the point.
+pub fn is_field_of_page(elements: &[Element], point: Point) -> bool {
+    let ends = subtree_ends(elements, |element| element.depth);
+    let mut pages = elements.iter().enumerate().filter(|(_, element)| element.kind == kind::WEB_VIEW);
+    pages.any(|(page, _)| elements[page..ends[page]].iter().any(|element| element.is_field() && element.frame.contains(point)))
+}
 /// Which elements the user can see some of, or hold one that they can. A list keeps rows far beyond its edges, and a
 /// screen the ones behind it. One with no size says nothing itself, so it goes with what holds it.
 fn on_screen(elements: &[Element], screen: Rect) -> Vec<bool> {
@@ -586,6 +597,18 @@ mod tests {
 
     fn app() -> Vec<Element> {
         vec![el(0, APPLICATION, "App", [0.0, 0.0, 390.0, 844.0]), el(1, WINDOW, "", [0.0, 0.0, 390.0, 844.0])]
+    }
+
+    #[test]
+    fn a_field_is_one_of_a_page_only_inside_its_web_view() {
+        let mut elements = app();
+        elements.push(el(2, WEB_VIEW, "", [0.0, 100.0, 390.0, 300.0]));
+        elements.push(el(3, OTHER, "", [0.0, 100.0, 390.0, 300.0]));
+        elements.push(el(4, TEXT_FIELD, "Coupon", [20.0, 120.0, 200.0, 40.0]));
+        elements.push(el(2, TEXT_FIELD, "Email", [20.0, 500.0, 200.0, 40.0]));
+        assert!(is_field_of_page(&elements, Point { x: 100.0, y: 140.0 }));
+        assert!(!is_field_of_page(&elements, Point { x: 100.0, y: 300.0 }), "beside the field");
+        assert!(!is_field_of_page(&elements, Point { x: 100.0, y: 520.0 }), "a field of the app");
     }
 
     #[test]

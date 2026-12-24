@@ -190,7 +190,11 @@ invisible: boolean,
 /**
  * The names of the accessibility actions the app defined on the node.
  */
-actions?: Array<string>, windowId?: string, windowTitle?: string,
+actions?: Array<string>,
+/**
+ * The Android view behind the node, by a number it keeps for as long as it lives.
+ */
+viewId?: number, windowId?: string, windowTitle?: string,
 /**
  * The app that owns the node, when it is not the snapshot's: a system bar, an alert, the keyboard.
  */

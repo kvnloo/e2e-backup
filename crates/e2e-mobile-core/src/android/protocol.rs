@@ -180,6 +180,8 @@ pub struct Window {
 pub struct Node {
     pub depth: u32,
     pub bits: u32,
+    /// The same for as long as the view behind the node lives.
+    pub view: u32,
     pub bounds: Bounds,
     /// The place among its siblings in which it is drawn, later ones over earlier ones.
     pub drawing_order: u16,
@@ -395,6 +397,7 @@ impl<'a> Reader<'a> {
         let mut node = Node {
             depth,
             bits: self.array().map(u32::from_be_bytes)?,
+            view: self.array().map(u32::from_be_bytes)?,
             bounds: self.bounds()?,
             drawing_order: self.short()?,
             class: self.filled()?,

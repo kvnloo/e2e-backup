@@ -78,12 +78,15 @@ import {
   samePlace,
   secureBounds,
   standsAlone,
+  stageChange,
   type Aim,
   type Capture,
   type NodeBinding,
   type Screen,
   type ScreenRead,
   type Stage,
+  type StageChange,
+  wasOn,
 } from './screen.ts';
 import { clipTo, dragToEdge, EDGE_DIRECTION, regionSignature, showsEdge } from './scroll-to.ts';
 import { createLocalStorageBackend, type StateCommandRunner } from './state/index.ts';
@@ -158,7 +161,9 @@ const CAPTURE_REUSE_MS = 500;
 
 interface RestTiming {
   readonly control: number;
+  readonly launch: number;
   readonly inPlace: number;
+  readonly afterInPlace: number;
   readonly still: number;
   readonly screen: number;
   readonly scroll: number;
@@ -169,8 +174,8 @@ interface RestTiming {
 }
 
 const REST_TIMING: Readonly<Record<MobileOptions['platform'], RestTiming>> = {
-  ios: { control: 150, inPlace: 100, still: 300, screen: 500, scroll: 100, gesture: 50, edge: 100, afterChange: 650, pollMs: POLL_MS },
-  android: { control: 150, inPlace: 150, still: 300, screen: 150, scroll: 100, gesture: 50, edge: 300, afterChange: 300, pollMs: 50 },
+  ios: { control: 150, launch: 100, inPlace: 100, afterInPlace: 0, still: 300, screen: 500, scroll: 100, gesture: 50, edge: 100, afterChange: 650, pollMs: POLL_MS },
+  android: { control: 150, launch: 100, inPlace: 100, afterInPlace: 50, still: 300, screen: 150, scroll: 100, gesture: 50, edge: 300, afterChange: 300, pollMs: 50 },
 };
 
 interface RestCondition {
@@ -179,6 +184,9 @@ interface RestCondition {
 }
 
 const PRESENTING_POLL_MS = 50;
+
+const PUSH_MS = 800;
+const PUSH_POLL_MS = 30;
 
 const SETTLE_CAP_MS = 3_000;
 
@@ -194,7 +202,7 @@ const SLOW_EDGE_DRAG: EdgeDrag = { durationMs: 300, gapMs: 0 };
 
 const EDGE_DRAG: Readonly<Record<MobileOptions['platform'], EdgeDrag>> = {
   ios: { durationMs: 60, gapMs: 150 },
-  android: { durationMs: 100, gapMs: 0 },
+  android: { durationMs: 32, gapMs: 0 },
 };
 
 const MAX_LOCATED_REFS = 2048;
@@ -292,10 +300,10 @@ export class NativeMobileSurface {
   private latestScreen: Screen | undefined;
   private screenReadAction: number | undefined;
   private unchangedScreen: { readonly screen: Screen; readonly at: number } | undefined;
-  private rest: { readonly action: number; read?: ScreenRead } | undefined;
+  private rest: { readonly action: number; readonly quietSince: number; read?: ScreenRead } | undefined;
   private layoutChangedAt: number | undefined;
   private stageBefore: Stage | undefined;
-  private replaced: 'nothing' | 'screen' | 'unknown' = 'unknown';
+  private replaced: StageChange = 'unknown';
   private launchAction: number | undefined;
 
   constructor(
@@ -652,7 +660,7 @@ export class NativeMobileSurface {
       throw appNotInstalled(error, app, this.where);
     });
     this.launched(app, opened);
-    if (relaunch && this.options.platform === 'ios') this.launchAction = this.actions;
+    if (relaunch) this.launchAction = this.actions;
   }
 
   private async ensureReadable(app: string, operation: Operation): Promise<void> {
@@ -901,17 +909,17 @@ export class NativeMobileSurface {
       return `n${this.idCounter}`;
     });
     if (this.changesLayout(screen)) this.layoutChangedAt = capture.startedAt;
-    this.noteStage(screen.read.stage);
+    this.noteStage(screen);
     this.latestScreen = screen;
     if (!keyboardCheck) this.screenReadAction = capture.action;
     this.unchangedScreen = { screen, at: Date.now() };
     return screen;
   }
 
-  private noteStage(stage: Stage | undefined): void {
+  private noteStage({ read, viewport }: Screen): void {
     if (this.replaced === 'unknown') return;
-    if (stage === undefined || stage.windows !== this.stageBefore?.windows) this.replaced = 'unknown';
-    else if (stage.presented || stage.controllers !== this.stageBefore.controllers) this.replaced = 'screen';
+    const change = stageChange(this.stageBefore, read.stage, viewport);
+    if (change !== 'nothing') this.replaced = change;
   }
 
   private get isPresenting(): boolean {
@@ -966,6 +974,10 @@ export class NativeMobileSurface {
     let screen: Screen;
     try {
       screen = await this.readScreen(operation, budget);
+      while (this.isPushedAway(expression, screen, budget)) {
+        await sleep(PUSH_POLL_MS, operation.signal);
+        screen = await this.readScreen(operation, budget);
+      }
     } catch (cause) {
       const arriving = isUnreadableScreen(cause) || (this.launching && isAppNotOpen(cause));
       if (operation.signal.aborted || !arriving || budget.remainingMs() < Date.now() - startedMs) throw cause;
@@ -981,6 +993,13 @@ export class NativeMobileSurface {
       this.located.delete(oldest);
     }
     return matches.map((entry) => withEmptyState(entry.node));
+  }
+
+  private isPushedAway(expression: LocatorExpression, { index, read }: Screen, budget: InputBudget): boolean {
+    const before = this.screenBeforeAction;
+    if (before === undefined || !this.seesFrames || this.replaced !== 'screen' || read.stage?.changing !== true) return false;
+    if (Date.now() - this.lastActionAt >= PUSH_MS || budget.remainingMs() < PUSH_POLL_MS + 2 * read.durationMs) return false;
+    return resolveExpression(expression, index, this.options.platform).some((entry) => wasOn(entry, before));
   }
 
   private locationApp({ capture: { raw } }: Screen): string | undefined {
@@ -1092,14 +1111,14 @@ export class NativeMobileSurface {
     if (!this.seesFrames || limitMs <= quietMs) return false;
     const { actions: action } = this;
     const { settled } = await budget.read((call) => this.requireDriver().settle({ quietMs, timeoutMs: Math.floor(limitMs) }, call)).catch(() => ({ settled: false }));
-    if (settled) this.rest = { action };
+    if (settled) this.rest = { action, quietSince: Date.now() - quietMs };
     return settled;
   }
 
   private restAfterChange(): RestCondition {
-    const { control, inPlace, still, afterChange } = this.restTiming;
-    if (this.replaced !== 'unknown') return { quietMs: inPlace, notBefore: this.isPresenting ? Date.now() + PRESENTING_POLL_MS : 0 };
-    if (this.launchAction === this.actions) return { quietMs: control, notBefore: (this.layoutChangedAt ?? 0) + still };
+    const { control, launch, inPlace, afterInPlace, afterChange } = this.restTiming;
+    if (this.launchAction === this.actions) return { quietMs: launch, notBefore: 0 };
+    if (this.replaced !== 'unknown') return { quietMs: inPlace, notBefore: this.isPresenting ? Date.now() + PRESENTING_POLL_MS : (this.layoutChangedAt ?? 0) + afterInPlace };
     return { quietMs: control, notBefore: this.layoutChangedAt === undefined ? 0 : this.layoutChangedAt + afterChange };
   }
 
@@ -1235,10 +1254,14 @@ export class NativeMobileSurface {
   ): Promise<NodeBinding> {
     return this.timed('relocate', (async () => {
       const { rest } = this;
+      const before = this.latestScreen?.read.stage;
       const screen = await this.readScreen(operation, budget);
       if (rest?.action === this.actions && rest.read === undefined) {
-        if (this.layoutChangedAt === screen.read.startedAt || this.isPresenting) this.rest = undefined;
+        const { stage, startedAt } = screen.read;
+        const changed = this.layoutChangedAt === startedAt;
+        if (changed || this.isPresenting) this.rest = undefined;
         else rest.read = screen.read;
+        if (changed && stage?.views !== undefined && stage.windows === before?.windows) this.layoutChangedAt = rest.quietSince;
       }
       const found = pick(screen.index);
       if (input && (!screen.read.complete || found === undefined || !sameInputPolicy(entry.node, found.node))) {

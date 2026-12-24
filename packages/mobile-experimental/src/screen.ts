@@ -64,10 +64,53 @@ export interface Stage {
   readonly windows: string;
   readonly presented: boolean;
   readonly changing: boolean;
+  readonly views?: ReadonlyMap<number, Rect>;
 }
 
-function stageOf({ nodes, unit }: RawSnapshot): Stage | undefined {
-  if (unit !== 'pt') return undefined;
+export type StageChange = 'nothing' | 'screen' | 'unknown';
+
+const ANDROID_SYSTEM_UI = 'com.android.systemui';
+
+const KEPT_SHARE = 2 / 3;
+
+const COVERING_WIDTH = 0.9;
+
+const COVERING_HEIGHT = 0.4;
+
+export function stageChange(before: Stage | undefined, now: Stage | undefined, viewport: ViewportSize): StageChange {
+  if (before === undefined || now === undefined || before.windows !== now.windows) return 'unknown';
+  if (before.views !== undefined && now.views !== undefined) return keepsViews(before.views, now.views, viewport) ? 'nothing' : 'unknown';
+  return now.presented || now.controllers !== before.controllers ? 'screen' : 'nothing';
+}
+
+function keepsViews(before: ReadonlyMap<number, Rect>, now: ReadonlyMap<number, Rect>, { width, height }: ViewportSize): boolean {
+  let kept = 0;
+  for (const [view, rect] of now) {
+    const was = before.get(view);
+    if (was !== undefined) kept += 1;
+    const moved = was === undefined || was.x !== rect.x || was.y !== rect.y;
+    if (moved && rect.width >= width * COVERING_WIDTH && rect.height >= height * COVERING_HEIGHT) return false;
+  }
+  return kept >= before.size * KEPT_SHARE;
+}
+
+function androidStage({ nodes, keyboard }: RawSnapshot): Stage | undefined {
+  const views = new Map<number, Rect>();
+  const windows = new Set<string>();
+  for (const { viewId, windowId, onKeyboard, invisible, bundleId, rect } of nodes) {
+    if (onKeyboard) continue;
+    if (windowId !== undefined) windows.add(windowId);
+    if (viewId !== undefined && !invisible && bundleId !== ANDROID_SYSTEM_UI) views.set(viewId, rect);
+  }
+  if (views.size === 0) return undefined;
+  return { controllers: '', windows: [keyboard.state, ...windows].join(' '), presented: false, changing: false, views };
+}
+
+function stageOf(raw: RawSnapshot): Stage | undefined {
+  return raw.unit === 'pt' ? iosStage(raw) : androidStage(raw);
+}
+
+function iosStage({ nodes }: RawSnapshot): Stage | undefined {
   const controllers: string[] = [];
   const windows: string[] = [];
   const open: { readonly depth: number; readonly holdsControllers: boolean; children: number }[] = [];
@@ -256,6 +299,10 @@ function lookalikesIn(index: readonly ProjectedNode[]): Lookalikes {
   const grouped = { groups, places };
   lookalikesByIndex.set(index, grouped);
   return grouped;
+}
+
+export function wasOn({ node }: ProjectedNode, { index }: ProjectedSnapshot): boolean {
+  return lookalikesIn(index).groups.has(lookalikeKey(node));
 }
 
 function alike({ node }: NodeBinding, index: readonly ProjectedNode[]): readonly ProjectedNode[] {

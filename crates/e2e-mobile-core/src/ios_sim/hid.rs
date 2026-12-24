@@ -509,6 +509,13 @@ impl Hid {
         call.wait(KEY_PACE)
     }
 
+    /// Deletes the line a field ends with, which is all that one with a single line holds. It takes neither Shift nor a
+    /// hardware keyboard.
+    pub fn delete_line(&self, call: &Call) -> Outcome<()> {
+        self.chord(&[COMMAND], ARROW_DOWN, KEY_PACE, call)?;
+        self.chord(&[COMMAND], key_usage(Key::Backspace), KEY_PACE, call)
+    }
+
     pub fn paste(&self, call: &Call) -> Outcome<()> {
         self.chord(&[COMMAND], KEY_V, Duration::ZERO, call)
     }

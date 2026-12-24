@@ -190,12 +190,24 @@ pub enum More {
     Left,
 }
 
+/// How a fill finds its field.
+pub struct Start<'a> {
+    /// How it looked when it got the focus.
+    field: Option<&'a Element>,
+    /// Whether it still holds what it did then.
+    filled: bool,
+    /// Whether it just got the focus.
+    newly: bool,
+}
+
 /// A simulator as far as typing goes, and how a field is filled with that.
 pub trait Keyboard: Sized {
     /// Everything the app in front shows.
     fn shown(&mut self, call: &Call) -> Outcome<Vec<Element>>;
     /// Needs Shift.
     fn select_all(&mut self, call: &Call) -> Outcome<()>;
+    /// Deletes the last line. Needs no Shift.
+    fn delete_line(&mut self, call: &Call) -> Outcome<()>;
     fn backspace(&mut self, call: &Call) -> Outcome<()>;
     fn type_keys(&mut self, text: impl Iterator<Item = char>, pace: Duration, call: &Call) -> Outcome<()>;
     /// Pastes the text, and puts back what the clipboard held.
@@ -246,13 +258,26 @@ pub trait Keyboard: Sized {
     /// Replaces what the field holds, which has the focus. `field` is how it looked then, and `newly` whether it just got it.
     fn fill_field(&mut self, text: &str, params: &FillParams, field: Option<&Element>, target: &Target, newly: bool, call: &Call) -> Outcome<()> {
         // A field that is not known to be empty gets all it holds selected, which takes Shift too.
-        let shifts = needs_shift(text) || field.is_none_or(Element::is_filled);
-        self.with_shift(shifts, Some(target), call, |state| state.fill_focused(text, params, field, target, newly, call))
+        let mut filled = field.is_none_or(Element::is_filled);
+        if filled && self.drops_shift() && !needs_shift(text) && field.is_some_and(Element::has_one_line) {
+            filled = !self.empties(target, call)?;
+        }
+        self.with_shift(needs_shift(text) || filled, Some(target), call, |state| state.fill_focused(text, params, Start { field, filled, newly }, target, call))
     }
 
-    fn fill_focused(&mut self, text: &str, params: &FillParams, field: Option<&Element>, target: &Target, newly: bool, call: &Call) -> Outcome<()> {
+    /// Deletes what a field with a single line holds, and answers whether it is empty then. An app may keep its text.
+    fn empties(&mut self, target: &Target, call: &Call) -> Outcome<bool> {
+        self.delete_line(call)?;
+        self.until(Duration::from_millis(200), call, |state, call| {
+            let Target::Named(named) = target else { return Ok(false) };
+            named.find(&state.shown(call)?).map(|field| !field.is_filled()).ok_or_else(|| lost_focus(call))
+        })
+    }
+
+    fn fill_focused(&mut self, text: &str, params: &FillParams, start: Start<'_>, target: &Target, call: &Call) -> Outcome<()> {
+        let Start { field, filled, newly } = start;
         let pastes = needs_paste(text, params);
-        if field.is_none_or(Element::is_filled) {
+        if filled {
             self.select_all(call)?;
             if text.is_empty() || pastes || field.is_none_or(Element::is_secure) {
                 self.clear(target, call)?;
@@ -576,6 +601,11 @@ mod tests {
             Ok(())
         }
 
+        fn delete_line(&mut self, _call: &Call) -> Outcome<()> {
+            self.change(String::clear);
+            Ok(())
+        }
+
         fn backspace(&mut self, _call: &Call) -> Outcome<()> {
             let selected = self.selected;
             self.change(|value| {
@@ -650,6 +680,18 @@ mod tests {
         let mut form = Form { secure: true, full: 4, ..Form::holding("") };
         form.fill("1234").expect("the last digit sends it off");
         assert_eq!(form.values, ["1234".to_owned(), String::new()]);
+    }
+
+    #[test]
+    fn the_keyboard_is_attached_only_for_shift_or_for_text_that_stays() {
+        let deletes: fn(&str, &str) -> String = |_, next| next.into();
+        // An amount that is never empty.
+        let amount: fn(&str, &str) -> String = |_, next| if next.is_empty() { "0".into() } else { next.into() };
+        for (shows, text, switches) in [(deletes, "ada", 0), (deletes, "", 0), (deletes, "Ada", 1), (amount, "12", 1)] {
+            let mut form = Form { shows, ..Form::holding("old") };
+            form.fill(text).unwrap_or_else(|failure| panic!("{text}: {}", failure.message));
+            assert_eq!((form.values[0].as_str(), form.switches), (text, switches));
+        }
     }
 
     #[test]

@@ -26,6 +26,13 @@ const GONE: Duration = Duration::from_secs(1);
 /// Within the time Android takes two taps for a double tap, and past the 40 ms under which it ignores the second.
 pub(super) const DOUBLE_TAP_MS: u32 = 80;
 
+/// A swipe of just this length is a step through a list, not a fling, unless its caller chose the length.
+const STEP_MS: u32 = 800;
+
+/// What such a step takes. The finger slows down to a stop, so the list stays where it was dragged. At full speed to the end it
+/// coasts on for longer than half a second.
+const STEP_PACE_MS: u32 = 400;
+
 /// How long a drop target has to notice what is over it.
 pub(super) const REST_BEFORE_DROP_MS: u32 = 100;
 
@@ -276,20 +283,22 @@ impl AndroidSession {
         self.agent.request(Operation::Hover, &Arguments::default().float(at.x).float(at.y), call).map(drop)
     }
 
-    fn move_finger(&mut self, from: Point, to: Point, [hold, duration, rest]: [u32; 3], call: &Call) -> Outcome<()> {
+    fn move_finger(&mut self, from: Point, to: Point, [hold, duration, rest]: [u32; 3], slows: bool, call: &Call) -> Outcome<()> {
         let to = self.geometry.pixels(to);
-        let arguments = Arguments::default().float(from.x).float(from.y).float(to.x).float(to.y).count(hold).count(duration).count(rest);
+        let arguments = Arguments::default().float(from.x).float(from.y).float(to.x).float(to.y).count(hold).count(duration).count(rest).flag(slows);
         self.agent.request(Operation::Drag, &arguments, call).map(drop)
     }
 
     pub(super) fn swipe_between(&mut self, params: &SwipeParams, call: &Call) -> Outcome<()> {
         let from = self.current_geometry(call)?.pixels(params.from);
-        self.move_finger(from, params.to, [0, params.duration_ms, 0], call)
+        let is_step = params.duration_ms == STEP_MS;
+        let duration = if is_step { STEP_PACE_MS } else { params.duration_ms };
+        self.move_finger(from, params.to, [0, duration, 0], is_step, call)
     }
 
     pub(super) fn drag_between(&mut self, params: &DragParams, call: &Call) -> Outcome<()> {
         let from = self.aim(params.from, params.target.as_ref(), call)?;
-        self.move_finger(from, params.to, [params.hold_ms, params.duration_ms, REST_BEFORE_DROP_MS], call)
+        self.move_finger(from, params.to, [params.hold_ms, params.duration_ms, REST_BEFORE_DROP_MS], false, call)
     }
 
     pub(super) fn fill_field(&mut self, params: &FillParams, call: &Call) -> Outcome<()> {

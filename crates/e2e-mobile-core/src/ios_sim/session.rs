@@ -11,7 +11,7 @@ use super::video::{Recording, Touches};
 use super::worker::{Worker, change};
 use crate::call::Call;
 use crate::driver::{Claim, MobileSession, OpenedSession};
-use crate::settle::{self, BoundsTracker, Placement, Seen};
+use crate::settle::{self, BoundsTracker, Placement, Seen, Thumbnail};
 use crate::types::*;
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -44,8 +44,18 @@ const REACTION: Duration = Duration::from_millis(100);
 /// How long an element may be missing before it counts as gone. A screen that comes in can drop its elements for a moment.
 const GONE: Duration = Duration::from_secs(1);
 
+/// How long a field gets to take the focus after a tap.
+const TAKES_FOCUS: Duration = Duration::from_secs(2);
+
+/// The same for a field of a web page, before it is tapped again. A page that still loads can ignore the first tap.
+const PAGE_TAKES_FOCUS: Duration = Duration::from_secs(1);
+
 /// How long an app that just started may leave its first tree unanswered.
 const FIRST_ANSWER: Duration = Duration::from_secs(8);
+
+/// How long after a hardware keyboard left iOS brings the software one back for a field with the focus, also when it was
+/// dismissed or called back before that. A key that dismisses it just then does nothing.
+const RESTORES_KEYBOARD: Duration = Duration::from_millis(1500);
 
 const DEFAULT_QUALITY: u8 = 80;
 
@@ -91,6 +101,8 @@ struct State {
     drops_shift: bool,
     /// Whether a hardware keyboard is attached right now, which hides the software one.
     attached: bool,
+    /// When the hardware keyboard left, unless iOS was seen to bring the software one back by itself since.
+    detached: Option<Instant>,
     /// The locale the device had before the first change, and the tag that change answered for it.
     first_locale: Option<(Option<String>, LocaleSetting)>,
     /// The app that was last seen in front.
@@ -99,6 +111,8 @@ struct State {
     /// When the last operation that acts on the device ended. What it set off may not have been drawn yet.
     acted: Instant,
     seen: Option<LastLook>,
+    /// The screen as it last came to rest, and when that was seen, until the next operation that acts on the device.
+    rested: Option<(Thumbnail, Instant)>,
     /// When a finger last let go at full speed, until a touch waited for what that set in motion.
     flung: Option<Instant>,
 }
@@ -160,11 +174,13 @@ impl State {
             types: tv,
             drops_shift,
             attached: false,
+            detached: None,
             first_locale: None,
             app: None,
             link_prompts: None,
             acted: Instant::now(),
             seen: None,
+            rested: None,
             flung: None,
         };
         state.test_input(call)?;
@@ -218,11 +234,24 @@ impl State {
         let outcome = work(self);
         self.acted = Instant::now();
         self.seen = None;
+        self.rested = None;
         outcome
     }
 
-    fn settle(&self, params: &SettleParams, call: &Call) -> Outcome<SettleResult> {
-        self.screen.settle(params, self.screen.quiet_for().min(self.acted.elapsed()), call)
+    fn settle(&mut self, params: &SettleParams, call: &Call) -> Outcome<SettleResult> {
+        let result = self.screen.settle(params, self.screen.quiet_for().min(self.acted.elapsed()), call)?;
+        let rests = result.settled && ms(params.quiet_ms) >= AT_REST;
+        self.rested = if rests { Some((self.screen.thumbnail()?, Instant::now())) } else { None };
+        Ok(result)
+    }
+
+    /// Whether nothing on the screen moves. What is too small to count as motion, such as a caret, still draws frames.
+    fn is_at_rest(&self) -> Outcome<bool> {
+        Ok(self.screen.quiet_for() >= AT_REST
+            || match &self.rested {
+                Some((rested, at)) if at.elapsed() < FRESH => rested.difference(&self.screen.thumbnail()?).is_still(),
+                _ => false,
+            })
     }
 
     fn touch_screen_only(&self, what: &str) -> Outcome<()> {
@@ -384,8 +413,8 @@ impl State {
         let viewport = self.viewport(orientation);
         let (mut last, mut turned) = (None, false);
         let mut missing: Option<Instant> = None;
-        let rests = self.screen.quiet_for() >= AT_REST;
         let flung = self.flung.take();
+        let rests = if flung.is_some() { self.screen.quiet_for() >= AT_REST } else { self.is_at_rest()? };
         // Nothing was drawn since the last snapshot, so the element is where that one found it.
         let fresh = |seen: &LastLook| rests && seen.at.elapsed() < FRESH && seen.frames == self.screen.frames();
         let mut known = self.seen.take().filter(fresh).map(|seen| seen.look);
@@ -460,31 +489,45 @@ impl State {
     fn fill(&mut self, params: &FillParams, call: &Call) -> Outcome<()> {
         let text = params.text.replace("\r\n", "\n");
         check_typeable(&text, params.sensitive)?;
-        let aim = self.aim(params.point, params.target.as_ref(), call)?;
-        let look = match aim.look {
-            Some(look) => look,
-            None => self.look(None, call)?,
+        let (look, seen, upright) = self.aim_at_field(params, call)?;
+        let in_page = tree::is_field_of_page(&look.list, seen);
+        let mut focused = self.focus(&look, seen, upright, if in_page { PAGE_TAKES_FOCUS } else { TAKES_FOCUS }, call)?;
+        if focused.is_none() && in_page {
+            let (look, seen, upright) = self.aim_at_field(params, call)?;
+            focused = self.focus(&look, seen, upright, TAKES_FOCUS, call)?;
+        }
+        let Some((field, target, newly)) = focused else {
+            return Err(DriverFailure::new(DriverErrorCode::ElementNotActionable, "a tap on the element did not focus a text field")
+                .with_hint("check that the element is an enabled text field"));
         };
-        let (field, target, newly) = self.focus(&look, aim.seen, aim.upright, call)?;
         self.fill_field(&text, params, field.as_ref(), &target, newly, call)
     }
 
+    fn aim_at_field(&mut self, params: &FillParams, call: &Call) -> Outcome<(Look, Point, Point)> {
+        let Aim { seen, upright, look, .. } = self.aim(params.point, params.target.as_ref(), call)?;
+        let look = match look {
+            Some(look) => look,
+            None => self.look(None, call)?,
+        };
+        Ok((look, seen, upright))
+    }
+
     /// Taps the field at a point unless it has the focus, and answers it once it does, what tells it from other fields, and
-    /// whether it needed the tap. `None` for a field that hides from accessibility, and shows only by its keyboard that it
-    /// has the focus.
-    fn focus(&mut self, look: &Look, seen: Point, upright: Point, call: &Call) -> Outcome<(Option<Element>, Target, bool)> {
+    /// whether it needed the tap. The field is `None` when it hides from accessibility, and shows only by its keyboard that
+    /// it has the focus. The answer is `None` when no field took the focus within `limit`.
+    fn focus(&mut self, look: &Look, seen: Point, upright: Point, limit: Duration, call: &Call) -> Outcome<Option<(Option<Element>, Target, bool)>> {
         let is_here = |field: &Element| {
             let Rect { x, y, width, height } = field.frame;
             (x - 1.0..=x + width + 1.0).contains(&seen.x) && (y - 1.0..=y + height + 1.0).contains(&seen.y)
         };
         let earlier = focused(&look.list);
         if let Some(field) = earlier.filter(|field| is_here(field)) {
-            return Ok((Some(field.clone()), Target::of_focused(&look.list), false));
+            return Ok(Some((Some(field.clone()), Target::of_focused(&look.list), false)));
         }
         let keyboard_was = look.shows_keyboard();
         self.hid.press(upright, TAP, call)?;
         let (mut field, mut target, mut keyboard_is) = (None, Target::Hidden, false);
-        self.until(Duration::from_secs(2), call, |state, call| {
+        self.until(limit, call, |state, call| {
             let look = state.look(None, call)?;
             keyboard_is = look.shows_keyboard();
             // A tap on a field's label may focus a field that is beside the point.
@@ -497,11 +540,8 @@ impl State {
             }
             Ok(field.is_some())
         })?;
-        if field.is_none() && (keyboard_was || !keyboard_is) {
-            return Err(DriverFailure::new(DriverErrorCode::ElementNotActionable, "a tap on the element did not focus a text field")
-                .with_hint("check that the element is an enabled text field"));
-        }
-        Ok((field, target, true))
+        let focused = field.is_some() || (keyboard_is && !keyboard_was);
+        Ok(focused.then_some((field, target, true)))
     }
 
     fn type_text(&mut self, params: &TypeParams, call: &Call) -> Outcome<()> {
@@ -515,11 +555,11 @@ impl State {
         }
     }
 
-    fn pasteboard(&mut self) -> Outcome<&Pasteboard> {
+    fn pasteboard(&mut self) -> Outcome<&mut Pasteboard> {
         if self.pasteboard.is_none() {
             self.pasteboard = Some(Pasteboard::connect(&self.device)?);
         }
-        self.pasteboard.as_ref().ok_or_else(|| DriverFailure::engine("the simulator has no clipboard"))
+        self.pasteboard.as_mut().ok_or_else(|| DriverFailure::engine("the simulator has no clipboard"))
     }
 
     fn write_clipboard(&mut self, text: &str, call: &Call) -> Outcome<()> {
@@ -527,7 +567,21 @@ impl State {
         self.pasteboard()?.write(text, &touched, call)
     }
 
+    /// Brings the software keyboard back while a hardware one is attached, if a field is there to type into, and answers
+    /// whether it did.
+    fn call_keyboard(&mut self, call: &Call) -> Outcome<bool> {
+        let look = self.look(None, call)?;
+        let calls = focused(&look.list).is_some() && !look.shows_keyboard();
+        if calls {
+            self.hid.click(hid::TOGGLE_KEYBOARD, call)?;
+        }
+        Ok(calls)
+    }
+
     fn dismiss_keyboard(&mut self, call: &Call) -> Outcome<()> {
+        if let Some(detached) = self.detached.take() {
+            call.wait(RESTORES_KEYBOARD.saturating_sub(detached.elapsed()))?;
+        }
         if self.tv || !self.look(None, call)?.shows_keyboard() {
             return Ok(());
         }
@@ -912,6 +966,10 @@ impl Keyboard for State {
         self.hid.select_all(call)
     }
 
+    fn delete_line(&mut self, call: &Call) -> Outcome<()> {
+        self.hid.delete_line(call)
+    }
+
     fn backspace(&mut self, call: &Call) -> Outcome<()> {
         self.hid.press_key(Key::Backspace, call)
     }
@@ -939,16 +997,25 @@ impl Keyboard for State {
         self.attached = true;
         // The software keyboard leaves once the app knows about the other one, and takes its keys from then on.
         let known = self.until(Duration::from_millis(600), call, |state, call| Ok(!state.look(None, call)?.shows_keyboard()));
+        let left = matches!(known, Ok(true));
         let done = known.and_then(|_| work(self));
+        // By itself the software keyboard comes back a second after the other one left, and at once when this key calls it.
+        // The key sends it away when it is up, and does something else on an iPad.
+        let called = if done.is_ok() && shown && left && focus && self.device.family() != Some(Family::Pad) { self.call_keyboard(call) } else { Ok(false) };
         self.attached = false;
         let detached = self.device.set_hardware_keyboard(false);
+        self.detached = Some(Instant::now());
         let done = done?;
         detached?;
+        let called = called?;
         if shown {
-            self.until(Duration::from_secs(2), call, |state, call| {
+            let back = self.until(Duration::from_secs(2), call, |state, call| {
                 let look = state.look(None, call)?;
                 Ok(look.shows_keyboard() || (focus && focused(&look.list).is_none()))
             })?;
+            if back && !called {
+                self.detached = None;
+            }
         }
         Ok(done)
     }

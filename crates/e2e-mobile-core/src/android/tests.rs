@@ -129,7 +129,7 @@ fn screen(density: i32, buttons: &[(&str, [i32; 4])]) -> Vec<u8> {
     let whole = [0, 0, 1080, 2400];
     let mut wire = ints(Wire::default(), [1080, 2400, density, 0]).int(1000).int(-1).byte(0).short(1);
     wire = ints(ints(wire.int(1).byte(1).byte(1).int(1), whole), whole).text("App").byte(1);
-    let node = |wire: Wire, bits: u32, bounds, order: u16| ints(wire.int((bits | bits::VISIBLE | bits::ENABLED) as i32), bounds).short(order);
+    let node = |wire: Wire, bits: u32, bounds, order: u16| ints(wire.int((bits | bits::VISIBLE | bits::ENABLED) as i32).int(0), bounds).short(order);
     wire = node(wire, 0, whole, 0).text("android.view.View").text("dev.app").short(null).short(null).short(null).short(null).short(buttons.len() as u16);
     for (order, (text, bounds)) in buttons.iter().enumerate() {
         wire = node(wire, bits::CLICKABLE, *bounds, order as u16).text("android.widget.Button").text("dev.app");

@@ -142,7 +142,8 @@ final class Tree {
     if (role != null || state != null || !actions.isEmpty()) bits |= EXTRAS;
     Rect bounds = new Rect();
     node.getBoundsInScreen(bounds);
-    reply.number(bits).rect(bounds);
+    // Made of the ids of the view, of what it draws itself, and of the window.
+    reply.number(bits).number(node.hashCode()).rect(bounds);
     reply.out.writeShort(node.getDrawingOrder());
     reply.text(node.getClassName()).text(node.getPackageName()).text(node.getViewIdResourceName());
     // A password never leaves the device, not even as the dots that give its length away.

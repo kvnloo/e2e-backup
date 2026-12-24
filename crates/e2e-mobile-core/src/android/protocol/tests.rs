@@ -55,7 +55,7 @@ fn a_reply_is_read_once_all_of_it_arrived() {
 
 /// Two windows: one whose root has two children, the second with text the first already sent, and one that did not answer.
 fn tree() -> Vec<u8> {
-    let node = |wire: Wire, bits: u32, bounds: [i32; 4]| wire.int(bits as i32).ints(bounds).short(0);
+    let node = |wire: Wire, bits: u32, bounds: [i32; 4]| wire.int(bits as i32).int(-2).ints(bounds).short(0);
     let mut wire = Wire::default().ints([1080, 2400, 420, 0]).int(12).int(-1).byte(1).short(2);
     wire = wire.int(7).byte(1).byte(1).int(3).ints([0, 0, 1080, 2400]).ints([0, 0, 1080, 2400]).text("App").byte(1);
     wire = node(wire, bits::VISIBLE, [0, 0, 1080, 2400]).text("android.view.View").text("dev.app").nulls(4).short(2);
@@ -77,6 +77,7 @@ fn a_tree_is_read_with_its_depths_and_repeated_strings() {
     let read: Vec<_> = app.nodes.iter().map(|node| (node.depth, node.class.as_deref(), node.package.as_deref(), node.text.as_deref())).collect();
     let (view, package) = (Some("android.view.View"), Some("dev.app"));
     assert_eq!(read, [(0, view, package, None), (1, view, package, Some("Zażółć")), (1, view, package, Some("Zażółć"))]);
+    assert_eq!(app.nodes[2].view, 0xffff_fffe);
     assert_eq!((app.nodes[1].state.as_deref(), &app.nodes[1].actions[..]), (Some("on"), &["Archive".to_owned()][..]));
 }
 

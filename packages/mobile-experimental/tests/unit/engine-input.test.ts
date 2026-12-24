@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { launch } from '@e2e-dev/core';
 import { EngineError, type EngineCall, type LocatorExpression, type SemanticNode } from '@e2e-dev/core/engine';
 import { ANDROID_APP_PACKAGE, ANDROID_ID_NODES, ANDROID_ID_SNAPSHOT, SETTINGS_NODES, SETTINGS_SNAPSHOT, type NodeFixture } from '../helpers/screens.ts';
+import type { Rect } from '../../src/wire.ts';
 import { Refusal, unreadable } from '../helpers/fake-driver.ts';
 import { contextOn, harness, keyboardOn, openHandle, operation, type Harness } from '../helpers/harness.ts';
 import { autoAdvanceTimers, observed, screenRootOf, sleep, testIdQuery, walk } from '../helpers/engine.ts';
@@ -721,6 +722,58 @@ describe('deterministic actions', () => {
     await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
 
     expect(Date.now() - tappedAt).toBe(expected);
+  });
+
+  const LIST: Rect = { x: 0, y: 100, width: 390, height: 700 };
+
+  function androidStage(views: Readonly<Record<number, Rect>>, windowId = 'app', ...content: NodeFixture[]) {
+    const ids = Object.entries(views).map(([viewId, rect]): NodeFixture => ({ depth: 1, role: 'android.view.ViewGroup', viewId: Number(viewId), windowId, rect }));
+    return settingsWith(...ids, ...content);
+  }
+
+  it.each([
+    ['150 ms after content was added to the same screen', androidStage({ 1: LIST, 2: SHEET_BUTTON.rect!, 3: SHEET_BUTTON.rect! }), 350],
+    ['300 ms after another page took the place of the one before it', androidStage({ 7: LIST, 8: { ...LIST, y: 60 } }), 650],
+    ['300 ms after a page came in over one that stays', androidStage({ 1: LIST, 2: SHEET_BUTTON.rect!, 9: LIST }), 650],
+    ['300 ms after a page that waited off the screen moved in', androidStage({ 1: { ...LIST, x: -390 }, 2: SHEET_BUTTON.rect! }), 650],
+    ['300 ms after a dialog came in as a window of its own', androidStage({ 1: LIST, 2: SHEET_BUTTON.rect! }, 'app', { ...SHEET_BUTTON, windowId: 'dialog' }), 650],
+  ])('taps on an Android emulator %s', async (_name, after, expected) => {
+    const h = harness({ platform: 'android', transition: 2_000 });
+    h.fake.respond('snapshot', () => androidStage({ 1: LIST, 2: SHEET_BUTTON.rect! }));
+    h.fake.respond('settle', async ({ quietMs }) => {
+      await sleep(quietMs);
+      return { settled: true, waitedMs: quietMs, frames: 0 };
+    });
+    await openHandle(h);
+    await sleep(2_100);
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    const tappedAt = Date.now();
+    h.fake.respond('snapshot', () => after);
+    await sleep(200);
+
+    await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
+
+    expect(Date.now() - tappedAt).toBe(expected);
+  });
+
+  it('finds a control of the screen a push leaves only until the push ends, and one of the next screen at once', async () => {
+    const h = harness({ transition: 2_000 });
+    const page = (identifier: string): NodeFixture => ({ depth: 5, role: 'Button', label: identifier, identifier, rect: { x: 0, y: 200, width: 390, height: 44 } });
+    const view = (windowId: string): NodeFixture => ({ depth: 4, role: 'Other', windowId, rect: { x: 0, y: 0, width: 390, height: 844 } });
+    h.fake.respond('snapshot', () => staged([], 'none', view('a'), page('old')));
+    await openHandle(h);
+    await sleep(2_100);
+    const [old] = await h.handle.locate!(testIdQuery('old'), operation());
+    if (old === undefined) throw new Error('the control was not located');
+    await h.handle.perform!(old.ref, { kind: 'tap' }, test());
+    const tappedAt = Date.now();
+    h.fake.respond('snapshot', () => (Date.now() - tappedAt < 500 ? staged([], 'none', view('a'), page('old'), view('b'), page('new')) : staged([], 'none', view('b'), page('new'))));
+    await sleep(200);
+
+    expect(await h.handle.locate!(testIdQuery('new'), operation())).toHaveLength(1);
+    expect(Date.now() - tappedAt).toBe(200);
+    expect(await h.handle.locate!(testIdQuery('old'), operation())).toEqual([]);
+    expect(Date.now() - tappedAt).toBe(500);
   });
 
   it.each([
@@ -1700,15 +1753,19 @@ describe('deterministic actions', () => {
     expect(h.fake.of('snapshot')).toHaveLength(before);
   });
 
-  it('treats every control as arriving after a launch, even one the previous screen also had', async () => {
-    const h = harness({ transition: 120 });
+  it.each(['ios', 'android'] as const)('treats every control as arriving after a launch on %s, even one the previous screen also had, until nothing moves', async (platform) => {
+    const h = harness({ platform, transition: 2_000 });
+    h.fake.respond('settle', async ({ quietMs }) => {
+      await sleep(quietMs);
+      return { settled: true, waitedMs: quietMs, frames: 0 };
+    });
     await openHandle(h);
-    await sleep(150);
+    await sleep(2_100);
     await observed(h, 'About');
     await h.handle.openApp!({ restart: true }, test());
     const startedAt = Date.now();
     await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
-    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(100);
+    expect(Date.now() - startedAt).toBe(100);
   });
 
   function settingsWith(...extra: NodeFixture[]) {

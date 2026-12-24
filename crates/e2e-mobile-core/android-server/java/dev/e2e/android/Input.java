@@ -65,18 +65,18 @@ final class Input {
     }
   }
 
-  /** Holds, moves in step with the clock, rests, and lifts. */
-  void drag(float x1, float y1, float x2, float y2, int hold, int duration, int rest) throws Exception {
+  /** Holds, moves in step with the clock, rests, and lifts. A finger that slows down leaves a list where it was dragged. */
+  void drag(float x1, float y1, float x2, float y2, int hold, int duration, int rest, boolean slows) throws Exception {
     long down = SystemClock.uptimeMillis();
     try {
-      move(down, x1, y1, x2, y2, hold, duration, rest);
+      move(down, x1, y1, x2, y2, hold, duration, rest, slows);
     } catch (Exception failed) {
       letGo(down, x2, y2);
       throw failed;
     }
   }
 
-  private void move(long down, float x1, float y1, float x2, float y2, int hold, int duration, int rest) throws Exception {
+  private void move(long down, float x1, float y1, float x2, float y2, int hold, int duration, int rest, boolean slows) throws Exception {
     finger(down, MotionEvent.ACTION_DOWN, x1, y1);
     if (hold > 0) SystemClock.sleep(hold);
     long start = SystemClock.uptimeMillis();
@@ -84,7 +84,8 @@ final class Input {
       long early = start + next - SystemClock.uptimeMillis();
       if (early > 0) SystemClock.sleep(early);
       float share = Math.min(1f, (float) (SystemClock.uptimeMillis() - start) / duration);
-      finger(down, MotionEvent.ACTION_MOVE, x1 + (x2 - x1) * share, y1 + (y2 - y1) * share);
+      float way = slows ? slowed(share) : share;
+      finger(down, MotionEvent.ACTION_MOVE, x1 + (x2 - x1) * way, y1 + (y2 - y1) * way);
       if (share == 1f) break;
     }
     long early = start + duration - SystemClock.uptimeMillis();
@@ -96,6 +97,12 @@ final class Input {
       finger(down, MotionEvent.ACTION_MOVE, x2, y2);
     }
     finger(down, MotionEvent.ACTION_UP, x2, y2);
+  }
+
+  /** How far along a finger is that keeps one speed for the first half of the time and then slows down to a stop. */
+  private static float slowed(float share) {
+    float left = 1 - share;
+    return share <= 0.5f ? share * 4 / 3 : 1 - left * left * 4 / 3;
   }
 
   void hover(float x, float y) throws Exception {

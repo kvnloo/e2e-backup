@@ -148,6 +148,7 @@ fn raw(node: &Node, window: &Window, app: Option<&str>, index: u32, geometry: &G
         hidden_below: node.has(bits::MORE_BELOW),
         invisible: !node.has(bits::VISIBLE),
         actions: node.actions.clone(),
+        view_id: Some(node.view),
         window_id: Some(window.id.to_string()),
         window_title: window.title.clone(),
         bundle_id: node.package.clone().filter(|package| Some(package.as_str()) != app),
