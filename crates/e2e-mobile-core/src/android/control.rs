@@ -357,9 +357,21 @@ impl AndroidSession {
         if self.hello.sdk < 30 {
             return Err(DriverFailure::unsupported(format!("{}: airplane mode takes Android 11 or later", call.label())));
         }
+        if enabled {
+            // Android remembers if Wi-Fi was enabled during an earlier airplane-mode window (`wifi_apm_state=1`)
+            // and leaves Wi-Fi connected on later toggles; clearing it ensures airplane mode cuts both radios.
+            let _ = self.device.cmd(&["settings", "put", "secure", "wifi_apm_state", "0"], call);
+        }
         self.silent(&["connectivity", "airplane-mode", if enabled { "enable" } else { "disable" }], call)?;
         let wanted = if enabled { "1" } else { "0" };
-        self.confirm("airplane mode", call, |session| Ok(session.device.ask(&["settings", "get", "global", "airplane_mode_on"], call)? == wanted))
+        self.confirm("airplane mode", call, |session| Ok(session.device.ask(&["settings", "get", "global", "airplane_mode_on"], call)? == wanted))?;
+        if enabled {
+            let _ = self.device.cmd(&["settings", "put", "secure", "wifi_apm_state", "0"], call);
+            if self.device.ask(&["wifi", "status"], call).is_ok_and(|status| status.contains("Wifi is enabled")) {
+                self.switch_wifi(false, call).map_err(DriverFailure::delivered)?;
+            }
+        }
+        Ok(())
     }
 
     /// Fails when a change that Android accepted does not show.

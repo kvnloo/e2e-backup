@@ -415,6 +415,40 @@ fn a_lost_locale_write_reply_still_restores_all_languages_on_close() {
     assert_eq!(*languages.lock().unwrap(), "en-US,pl-PL");
 }
 
+#[test]
+fn enabling_airplane_mode_clears_wifi_apm_override_and_turns_wifi_off() {
+    let wifi_enabled = Arc::new(AtomicBool::new(true));
+    let wifi = wifi_enabled.clone();
+    let (adb, mut session) = phone(
+        move |asked, stream| {
+            let Some(command) = words(asked) else { return false };
+            let reply = match command.as_str() {
+                "settings get global airplane_mode_on" => "1",
+                "wifi set-wifi-enabled disabled" => {
+                    wifi.store(false, Ordering::SeqCst);
+                    ""
+                }
+                "wifi status" => {
+                    if wifi.load(Ordering::SeqCst) {
+                        "Wifi is enabled"
+                    } else {
+                        "Wifi is disabled"
+                    }
+                }
+                _ => return false,
+            };
+            stream.write_all(reply.as_bytes()).is_ok()
+        },
+        |_, _| Vec::new(),
+    );
+    session.set_airplane_mode(true, &call(5000)).unwrap();
+    let ran = commands(&adb);
+    assert!(ran.iter().any(|cmd| cmd == "settings put secure wifi_apm_state 0"));
+    assert!(ran.iter().any(|cmd| cmd == "connectivity airplane-mode enable"));
+    assert!(ran.iter().any(|cmd| cmd == "wifi set-wifi-enabled disabled"));
+    assert!(!wifi_enabled.load(Ordering::SeqCst));
+}
+
 fn video(name: &str, show_touches: bool) -> VideoStartParams {
     let path = std::env::temp_dir().join(format!("e2e-video-{name}-{}.mp4", std::process::id()));
     VideoStartParams { path: path.to_string_lossy().into_owned(), show_touches }
