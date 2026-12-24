@@ -419,7 +419,7 @@ fn keyboard_parts(elements: &[Element], ends: &[usize], screen: &Rect) -> Vec<bo
     let mut parts = vec![false; elements.len()];
     for (at, element) in elements.iter().enumerate() {
         let window = element.kind == WINDOW && element.class == KEYBOARD_WINDOW;
-        if window && elements[at..ends[at]].iter().any(|element| element.kind == KEYBOARD) {
+        if window && elements[at..ends[at]].iter().any(|element| matches!(element.kind, KEYBOARD | KEY)) {
             let holds = |part: &Element| part.frame.width >= screen.width && part.frame.height >= screen.height;
             (at + 1..ends[at]).for_each(|at| parts[at] = !holds(&elements[at]));
         } else if element.kind == KEYBOARD {
@@ -429,16 +429,48 @@ fn keyboard_parts(elements: &[Element], ends: &[usize], screen: &Rect) -> Vec<bo
     parts
 }
 
-/// The keyboard that is on the screen. One that was dismissed stays in the tree, below the screen.
+/// The keyboard that is on the screen. One that was dismissed stays in the tree, below the screen. For a number an iPad
+/// may show a popover with keys instead, which has no keyboard in it.
 fn board<'a>(elements: &'a [Element], screen: &Rect) -> Option<&'a Element> {
-    elements.iter().filter(|element| element.kind == KEYBOARD).find(|element| {
-        let shown = overlap(&element.frame, screen);
-        shown.width >= 1.0 && shown.height >= 1.0
+    boards(elements, *screen).min_by_key(|board| board.kind != KEYBOARD)
+}
+
+fn boards(elements: &[Element], screen: Rect) -> impl Iterator<Item = &Element> {
+    let mut in_keyboard_window = false;
+    elements.iter().enumerate().filter_map(move |(at, element)| {
+        if element.kind == WINDOW {
+            in_keyboard_window = element.class == KEYBOARD_WINDOW;
+        }
+        let has_keys = || elements[at + 1..].iter().take_while(|part| part.depth > element.depth).any(|part| part.kind == KEY);
+        let is_board = element.kind == KEYBOARD || (in_keyboard_window && element.kind == POPOVER && has_keys());
+        let shown = overlap(&element.frame, &screen);
+        (is_board && shown.width >= 1.0 && shown.height >= 1.0).then_some(element)
     })
 }
 
 pub fn shows_keyboard(elements: &[Element], viewport: ViewportSize) -> bool {
     board(elements, &screen_of(viewport)).is_some()
+}
+
+/// Whether the popover for numbers is there, which an iPad shows for a field that gets the focus after keys were typed.
+pub fn shows_number_popover(elements: &[Element], viewport: ViewportSize) -> bool {
+    boards(elements, screen_of(viewport)).any(|board| board.kind == POPOVER)
+}
+
+/// Where a press dismisses the keyboard of an iPad: its last key of the last row, which has no identifier and a label in the
+/// language of the system. A keyboard that floats has none, and ends with Return, which does have one. Neither has the
+/// popover for numbers, which ends with the key that deletes.
+pub fn hides_keyboard(elements: &[Element], viewport: ViewportSize) -> Option<Point> {
+    let screen = screen_of(viewport);
+    if board(elements, &screen).is_none() || shows_number_popover(elements, viewport) {
+        return None;
+    }
+    let keys = || elements.iter().filter(|element| element.kind == KEY && contains(&screen, element.frame.center()));
+    let bottom = |key: &Element| key.frame.y + key.frame.height;
+    let lowest = keys().map(bottom).max_by(f64::total_cmp)?;
+    // Keys of one row can differ by a fraction of a point.
+    let last = keys().filter(|key| lowest - bottom(key) < 2.0).max_by(|a, b| a.frame.x.total_cmp(&b.frame.x))?;
+    (last.identifier.is_empty() && last.label.chars().count() > 1).then(|| last.frame.center())
 }
 
 fn screen_of(viewport: ViewportSize) -> Rect {
@@ -448,6 +480,9 @@ fn screen_of(viewport: ViewportSize) -> Rect {
 /// The band of the screen the keyboard takes.
 fn keyboard(elements: &[Element], on_keyboard: &[bool], screen: &Rect) -> KeyboardInfo {
     let Some(board) = board(elements, screen) else { return KeyboardInfo::Absent };
+    if board.kind == POPOVER {
+        return KeyboardInfo::Visible { frame: overlap(&board.frame, screen) };
+    }
     let (mut top, mut bottom) = (board.frame.y, board.frame.y + board.frame.height);
     // The suggestions above the keys and the buttons below them are elements beside the keyboard's own.
     for (element, _) in elements.iter().zip(on_keyboard).filter(|(element, on)| **on && !element.frame.is_empty()) {
@@ -517,6 +552,14 @@ fn hidden(elements: &[Element], at: usize, end: usize) -> (bool, bool) {
 
 /// Turns the frames of the home screen's process into the interface's, as an app's are.
 pub fn face_user(elements: &mut [Element], orientation: Orientation, upright: ViewportSize) {
+    // Upside down, which only an iPad turns, all of its windows are listed as on the screen held upright, and their shape
+    // does not tell.
+    if orientation == Orientation::PortraitUpsideDown {
+        for Element { frame, .. } in elements {
+            (frame.x, frame.y) = (upright.width - frame.x - frame.width, upright.height - frame.y - frame.height);
+        }
+        return;
+    }
     crate::facing::face_user(elements.iter_mut().map(|element| (element.depth, &mut element.frame)), orientation, upright);
 }
 
@@ -626,6 +669,57 @@ mod tests {
         assert_eq!(name(element_kind(8, 0, "")), "Other", "content of another process has no name of its own");
         assert_eq!(NAMES[usize::from(WEB_VIEW)], "WebView");
         assert_eq!(NAMES[usize::from(SEARCH_FIELD)], "SearchField");
+    }
+
+    #[test]
+    fn the_key_that_hides_the_keyboard_is_the_last_one_of_a_docked_ipad_keyboard() {
+        let pad = ViewportSize { width: 1032.0, height: 1376.0 };
+        let key = |identifier: &str, label: &str, frame| Element { identifier: identifier.into(), ..el(6, KEY, label, frame) };
+        let keyboard = el(5, KEYBOARD, "", [0.0, 1028.0, 1032.0, 345.0]);
+        let docked = [
+            keyboard.clone(),
+            key("Return", "zeilenschalter", [907.0, 1154.0, 126.0, 68.0]),
+            key("", "Umschalt", [872.0, 1222.0, 161.0, 69.0]),
+            key("", "Tastatur ausblenden", [932.0, 1290.0, 100.5, 68.0]),
+            key("more", "Zahlen", [832.0, 1290.5, 100.5, 68.0]),
+        ];
+        assert_eq!(hides_keyboard(&docked, pad), Some(docked[3].frame.center()));
+        let floating = [keyboard, key("", "p", [600.0, 900.0, 30.0, 40.0]), key("Return", "return", [560.0, 1000.0, 70.0, 40.0])];
+        assert_eq!(hides_keyboard(&floating, pad), None);
+        let dismissed = docked.map(|key| Element { frame: Rect { y: key.frame.y + 400.0, ..key.frame }, ..key });
+        assert_eq!(hides_keyboard(&dismissed, pad), None);
+    }
+
+    #[test]
+    fn the_popover_with_the_digits_of_an_ipad_is_a_keyboard() {
+        let pad = ViewportSize { width: 1032.0, height: 1376.0 };
+        let popover = [10.0, 217.0, 267.0, 261.0];
+        let shown = [
+            el(1, WINDOW, "", [0.0, 0.0, 1032.0, 1376.0]),
+            el(2, BUTTON, "Continue", [24.0, 1309.0, 984.0, 44.0]),
+            Element { class: KEYBOARD_WINDOW.into(), ..el(1, WINDOW, "", [0.0, 0.0, 1032.0, 1376.0]) },
+            el(2, OTHER, "", [0.0, 0.0, 1032.0, 1376.0]),
+            el(3, POPOVER, "", popover),
+            el(4, KEY, "1", [25.0, 245.0, 81.0, 56.0]),
+            el(4, KEY, "Delete", [187.0, 413.0, 81.0, 56.0]),
+        ];
+        let tree = read(&shown, pad, &ALL);
+        let [x, y, width, height] = popover;
+        assert_eq!(tree.keyboard, KeyboardInfo::Visible { frame: Rect { x, y, width, height } });
+        assert_eq!(["Continue", "1"].map(|label| (node(&tree, label).on_keyboard, node(&tree, label).hittable)), [(false, true), (true, true)]);
+        assert!(shows_number_popover(&shown, pad));
+        assert_eq!(hides_keyboard(&shown, pad), None, "the last key deletes");
+    }
+
+    #[test]
+    fn the_home_screen_of_an_ipad_held_upside_down_is_where_the_user_sees_it() {
+        let pad = ViewportSize { width: 1032.0, height: 1376.0 };
+        let mut elements = [el(0, APPLICATION, "", [0.0, 0.0, 1032.0, 1376.0]), el(3, BUTTON, "Allow", [372.0, 573.0, 140.0, 48.0])];
+        face_user(&mut elements, Orientation::PortraitUpsideDown, pad);
+        assert_eq!(
+            elements.map(|element| element.frame),
+            [[0.0, 0.0, 1032.0, 1376.0], [520.0, 755.0, 140.0, 48.0]].map(|[x, y, width, height]| Rect { x, y, width, height })
+        );
     }
 
     #[test]

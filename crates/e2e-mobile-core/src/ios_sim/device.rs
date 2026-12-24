@@ -560,17 +560,7 @@ impl Device {
             "SmartDashesEnabled",
         ];
         const LESSON_SEEN: &str = "DidShowContinuousPathIntroduction";
-        let file = guarded(|| string_of(self.object(), sel!(dataPath))).unwrap_or_default();
-        let set = guarded(|| {
-            let url = file_url(&format!("{file}/Library/Preferences/{DOMAIN}.plist"));
-            let set: Option<Id> = unsafe { msg_send![class!(NSDictionary), dictionaryWithContentsOfURL: &*url] };
-            let is = |key: &str, wanted: bool| {
-                let value = as_dict(set.as_deref()?).and_then(|set| entry(set, key))?;
-                Some(value.downcast_ref::<NSNumber>()?.as_bool() == wanted)
-            };
-            SWITCHES.iter().all(|key| is(key, false) == Some(true)) && is(LESSON_SEEN, true) == Some(true)
-        });
-        if set {
+        if self.switches(DOMAIN, &SWITCHES) == [Some(false); 6] && self.switches(DOMAIN, &[LESSON_SEEN]) == [Some(true)] {
             return Ok(());
         }
         for (key, value) in SWITCHES.map(|key| (key, "NO")).into_iter().chain([(LESSON_SEEN, "YES")]) {
@@ -578,6 +568,27 @@ impl Device {
         }
         self.post("AppleKeyboardsPreferencesChangedNotification")?;
         self.post("AppleKeyboardsSettingsChangedNotification")
+    }
+
+    /// Lets the apps that start from now on tell what they show. A test runner of Xcode's turns that off when it ends, for
+    /// all apps, also while this session runs.
+    pub fn keep_accessible(&self, call: &Call) -> Outcome<()> {
+        const DOMAIN: &str = "com.apple.Accessibility";
+        const SWITCH: &str = "ApplicationAccessibilityEnabled";
+        if self.switches(DOMAIN, &[SWITCH]) == [Some(false)] {
+            self.run_tool(DEFAULTS, &["write", DOMAIN, SWITCH, "-bool", "YES"], call)?;
+        }
+        Ok(())
+    }
+
+    /// The switches of a domain as its file has them, or `None` for one that was never set.
+    fn switches(&self, domain: &str, keys: &[&str]) -> Vec<Option<bool>> {
+        guarded(|| {
+            let url = file_url(&format!("{}/Library/Preferences/{domain}.plist", string_of(self.object(), sel!(dataPath)).unwrap_or_default()));
+            let set: Option<Id> = unsafe { msg_send![class!(NSDictionary), dictionaryWithContentsOfURL: &*url] };
+            let is_on = |key: &&str| Some(as_dict(set.as_deref()?).and_then(|set| entry(set, key))?.downcast_ref::<NSNumber>()?.as_bool());
+            keys.iter().map(is_on).collect()
+        })
     }
 
     /// Turns the device, as Simulator's Device > Rotate does: a Purple event to SpringBoard's workspace port.

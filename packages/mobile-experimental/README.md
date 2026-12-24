@@ -67,7 +67,9 @@ mobile({
 
 A session disconnects the simulator's hardware keyboard. To type in that
 simulator yourself afterwards, turn on I/O > Keyboard > Connect Hardware
-Keyboard in the Simulator menu.
+Keyboard in the Simulator menu. On iOS 26, text with capitals or symbols such as
+`@` needs that keyboard, as does replacing what a field holds, so the software
+keyboard leaves and comes back during such a fill, which takes about a second.
 
 ## Move from `@e2e-dev/mobile`
 

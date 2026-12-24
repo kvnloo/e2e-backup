@@ -81,6 +81,10 @@ struct State {
     video: Option<Recording>,
     /// Whether the keyboard is set up for typing, which changes settings that outlive the session.
     types: bool,
+    /// Whether the system ignores Shift while no hardware keyboard is attached.
+    drops_shift: bool,
+    /// Whether a hardware keyboard is attached right now, which hides the software one.
+    attached: bool,
     /// The locale the device had before the first change, and the tag that change answered for it.
     first_locale: Option<(Option<String>, LocaleSetting)>,
     /// The app that was last seen in front.
@@ -132,6 +136,7 @@ impl State {
         let screen = Arc::new(Screen::connect(&device, call)?);
         let accessibility = Accessibility::connect(&device)?;
         let boot = device.boot_id();
+        let drops_shift = !tv && device.os_version().is_some_and(|version| drops_shift(&version));
         let mut state = Self {
             device,
             boot,
@@ -145,6 +150,8 @@ impl State {
             pasteboard: None,
             video: None,
             types: tv,
+            drops_shift,
+            attached: false,
             first_locale: None,
             app: None,
             link_prompts: None,
@@ -450,8 +457,13 @@ impl State {
             None => self.look(None, call)?,
         };
         let (field, named, newly) = self.focus(&look, aim.seen, aim.upright, call)?;
-        let pastes = needs_paste(&text, params);
-        // Unless it is known to be empty.
+        // A field that is not known to be empty gets all it holds selected, which takes Shift too.
+        let shifts = needs_shift(&text) || field.as_ref().is_none_or(Element::is_filled);
+        self.with_shift(shifts, call, |state| state.fill_focused(&text, params, field, named, newly, call))
+    }
+
+    fn fill_focused(&mut self, text: &str, params: &FillParams, field: Option<Element>, named: Option<Naming>, newly: bool, call: &Call) -> Outcome<()> {
+        let pastes = needs_paste(text, params);
         if field.as_ref().is_none_or(Element::is_filled) {
             self.hid.select_all(call)?;
             if text.is_empty() || pastes || field.as_ref().is_none_or(|field| field.kind == tree::kind::SECURE_TEXT_FIELD) {
@@ -459,7 +471,7 @@ impl State {
             }
         }
         if pastes {
-            return self.paste(&text, call);
+            return self.paste(text, call);
         }
         let pace = ms(params.key_delay_ms.unwrap_or(0));
         // While the keyboard slides in, the app is busy, and one that sets the field's text on each key, as React Native
@@ -473,7 +485,7 @@ impl State {
         let Some(named) = named.filter(|_| !text.is_empty()) else { return Ok(()) };
         let mut slowly = false;
         loop {
-            match self.wait_for_text(&text, &named, call)? {
+            match self.wait_for_text(text, &named, call)? {
                 Typed::Whole => return Ok(()),
                 Typed::Start(rest) => {
                     let mut rest = rest.chars();
@@ -483,7 +495,7 @@ impl State {
                     // It had room for more, so it lost keys. A password does not tell which.
                     if named.kind != tree::kind::SECURE_TEXT_FIELD {
                         self.hid.type_keys(rest, pace.max(SLOW_PACE), call)?;
-                        return if self.wait_for_text(&text, &named, call)? == Typed::Whole { Ok(()) } else { Err(incomplete(call.label())) };
+                        return if self.wait_for_text(text, &named, call)? == Typed::Whole { Ok(()) } else { Err(incomplete(call.label())) };
                     }
                 }
                 Typed::Garbled | Typed::Nothing => {}
@@ -491,10 +503,57 @@ impl State {
             if std::mem::replace(&mut slowly, true) {
                 return Err(incomplete(call.label()));
             }
-            self.hid.select_all(call)?;
-            self.clear(call)?;
-            self.hid.type_keys(text.chars(), pace.max(SLOW_PACE), call)?;
+            self.with_shift(true, call, |state| {
+                state.hid.select_all(call)?;
+                state.clear(call)?;
+                state.hid.type_keys(text.chars(), pace.max(SLOW_PACE), call)
+            })?;
         }
+    }
+
+    /// Runs `work`, whose keys need Shift if `shifts` says so, with what the system takes for Shift to count.
+    fn with_shift<T>(&mut self, shifts: bool, call: &Call, work: impl FnOnce(&mut Self) -> Outcome<T>) -> Outcome<T> {
+        /// The last keys are lost when the keyboard they came from is gone before the app reads them.
+        const READ: Duration = Duration::from_millis(100);
+        if !shifts || !self.drops_shift || self.attached {
+            return work(self);
+        }
+        self.with_hardware_keyboard(call, |state| {
+            let done = work(state)?;
+            call.wait(READ)?;
+            Ok(done)
+        })
+    }
+
+    /// Runs `work` with a hardware keyboard attached. The software one is hidden meanwhile, and iOS brings it back about a
+    /// second after the other left. This waits for that, since it would cover what the next touch is aimed at.
+    fn with_hardware_keyboard<T>(&mut self, call: &Call, work: impl FnOnce(&mut Self) -> Outcome<T>) -> Outcome<T> {
+        if self.attached {
+            return work(self);
+        }
+        let mut focus = false;
+        // It may still be on its way in for a field that just got the focus.
+        let shown = self.until(Duration::from_millis(300), call, |state, call| {
+            let look = state.look(None, call)?;
+            focus = focused(&look.list).is_some();
+            Ok(look.shows_keyboard())
+        })?;
+        self.device.set_hardware_keyboard(true)?;
+        self.attached = true;
+        // The software keyboard leaves once the app knows about the other one, and takes its keys from then on.
+        let known = self.until(Duration::from_millis(600), call, |state, call| Ok(!state.look(None, call)?.shows_keyboard()));
+        let done = known.and_then(|_| work(self));
+        self.attached = false;
+        let detached = self.device.set_hardware_keyboard(false);
+        let done = done?;
+        detached?;
+        if shown {
+            self.until(Duration::from_secs(2), call, |state, call| {
+                let look = state.look(None, call)?;
+                Ok(look.shows_keyboard() || (focus && focused(&look.list).is_none()))
+            })?;
+        }
+        Ok(done)
     }
 
     /// Types one more character, and answers whether the field took it. One that is full does not, nor does one that lost
@@ -586,7 +645,8 @@ impl State {
         if needs_paste(&text, params) {
             self.paste(&text, call)
         } else {
-            self.hid.type_keys(text.chars(), ms(params.key_delay_ms.unwrap_or(0)).max(BLIND_PACE), call)
+            let pace = ms(params.key_delay_ms.unwrap_or(0)).max(BLIND_PACE);
+            self.with_shift(needs_shift(&text), call, |state| state.hid.type_keys(text.chars(), pace, call))
         }
     }
 
@@ -596,24 +656,21 @@ impl State {
         let before = value(self.look(None, call)?);
         let clipboard = self.pasteboard()?.read(call)?;
         let pasted = self.write_clipboard(text, call).and_then(|()| {
-            self.device.set_hardware_keyboard(true)?;
-            // The software keyboard leaves once the app knows about the other one, and takes the keys from then on.
-            self.until(Duration::from_millis(600), call, |state, call| Ok(!state.look(None, call)?.shows_keyboard()))?;
-            self.hid.paste(call)?;
-            let read_by = Instant::now() + Duration::from_millis(400);
-            // The app reads the clipboard when it handles the keys, so it has to hold the text until then.
-            let landed = self.until(Duration::from_secs(2), call, |state, call| {
-                let now = value(state.look(None, call)?);
-                Ok(if now.is_some() { now != before } else { Instant::now() > read_by })
-            })?;
-            if landed { Ok(()) } else { Err(DriverFailure::engine("the field did not take the text")) }
+            self.with_hardware_keyboard(call, |state| {
+                state.hid.paste(call)?;
+                let read_by = Instant::now() + Duration::from_millis(400);
+                // The app reads the clipboard when it handles the keys, so it has to hold the text until then.
+                let landed = state.until(Duration::from_secs(2), call, |state, call| {
+                    let now = value(state.look(None, call)?);
+                    Ok(if now.is_some() { now != before } else { Instant::now() > read_by })
+                })?;
+                if landed { Ok(()) } else { Err(DriverFailure::engine("the field did not take the text")) }
+            })
         });
         // Also after a cancel, for which the call has no time left.
         let after = Call::new(call.label(), Duration::from_secs(2), CancelToken::default());
-        let detached = self.device.set_hardware_keyboard(false);
         let restored = self.write_clipboard(clipboard.as_deref().unwrap_or_default(), &after);
-        pasted?;
-        detached.and(restored)
+        pasted.and(restored)
     }
 
     fn pasteboard(&mut self) -> Outcome<&Pasteboard> {
@@ -632,6 +689,9 @@ impl State {
         if self.tv || !self.look(None, call)?.shows_keyboard() {
             return Ok(());
         }
+        if self.device.family() == Some(Family::Pad) && self.press_to_hide_keyboard(call)? {
+            return Ok(());
+        }
         // The key toggles, and in a web page the first press can go to a keyboard that counts as hidden.
         for _ in 0..3 {
             self.hid.click(hid::TOGGLE_KEYBOARD, call)?;
@@ -640,6 +700,28 @@ impl State {
             }
         }
         Err(DriverFailure::engine("the keyboard did not go away"))
+    }
+
+    /// Dismisses the keyboard of an iPad the way a person does, and answers whether it went. The button that toggles
+    /// the keyboard leaves the focus and a bar of shortcuts there, so the app does not learn that the keyboard is gone, and
+    /// the next touch is spent on it.
+    fn press_to_hide_keyboard(&mut self, call: &Call) -> Outcome<bool> {
+        // A key that still slides in is not where its frame says.
+        self.screen.settle(&SettleParams { quiet_ms: 50, timeout_ms: 600 }, Duration::ZERO, call)?;
+        let mut look = self.look(None, call)?;
+        // The popover for numbers would leave the focus when it goes. A press on the field turns it into the keyboard.
+        if let Some(field) = focused(&look.list).filter(|_| tree::shows_number_popover(&look.list, look.viewport)) {
+            self.hid.press(hid::upright(field.frame.center(), look.orientation, self.size), TAP, call)?;
+            self.until(Duration::from_millis(1000), call, |state, call| {
+                let look = state.look(None, call)?;
+                Ok(tree::hides_keyboard(&look.list, look.viewport).is_some())
+            })?;
+            self.screen.settle(&SettleParams { quiet_ms: 50, timeout_ms: 600 }, Duration::ZERO, call)?;
+            look = self.look(None, call)?;
+        }
+        let Some(point) = tree::hides_keyboard(&look.list, look.viewport) else { return Ok(!look.shows_keyboard()) };
+        self.hid.press(hid::upright(point, look.orientation, self.size), TAP, call)?;
+        self.until(Duration::from_millis(1500), call, |state, call| Ok(!state.look(None, call)?.shows_keyboard()))
     }
 
     // Going places.
@@ -763,6 +845,7 @@ impl State {
     // Apps.
 
     fn open_app(&mut self, params: &AppOpenParams, call: &Call) -> Outcome<ForegroundAppInfo> {
+        self.device.keep_accessible(call)?;
         let Some(bundle_id) = &params.bundle_id else {
             let url = params.url.as_deref().ok_or_else(|| DriverFailure::invalid_argument("openApp takes an app, a url, or both"))?;
             let before = self.accessibility.front(call)?.pid;
@@ -941,9 +1024,16 @@ impl State {
 
     fn set_orientation(&mut self, orientation: Orientation, call: &Call) -> Outcome<()> {
         self.touch_screen_only("orientation")?;
+        let turns = self.screen.orientation() != orientation;
         change(&self.touched, call, || self.device.rotate(orientation))?;
         // An app that allows only some orientations stays as it is, as it does on a real device.
         if self.until(Duration::from_millis(1000), call, |state, _| Ok(state.screen.orientation() == orientation))? {
+            if turns {
+                // The system says that it turns up to a quarter of a second before it draws that, and a blinking caret draws a
+                // frame of its own.
+                let before = self.screen.frames();
+                self.until(Duration::from_millis(500), call, |state, _| Ok(state.screen.frames() > before + 2))?;
+            }
             self.screen.settle(&SettleParams { quiet_ms: 60, timeout_ms: 1000 }, Duration::ZERO, call)?;
         }
         Ok(())
@@ -1056,6 +1146,17 @@ fn ms(duration: u32) -> Duration {
 fn timed_out<T>(failure: DriverFailure, call: &Call) -> Outcome<Option<T>> {
     call.check()?;
     if failure.code == DriverErrorCode::Timeout { Ok(None) } else { Err(failure) }
+}
+
+/// On iOS 26, a key pressed with Shift arrives without it unless a hardware keyboard is attached: `A` types `a`, and a
+/// selection only moves the caret. Command arrives either way. iOS 27 needs no keyboard, and older systems count as iOS 26,
+/// since attaching one does no harm.
+fn drops_shift(os_version: &str) -> bool {
+    os_version.split('.').next().and_then(|major| major.parse::<u32>().ok()).is_some_and(|major| major < 27)
+}
+
+fn needs_shift(text: &str) -> bool {
+    text.chars().filter_map(us_key).any(|(_, shifted)| shifted)
 }
 
 /// Whether the process is the one that draws the home screen.
@@ -1410,6 +1511,12 @@ mod tests {
         assert_eq!(refused.code, DriverErrorCode::UnsupportedCapability);
         assert!(!refused.message.contains("has\u{142}o"));
         assert!(check_typeable("hasło-ż", false).is_ok());
+    }
+
+    #[test]
+    fn shift_needs_a_hardware_keyboard_before_ios_27() {
+        assert_eq!(["18.6", "26.2", "26.5.1", "27.0", "28"].map(drops_shift), [true, true, true, false, false]);
+        assert_eq!(["jane.doe/1", "Jane", "a@b", "zażółć"].map(needs_shift), [false, true, true, false]);
     }
 
     #[test]

@@ -680,6 +680,31 @@ describe('deterministic actions', () => {
     expect(Date.now() - tappedAt).toBe(expected);
   });
 
+  it.each([
+    ['holds a tap in a dialog that came in after the transition until 650 ms after it was read', 'Sheet', 650],
+    ['taps at once on other content that came in after the transition', 'Other', 0],
+  ] as const)('%s', async (_name, container, expected) => {
+    const h = harness({ transition: 120 });
+    await openHandle(h);
+    await sleep(150);
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    await sleep(100);
+    await observed(h, 'About');
+    await sleep(100);
+    const rect = { x: 60, y: 520, width: 140, height: 48 };
+    h.fake.respond('snapshot', () => ({
+      ...SETTINGS_SNAPSHOT,
+      nodes: [...SETTINGS_NODES, { depth: 1, role: container, label: 'Save Password?', rect: { x: 40, y: 320, width: 320, height: 260 } }, { depth: 2, role: 'button', label: 'Not Now', rect }],
+    }));
+    const readAt = Date.now();
+    const notNow = await observed(h, 'Not Now');
+
+    await h.handle.perform!(notNow.ref, { kind: 'tap' }, test());
+
+    expect(Date.now() - readAt).toBe(expected);
+    expect(h.fake.tapped().at(-1)).toBe('Not Now');
+  });
+
   it('waits out the transition when a read right after the last action still listed the screen before it', async () => {
     const h = harness({ transition: 120 });
     await openHandle(h);

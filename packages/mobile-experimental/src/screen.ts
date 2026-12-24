@@ -93,10 +93,18 @@ export interface NodeBinding {
   readonly controlAim: Aim | undefined;
   readonly viewport: ViewportSize;
   readonly takesText: boolean;
+  readonly inDialog: boolean;
   readonly ordinal: number;
   readonly lookalikes: number;
   readonly read: ScreenRead;
   readonly locatedBy: LocatorExpression | undefined;
+}
+
+function isInDialog(entry: ProjectedNode): boolean {
+  for (let container = entry.parent; container !== undefined; container = container.parent) {
+    if (container.node.role === 'dialog' || container.node.role === 'alert') return true;
+  }
+  return false;
 }
 
 export function bindNode(entry: ProjectedNode, screen: Screen, locatedBy?: LocatorExpression): NodeBinding {
@@ -111,6 +119,7 @@ export function bindNode(entry: ProjectedNode, screen: Screen, locatedBy?: Locat
     controlAim: control === entry ? aim : aimAt(control, screen),
     viewport: screen.viewport,
     takesText: mayTakeText(entry.node),
+    inDialog: isInDialog(entry),
     ordinal: place?.ordinal ?? -1,
     lookalikes: place?.group.length ?? 0,
     read: screen.read,

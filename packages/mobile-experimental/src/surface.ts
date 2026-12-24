@@ -1090,9 +1090,17 @@ export class NativeMobileSurface {
     return read.action === this.actions && read.startedAt - this.lastActionAt >= SAME_SCREEN_READ_MS;
   }
 
+  private lateDialogWait(entry: NodeBinding): number {
+    const dropsTouches = this.options.platform === 'ios' && this.seesFrames && this.settings.transitionMs > 0;
+    if (!dropsTouches || !entry.inDialog || this.layoutChangedAt === undefined) return 0;
+    const takesTouchesAt = this.layoutChangedAt + this.restTiming.afterChange;
+    return Date.now() < takesTouchesAt ? takesTouchesAt - this.lastActionAt : 0;
+  }
+
   private transitionWait(entry: NodeBinding): number {
     const { transitionMs } = this.settings;
-    if (Date.now() - this.lastActionAt >= transitionMs || this.rest?.read === entry.read) return 0;
+    if (this.rest?.read === entry.read) return 0;
+    if (Date.now() - this.lastActionAt >= transitionMs) return this.lateDialogWait(entry);
     const before = this.screenBeforeAction;
     if (before === undefined) return transitionMs;
     if (!this.readsLastAction(entry.read)) return Math.min(SAME_SCREEN_READ_MS, transitionMs);
