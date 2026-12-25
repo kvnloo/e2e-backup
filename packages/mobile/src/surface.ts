@@ -63,6 +63,7 @@ import {
 import { deletesFromNode, describeField, keyboardDragStart, keyboardShownIn, sendSoftKey, softKey, typesIntoNode, type KeyboardUnknown, type SoftKey } from './keyboard.ts';
 import type { AgentDeviceClient, ClientFactory, DevicePermission, LaunchPermissions, MobileOptions, MobilePlatform, PermissionState } from './options.ts';
 import { assertPermission, assertPermissions } from './permissions.ts';
+import { harmonyDisplaySize, harmonyScreenshot } from './harmony-screenshot.ts';
 import { above, clipTo, dragToEdge, EDGE_DIRECTION, regionSignature } from './scroll-to.ts';
 import { deviceKey, deviceLabel, deviceSelection, pinnedApp, type DeviceSelection, type MobileResource, type SlotBinding } from './bindings.ts';
 import { assertAppId, linkLabel } from './links.ts';
@@ -548,6 +549,9 @@ export interface SurfaceSettings {
 export function surfaceSettings(options: MobileOptions): SurfaceSettings {
   rejectUnknownKeys('mobile()', options, MOBILE_OPTION_KEYS);
   checkCoordinates(options);
+  if (options.platform === 'harmonyos' && options.snapshot === 'interactive') {
+    throw new ConfigurationError('INVALID_CONFIG', 'mobile: HarmonyOS requires `snapshot: \'full\'` (the default); interactive snapshots omit the screen bounds and text inputs needed to mask screenshots');
+  }
   return {
     settleOptions: settleOptions(options.settle),
     transitionMs: transitionMs(options.transition),
@@ -817,6 +821,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     let boot: Promise<unknown> | undefined;
     let booted: Awaited<ReturnType<AgentDeviceClient['devices']['boot']>>;
     try {
+      if (this.options.platform === 'harmonyos') {
+        const phone = await this.pool.harmonyPhone(this.client, binding, session, signal);
+        this.device = { deviceId: phone.id };
+        this.bound = { session, deviceId: phone.id, deviceName: phone.name };
+        this.driving.devices.push(phone.id);
+        this.installedApp = binding.installedApp;
+        return;
+      }
       booted = await this.command('boot', (client) => (boot = client.devices.boot(bootRequest(this.selection()))), signal);
     } catch (cause) {
       const client = this.client;
@@ -1495,6 +1507,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   private async install(appPath: string | undefined, options: InstallAppOptions, signal: AbortSignal): Promise<InstalledApp> {
+    if (this.options.platform === 'harmonyos') throw unsupported('app.install is unavailable on HarmonyOS. Install the signed app before the run and set app.bundleId.');
     const build = appPath ?? this.app.appPath;
     if (build === undefined) throw invalidState("installApp needs a build: pass a path, or name one with the engine's app.appPath");
     const resolved = path.resolve(this.projectRoot, build);
@@ -1547,6 +1560,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   private async uninstall(app: string | undefined, signal: AbortSignal): Promise<boolean> {
+    if (this.options.platform === 'harmonyos') throw unsupported('app.uninstall is unavailable on HarmonyOS. Install the signed app before the run and set app.bundleId.');
     const target = this.appArgument('uninstallApp', app);
     const result = await this.appCommand(`uninstall ${target}`, (client) => client.apps.uninstall({ ...this.selection(), app: target }), signal);
     const removed = typeof result['appId'] === 'string' ? result['appId'] : target;
@@ -1660,12 +1674,15 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   private project(raw: Capture, keyboardCheck = false): ProjectedScreen {
-    const projection = projectSnapshot(raw.nodes ?? [], {
+    const arkUI = this.options.platform === 'harmonyos';
+    const withheld = arkUI && isTruncated(raw);
+    const projection = projectSnapshot(withheld ? [] : raw.nodes ?? [], {
+      arkUI,
       mintId: () => {
         this.idCounter += 1;
         return `n${this.idCounter}`;
       },
-      viewport: raw.viewport,
+      viewport: raw.viewport ?? (withheld ? harmonyDisplaySize(raw.nodes?.[0]) : undefined),
       refsGeneration: raw.refsGeneration,
       keyboard: keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport),
     });
@@ -2767,13 +2784,16 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.requireApp();
     if (options.fullPage === true) throw unsupported('a device screenshot captures the screen; there is no page beyond it to capture');
     if (options.clip !== undefined) throw unsupported('a device screenshot captures the whole screen; it takes no clip');
-    const data = await this.screenshotBytes(operation.signal, {}, budget);
+    const data = await this.screenshotBytes(operation, {}, budget);
     if (operation.signal.aborted) throw new EngineError('CANCELLED', 'screenshot cancelled', { retryable: false });
     return new Blob([data], { type: 'image/png' });
   }
 
-  private screenshotBytes(signal: AbortSignal, capture: ScreenshotCapture, budget: InputBudget): Promise<Uint8Array<ArrayBuffer>> {
-    return this.captureScreenshot(signal, async (shot, file) => new Uint8Array(readFileSync(shot.path ?? file)), capture, budget);
+  private async screenshotBytes(operation: EngineCall, capture: ScreenshotCapture, budget: InputBudget, projected?: ProjectedScreen): Promise<Uint8Array<ArrayBuffer>> {
+    const take = () => this.captureScreenshot(operation.signal, async (shot, file) => new Uint8Array(readFileSync(shot.path ?? file)), capture, budget);
+    if (this.options.platform !== 'harmonyos') return take();
+    const screen = projected ?? this.project(await this.snapshotOrEmpty(operation, false, budget));
+    return harmonyScreenshot(screen, take);
   }
 
   private captureScreenshot<T>(
@@ -2800,7 +2820,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private async capturePixels(operation: EngineCall, projected: ProjectedScreen, capture: ScreenshotCapture, budget: InputBudget): Promise<ObservationPixels | undefined> {
     let data: Uint8Array;
     try {
-      data = await this.screenshotBytes(operation.signal, capture, budget);
+      data = await this.screenshotBytes(operation, capture, budget, projected);
     } catch (cause) {
       if ((cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT') || isDensityUnknown(cause)) throw cause;
       return undefined;

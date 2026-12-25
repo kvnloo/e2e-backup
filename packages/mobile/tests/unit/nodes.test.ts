@@ -15,6 +15,17 @@ function project(nodes: readonly RawNode[]) {
 }
 
 describe('snapshot projection', () => {
+  it('uses structured ArkUI labels and preserves a distinct visible value', () => {
+    const { roots } = projectSnapshot([
+      { type: 'Button', label: '加一', value: '加一', identifier: 'incrementButton' },
+      { type: 'Button', label: 'Increase count', value: '+1', identifier: 'describedButton' },
+    ], {
+      mintId: () => 'n1', arkUI: true,
+    });
+    expect(roots[0]).toMatchObject({ name: '加一', text: '加一', value: '加一', testId: 'incrementButton', role: 'button' });
+    expect(roots[1]).toMatchObject({ name: 'Increase count', text: 'Increase count', value: '+1', testId: 'describedButton', role: 'button' });
+  });
+
   it('rebuilds the tree from parentIndex and keeps document order in the index', () => {
     const projected = project(SETTINGS_NODES);
     expect(projected.roots).toHaveLength(1);

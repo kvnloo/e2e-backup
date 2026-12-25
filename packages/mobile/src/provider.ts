@@ -9,7 +9,7 @@ import type { MobilePlatform } from './options.ts';
 /** What the engine asks a provider for: one device for one worker slot of a run. */
 export interface DeviceRequest {
   /** Platform the target's device must run. */
-  readonly platform: MobilePlatform;
+  readonly platform: Exclude<MobilePlatform, 'harmonyos'>;
   /** The run id, for naming the session at the provider. */
   readonly runId: string;
   /** The target the device serves. */
