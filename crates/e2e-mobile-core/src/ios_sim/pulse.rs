@@ -86,17 +86,17 @@ fn ask(port: u32, call: &Call) -> Outcome<bool> {
     const RECEIVE_TIMEOUT: i32 = 0x100;
     const TIMED_OUT: i32 = 0x1000_4003;
     call.check()?;
-    let inbox = Inbox::new()?;
     let size = size_of::<[u32; 8]>() as u32;
-    loop {
+    let inbox = loop {
+        let inbox = Inbox::new()?;
         let mut request = [COPY_SEND | MAKE_SEND_ONCE << 8, size, port, inbox.0, 0, UNKNOWN, 0, 1];
         match offer_mach(&mut request, size, TICK.min(call.remaining())) {
-            0 => break,
+            0 => break inbox,
             // So many requests wait already that the service takes no more. It is held up, and still there.
             SEND_TIMED_OUT => call.check()?,
             _ => return Ok(false),
         }
-    }
+    };
     loop {
         let mut answer = [0u32; 128];
         let limit = TICK.min(call.remaining()).as_millis() as u32;

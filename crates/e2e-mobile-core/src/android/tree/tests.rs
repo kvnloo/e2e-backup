@@ -141,6 +141,8 @@ fn a_bar_that_answers_does_not_stand_in_for_the_app_that_does_not() {
     assert_eq!(told(vec![app(true, shown()), bar.clone()]), (false, false));
     let dialog = Window { active: true, ..window(APPLICATION, 2, "dev.app", WHOLE, shown()) };
     assert_eq!(told(vec![app(false, vec![]), dialog, bar.clone()]), (true, false), "the app behind a dialog can be seen too");
+    let other = Window { active: false, ..window(APPLICATION, 2, "dev.other", WHOLE, shown()) };
+    assert_eq!(told(vec![app(true, vec![]), other, bar.clone()]), (true, true), "a split-screen neighbor does not stand in for the active app");
     let lock_screen = Window { active: true, ..bar };
     assert_eq!(told(vec![lock_screen]), (false, false));
 }

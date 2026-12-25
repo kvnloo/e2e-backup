@@ -118,9 +118,14 @@ impl Element {
 
     /// Whether the other is the same control, which the system lists twice. One that only fills the same frame is not.
     fn is_listed_again_as(&self, other: &Self) -> bool {
+        if self.frame != other.frame || self.kind != other.kind {
+            return false;
+        }
+        if !self.address.is_empty() && !other.address.is_empty() {
+            return self.address == other.address;
+        }
         let named = !(self.label.is_empty() && self.identifier.is_empty());
-        let same = (&self.label, &self.identifier) == (&other.label, &other.identifier);
-        self.frame == other.frame && (named && same || !self.address.is_empty() && self.address == other.address)
+        named && (&self.label, &self.identifier) == (&other.label, &other.identifier)
     }
 
     pub fn is_field(&self) -> bool {
@@ -571,8 +576,10 @@ impl Front<'_> {
             return false;
         }
         // The system lists some elements twice, once in the bar they are on and once beside it.
-        let frame = elements[at].frame;
-        let twin = || cover.kind != CoverKind::Presented && elements.get(cover.at..cover.end).is_some_and(|parts| parts.iter().any(|part| part.frame == frame));
+        let twin = || {
+            cover.kind != CoverKind::Presented
+                && elements.get(cover.at..cover.end).is_some_and(|parts| parts.iter().any(|part| elements[at].is_listed_again_as(part)))
+        };
         !twin()
     }
 }
@@ -831,13 +838,13 @@ mod tests {
     fn only_a_node_a_tap_reaches_is_hittable() {
         let mut elements = app();
         elements.push(el(2, NAVIGATION_BAR, "bar", [0.0, 47.0, 390.0, 54.0]));
-        elements.push(el(3, BUTTON, "back", [16.0, 47.0, 44.0, 44.0]));
+        elements.push(Element { address: "0xback".into(), ..el(3, BUTTON, "back", [16.0, 47.0, 44.0, 44.0]) });
         elements.push(el(2, SCROLL_VIEW, "list", [0.0, 0.0, 390.0, 700.0]));
         elements.push(el(3, BUTTON, "under the bar", [0.0, 50.0, 390.0, 40.0]));
         elements.push(el(3, BUTTON, "shown", [0.0, 300.0, 390.0, 40.0]));
         elements.push(el(3, BUTTON, "scrolled out", [0.0, 720.0, 390.0, 40.0]));
         elements.push(Element { traits: 1 << 8, ..el(3, BUTTON, "disabled", [0.0, 400.0, 390.0, 40.0]) });
-        elements.push(el(2, BUTTON, "back twin", [16.0, 47.0, 44.0, 44.0]));
+        elements.push(Element { address: "0xback".into(), ..el(2, BUTTON, "back twin", [16.0, 47.0, 44.0, 44.0]) });
         elements.push(el(2, BUTTON, "off screen", [400.0, 300.0, 44.0, 44.0]));
         elements.push(el(2, BUTTON, "no size", [10.0, 300.0, 0.0, 0.0]));
         // UIKit's floating bars sit in a container as large as the screen.
@@ -1206,5 +1213,28 @@ mod tests {
         // The only button does both.
         assert_eq!(answer(&[("OK", left)], AlertAction::Dismiss).as_deref(), Some("OK"));
         assert!(alert_button(&app(), AlertAction::Accept).is_none());
+    }
+
+    #[test]
+    fn conflicting_identities_and_bars_with_the_same_frame_are_not_twins() {
+        let mut elements = app();
+        elements.push(el(2, SCROLL_VIEW, "list", [0.0, 0.0, 390.0, 844.0]));
+        let mut behind = el(3, BUTTON, "Same", [0.0, 700.0, 390.0, 46.0]);
+        behind.address = "0x1".into();
+        elements.push(behind);
+        let mut front = el(2, SWITCH, "Same", [0.0, 700.0, 390.0, 46.0]);
+        front.address = "0x2".into();
+        elements.push(front);
+        let tree = read(&elements, SCREEN, &ALL);
+        let behind_node = tree.nodes.iter().find(|node| node.label.as_deref() == Some("Same") && node.role == "Button").unwrap();
+        assert!(!behind_node.hittable, "a distinct foreground control with the same frame covers the button behind it");
+
+        let mut bar_elements = app();
+        bar_elements.push(el(2, BUTTON, "Save", [16.0, 47.0, 44.0, 44.0]));
+        bar_elements.push(el(2, NAVIGATION_BAR, "", [0.0, 47.0, 390.0, 44.0]));
+        bar_elements.push(el(3, BUTTON, "Cancel", [16.0, 47.0, 44.0, 44.0]));
+        let bar_tree = read(&bar_elements, SCREEN, &ALL);
+        let save = bar_tree.nodes.iter().find(|node| node.label.as_deref() == Some("Save")).unwrap();
+        assert!(!save.hittable, "a bar button with a different label and the same frame covers the button behind it");
     }
 }

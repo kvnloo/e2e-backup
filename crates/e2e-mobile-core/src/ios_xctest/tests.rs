@@ -820,3 +820,17 @@ fn an_alert_is_answered_only_once_it_is_gone_or_another_one_is_up() {
     assert_eq!((failure.code, failure.delivered), (DriverErrorCode::EngineFailure, true));
     assert_eq!(failure.message, "tap: the alert stayed after a tap on \"Delete\"");
 }
+
+#[test]
+fn a_system_alert_whose_underlying_app_was_not_read_is_marked_truncated() {
+    let runner = Runner::start(|request, _| match request["op"].as_str().unwrap() {
+        "foreground_app" => Answer::Json(json!({ "bundleId": "com.apple.springboard", "pid": 1 })),
+        _ => {
+            let alert = vec![json!([2, 7, 0, 60, 300, 280, 180, "", "Allow?"]), json!([3, 9, 0, 70, 430, 120, 40, "", "Allow"])];
+            Answer::Json(screen("com.apple.springboard", alert))
+        }
+    });
+    let shown = runner.session().snapshot(&SnapshotParams { interactive_only: false, max_depth: None, max_children: None }, &call(5000)).unwrap();
+    assert!(shown.truncated);
+    assert!(shown.warnings.iter().any(|warning| warning.contains("own elements were not read")));
+}

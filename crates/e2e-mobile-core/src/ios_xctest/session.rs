@@ -228,6 +228,7 @@ impl Session {
         let unread = under.is_none();
         let mut shown = tree::over(under, front, alert);
         if unread {
+            shown.truncated = true;
             shown.warnings.push("a system alert covers the app, whose own elements were not read".into());
         }
         shown.capture_ms = started.elapsed().as_secs_f64() * 1000.0;

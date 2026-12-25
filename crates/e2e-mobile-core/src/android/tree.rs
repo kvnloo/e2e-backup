@@ -204,8 +204,9 @@ fn holds_content(window: &Window) -> bool {
 pub fn unanswered(tree: &Tree) -> Option<&'static str> {
     let answered = |window: &Window| !window.nodes.is_empty();
     let silent = !tree.windows.iter().any(|window| window.kind != INPUT_METHOD && answered(window));
+    let missing_active = tree.windows.iter().any(|window| window.active && holds_content(window) && !answered(window));
     let (told, untold): (Vec<&Window>, Vec<&Window>) = tree.windows.iter().filter(|window| holds_content(window)).partition(|window| answered(window));
-    (silent || told.is_empty() && !untold.is_empty()).then_some("no window of the device answered, so the screen is off or its app is busy")
+    (silent || missing_active || told.is_empty() && !untold.is_empty()).then_some("no window of the device answered, so the screen is off or its app is busy")
 }
 
 pub fn snapshot(tree: &Tree, geometry: &Geometry, params: &SnapshotParams, app_names: &HashMap<String, Option<String>>, capture_ms: f64) -> RawSnapshot {
