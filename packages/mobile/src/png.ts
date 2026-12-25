@@ -1,3 +1,4 @@
+import { EngineError } from '@e2e-dev/core/engine';
 import { decode, encode } from '@swc/anyfiles-image';
 import type { ViewportSize } from '@e2e-dev/core/engine';
 import type { Rect } from './support.ts';
@@ -12,6 +13,17 @@ export type PointScale =
   | { readonly pointWidth?: number | undefined; readonly pointHeight?: number | undefined }
   | { readonly density: number; readonly screen: ViewportSize | undefined }
   | { readonly physical: ViewportSize | undefined };
+
+export async function harmonyScreenshotPng(bytes: Uint8Array): Promise<Uint8Array> {
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+    try {
+      return await encodeRgba(await decode(bytes, { formats: ['jpeg'], orientation: 'ignore' }));
+    } catch (cause) {
+      throw new EngineError('ENGINE_FAILURE', 'could not convert the HarmonyOS JPEG screenshot to PNG', { retryable: false, cause });
+    }
+  }
+  return bytes;
+}
 
 export async function maskPng(bytes: Uint8Array, rects: readonly Rect[], scale: PointScale = {}): Promise<Uint8Array | 'size-mismatch'> {
   if (rects.length === 0) return bytes;

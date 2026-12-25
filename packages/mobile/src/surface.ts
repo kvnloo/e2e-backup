@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, openAsBlob, readFileSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { readImageInfo } from '@swc/anyfiles-image';
 import { formatPinnedRef, type CaptureSnapshotResult } from 'agent-device';
 import type { LaunchArguments } from '@e2e-dev/core';
 import {
@@ -60,7 +61,7 @@ import {
 import { deletesFromNode, describeField, keyboardDragStart, keyboardShownIn, sendSoftKey, softKey, typesIntoNode, type KeyboardUnknown, type SoftKey } from './keyboard.ts';
 import type { AgentDeviceClient, ClientFactory, DevicePermission, LaunchPermissions, MobileOptions, MobilePlatform, PermissionState } from './options.ts';
 import { assertPermission, assertPermissions } from './permissions.ts';
-import { maskPng, type PointScale } from './png.ts';
+import { harmonyScreenshotPng, maskPng, type PointScale } from './png.ts';
 import { above, clipTo, dragToEdge, EDGE_DIRECTION, regionSignature } from './scroll-to.ts';
 import { deviceKey, deviceLabel, deviceSelection, pinnedApp, type DeviceSelection, type MobileResource, type SlotBinding } from './bindings.ts';
 import { assertAppId, linkLabel } from './links.ts';
@@ -514,6 +515,9 @@ export interface SurfaceSettings {
 export function surfaceSettings(options: MobileOptions): SurfaceSettings {
   rejectUnknownKeys('mobile()', options, MOBILE_OPTION_KEYS);
   checkCoordinates(options);
+  if (options.platform === 'harmonyos' && options.snapshot === 'interactive') {
+    throw new ConfigurationError('INVALID_CONFIG', 'mobile: HarmonyOS requires `snapshot: \'full\'` (the default); interactive snapshots omit the screen bounds and text inputs needed to mask screenshots');
+  }
   return {
     settleOptions: settleOptions(options.settle),
     transitionMs: transitionMs(options.transition),
@@ -783,6 +787,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     let boot: Promise<unknown> | undefined;
     let booted: Awaited<ReturnType<AgentDeviceClient['devices']['boot']>>;
     try {
+      if (this.options.platform === 'harmonyos') {
+        const phone = await this.pool.harmonyPhone(this.client, binding, session, signal);
+        this.device = { deviceId: phone.id };
+        this.bound = { session, deviceId: phone.id, deviceName: phone.name };
+        this.driving.devices.push(phone.id);
+        this.installedApp = binding.installedApp;
+        return;
+      }
       booted = await this.command('boot', (client) => (boot = client.devices.boot(bootRequest(this.selection()))), signal);
     } catch (cause) {
       const client = this.client;
@@ -1438,6 +1450,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   private async install(appPath: string | undefined, options: InstallAppOptions, signal: AbortSignal): Promise<InstalledApp> {
+    if (this.options.platform === 'harmonyos') throw unsupported('app.install is unavailable on HarmonyOS. Install the signed app before the run and set app.bundleId.');
     const build = appPath ?? this.app.appPath;
     if (build === undefined) throw invalidState("installApp needs a build: pass a path, or name one with the engine's app.appPath");
     const resolved = path.resolve(this.projectRoot, build);
@@ -1490,6 +1503,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   private async uninstall(app: string | undefined, signal: AbortSignal): Promise<boolean> {
+    if (this.options.platform === 'harmonyos') throw unsupported('app.uninstall is unavailable on HarmonyOS. Install the signed app before the run and set app.bundleId.');
     const target = this.appArgument('uninstallApp', app);
     const result = await this.appCommand(`uninstall ${target}`, (client) => client.apps.uninstall({ ...this.selection(), app: target }), signal);
     const removed = typeof result['appId'] === 'string' ? result['appId'] : target;
@@ -1602,12 +1616,15 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   private project(raw: Capture, keyboardCheck = false): ProjectedScreen {
-    const projection = projectSnapshot(raw.nodes ?? [], {
+    const arkUI = this.options.platform === 'harmonyos';
+    const withheld = arkUI && isTruncated(raw);
+    const projection = projectSnapshot(withheld ? [] : raw.nodes ?? [], {
+      arkUI,
       mintId: () => {
         this.idCounter += 1;
         return `n${this.idCounter}`;
       },
-      viewport: raw.viewport,
+      viewport: raw.viewport ?? (withheld ? harmonyDisplaySize(raw) : undefined),
       refsGeneration: raw.refsGeneration,
       keyboard: keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport),
     });
@@ -1688,7 +1705,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.generation = new Map(projected.index.map((entry) => [entry.id, this.bind(entry, projected)]));
     const viewport = await this.viewportFor(projected.screen, operation.signal, budget);
     const location = this.locationFor(raw, projected, viewport);
-    const capture = options?.pixels === true ? await this.capturePixels(operation, projected, viewport, { normalizeStatusBar: options.comparable === true }, budget) : undefined;
+    const incompleteHarmonyTree = this.options.platform === 'harmonyos' && (isTruncated(raw) || (raw.nodes ?? []).length === 0);
+    const capture = options?.pixels === true && !incompleteHarmonyTree ? await this.capturePixels(operation, projected, this.options.platform === 'harmonyos' ? harmonyDisplaySize(raw) : viewport, { normalizeStatusBar: options.comparable === true }, budget) : undefined;
     const keyboardVisible = measuredKeyboard(raw);
     const shown = this.shownViewport(viewport);
     return {
@@ -2616,10 +2634,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private rawScreenshot(signal: AbortSignal, capture: ScreenshotCapture, budget: InputBudget): Promise<{ data: Uint8Array; density: number | undefined }> {
     return this.captureScreenshot(
       signal,
-      async (shot, file) => ({
-        data: new Uint8Array(readFileSync(shot.path ?? file)),
-        density: shot.coordinates?.unit === 'dp' ? shot.coordinates.pixelDensity : undefined,
-      }),
+      async (shot, file) => {
+        const bytes = new Uint8Array(readFileSync(shot.path ?? file));
+        return {
+          data: this.options.platform === 'harmonyos' ? await harmonyScreenshotPng(bytes) : bytes,
+          density: shot.coordinates?.unit === 'dp' ? shot.coordinates.pixelDensity : undefined,
+        };
+      },
       capture,
       budget,
     );
@@ -2647,8 +2668,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   private async maskedScreenshot(operation: EngineCall, budget: InputBudget): Promise<{ data: Uint8Array; masked: number }> {
-    const projected = this.project(await this.snapshotOrEmpty(operation, false, budget));
-    const secure = secureBounds(projected);
+    const raw = await this.snapshotOrEmpty(operation, false, budget);
+    const harmony = this.options.platform === 'harmonyos';
+    if (harmony && (isTruncated(raw) || (raw.nodes ?? []).length === 0)) {
+      throw new ConfigurationError('POLICY_DENIED', 'the ArkUI snapshot is incomplete, so the screenshot is withheld');
+    }
+    const projected = this.project(raw);
+    const secure = secureBounds(projected, harmony);
     if (secure === undefined) {
       throw new ConfigurationError('POLICY_DENIED', 'a secure field on screen has no bounds to mask, so the screenshot is withheld');
     }
@@ -2658,7 +2684,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         retryable: false,
       });
     }
-    const masked = await redactSecure(shot.data, secure, this.maskScale(projected, this.knownViewport));
+    const masked = await redactSecure(shot.data, secure, this.maskScale(projected, harmony ? harmonyDisplaySize(raw) : this.knownViewport), harmony ? harmonyDisplaySize(raw) ?? null : undefined);
     if (masked === undefined) {
       throw new EngineError('ENGINE_FAILURE', 'the screenshot could not be read to mask the secure fields on screen; screenshot withheld', {
         retryable: false,
@@ -2676,11 +2702,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private async capturePixels(
     operation: EngineCall,
     projected: ProjectedScreen,
-    viewport: ViewportSize,
+    viewport: ViewportSize | undefined,
     capture: ScreenshotCapture,
     budget: InputBudget,
   ): Promise<{ pixels?: ObservationPixels; masked: number } | undefined> {
-    const secure = secureBounds(projected);
+    const secure = secureBounds(projected, this.options.platform === 'harmonyos');
     if (secure === undefined) return { masked: 0 };
     let shot: { data: Uint8Array; density: number | undefined };
     try {
@@ -2690,7 +2716,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       return undefined;
     }
     if (secure.length > 0 && densityChanged(projected, shot.density)) return { masked: 0 };
-    const redacted = await redactSecure(shot.data, secure, this.maskScale(projected, viewport));
+    const harmony = this.options.platform === 'harmonyos';
+    const redacted = await redactSecure(shot.data, secure, this.maskScale(projected, viewport), harmony ? viewport ?? null : undefined);
     if (operation.signal.aborted) throw new EngineError('CANCELLED', 'screenshot cancelled', { retryable: false });
     if (redacted === undefined) return undefined;
     if (redacted === 'size-mismatch') return { masked: 0 };
@@ -2709,11 +2736,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 }
 
-function secureBounds(projected: ProjectedSnapshot): readonly Rect[] | undefined {
+function secureBounds(projected: ProjectedSnapshot, requireArea = false): readonly Rect[] | undefined {
   const bounds: Rect[] = [];
   for (const entry of projected.index) {
     if (entry.node.states?.secure !== true) continue;
-    if (entry.node.rect === undefined) return undefined;
+    if (entry.node.rect === undefined || (requireArea && (entry.node.rect.width <= 0 || entry.node.rect.height <= 0))) return undefined;
     bounds.push(entry.node.rect);
   }
   return bounds;
@@ -2723,13 +2750,25 @@ function densityChanged(projected: ProjectedScreen, density: number | undefined)
   return density !== undefined && density !== projected.density;
 }
 
+function harmonyDisplaySize(raw: RawSnapshot): ViewportSize | undefined {
+  const root = raw.nodes?.[0];
+  if (root?.parentIndex !== undefined || root?.rect?.x !== 0 || root.rect.y !== 0) return undefined;
+  return root.rect;
+}
+
 async function redactSecure(
   data: Uint8Array,
   secure: readonly Rect[],
   scale: PointScale,
+  exactSize?: ViewportSize | null,
 ): Promise<{ data: Uint8Array; masked: number } | 'size-mismatch' | undefined> {
   if (secure.length === 0) return { data, masked: 0 };
   try {
+    if (exactSize !== undefined) {
+      if (exactSize === null) return 'size-mismatch';
+      const image = await readImageInfo(data, { formats: ['png'] });
+      if (image.width !== exactSize.width || image.height !== exactSize.height) return 'size-mismatch';
+    }
     const masked = await maskPng(data, secure, scale);
     return masked === 'size-mismatch' ? masked : { data: masked, masked: secure.length };
   } catch {

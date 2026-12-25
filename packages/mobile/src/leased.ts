@@ -14,6 +14,7 @@ const REJECTED_LEASE =
 
 export async function prepareLeased(runtime: MobileRuntime, provider: DeviceProvider, info: PoolPrepareInfo): Promise<EngineProvisionResult<MobileResource>> {
   const { platform } = runtime.options;
+  if (platform === 'harmonyos') throw new ConfigurationError('INVALID_CONFIG', 'A HarmonyOS target drives one local phone.');
   const { runId, targetName, env, slots } = info;
   const log = (line: string): void => info.log(`${provider.name}: ${line}`);
   const appPath = info.app.appPath === undefined ? undefined : path.resolve(info.projectRoot, info.app.appPath);
