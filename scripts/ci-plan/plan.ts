@@ -22,13 +22,17 @@ export interface Plan {
   readonly affected: readonly string[];
 }
 
-const RUNNER_SHARDS = 4;
+const RUNNER_SHARDS = 5;
 
 const RUNNER_SUITES = Array.from({ length: RUNNER_SHARDS }, (_, index) => `runner ${index + 1}/${RUNNER_SHARDS}`);
 
+const WEB_SHARDS = 2;
+
+const WEB_SUITES = Array.from({ length: WEB_SHARDS }, (_, index) => `web ${index + 1}/${WEB_SHARDS}`);
+
 export const RUNNER_UNIT = 'runner unit';
 
-export const SUITES: readonly string[] = [...RUNNER_SUITES, 'web', 'desktop and mobile', 'packages'];
+export const SUITES: readonly string[] = [...RUNNER_SUITES, ...WEB_SUITES, 'dom-conformance', 'desktop and mobile', 'packages'];
 
 export const OWN_LEGS: readonly string[] = ['e2e', '@e2e-dev/web', '@e2e-dev/desktop', '@e2e-dev/mobile'];
 
@@ -214,7 +218,8 @@ export function planPullRequest(files: readonly string[], workspace: readonly Wo
 
   const suites = SUITES.filter((suite) => {
     if (suite.startsWith('runner ')) return runner;
-    if (suite === 'web') return affected.has('@e2e-dev/web') || affected.has('@e2e-dev/dom-conformance');
+    if (suite.startsWith('web ')) return affected.has('@e2e-dev/web');
+    if (suite === 'dom-conformance') return affected.has('@e2e-dev/dom-conformance');
     if (suite === 'desktop and mobile') return affected.has('@e2e-dev/desktop') || affected.has('@e2e-dev/mobile');
     return tested.length > 0;
   });

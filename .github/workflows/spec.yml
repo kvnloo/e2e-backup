@@ -48,7 +48,7 @@ jobs:
   # Which jobs run. A job the plan leaves out is skipped, and the gate passes
   # over it. A compatibility run plans every job, whatever event called it.
   changes:
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       turbo-cache: ${{ steps.turbo.outputs.cache }}
@@ -210,8 +210,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The base branch and the merge base, for --changed-since.
-          fetch-depth: 0
+          # Only part 1 on a pull request computes --changed-since against the merge base.
+          # Quote '0' so GitHub Actions does not treat numeric 0 as falsy in &&/||.
+          fetch-depth: ${{ github.event_name == 'pull_request' && inputs.agent-device-version == '' && matrix.part == 1 && '0' || '1' }}
       - uses: pnpm/action-setup@9fd676a19091d4595eefd76e4bd31c97133911f1 # v4.2.0
       - uses: ./.github/actions/node
         with:
@@ -225,7 +226,7 @@ jobs:
       # built; Turborepo builds them for the others.
       - name: Build
         if: ${{ github.event_name == 'pull_request' && inputs.agent-device-version == '' && matrix.part == 1 }}
-        run: pnpm run build
+        run: pnpm exec turbo run build --filter=@e2e-dev/testbed^...
       - name: Install browsers
         uses: ./.github/actions/chromium
       # Jev leaves out the tests the change can't affect. Without the key (a
@@ -322,9 +323,9 @@ jobs:
       - uses: ./.github/actions/node
         with:
           node-version: ${{ matrix.node }}
-          # A major alone resolves to the runner's cached release, which can
-          # sit below the patch floor in engines.node (22.22.3).
-          check-latest: true
+          # Node 22 can sit below the patch floor in engines.node (22.22.3) in
+          # the runner's tool cache; Node 24 and 26 are already above >=24.8.0.
+          check-latest: ${{ matrix.node == 22 }}
           cache: pnpm
       - uses: ./.github/actions/workspace-install
         with:
@@ -342,21 +343,22 @@ jobs:
       # The pinned `e2e-browser` Firefox and WebKit, for the web engine's own
       # tests. The built CLI installs them, and the leg below reuses that build.
       - name: Install Firefox and WebKit
-        if: ${{ matrix.suite == 'web' }}
+        if: ${{ startsWith(matrix.suite, 'web ') }}
         uses: ./.github/actions/e2e-browser
         with:
           browsers: firefox webkit
       # Each leg runs the packages of one or two of the root `test:*` scripts
       # through Turborepo, which builds what they need and reuses a result that
       # passed before: a package added to a script there is added here too.
-      # `runner n/4` is a shard of e2e's suite: its integration tests are six of the seven minutes, three files at a time
-      # (vitest.config.ts), so more machines is what shortens them. `runner
-      # unit` is e2e's unit tests alone, for a pull request that reaches
-      # nothing its integration tests read; the shards run them too, so a plan
-      # never names both. `packages` is every package no other leg names, so
-      # a new package is tested without a change here. A pull request that
-      # reaches only some of them tests those alone. The script tests run in
-      # `check`.
+      # `runner n/5` is a weighted shard of e2e's suite, and `web n/2` is a
+      # weighted shard of @e2e-dev/web's suite. `dom-conformance` runs in its
+      # own leg so Electron-only PRs skip @e2e-dev/web and web PRs do not
+      # serialize it behind @e2e-dev/web. `runner unit` is e2e's unit tests
+      # alone, for a pull request that reaches nothing its integration tests
+      # read; the shards run them too, so a plan never names both. `packages`
+      # is every package no other leg names, so a new package is tested without
+      # a change here. A pull request that reaches only some of them tests
+      # those alone. The script tests run in `check`.
       # In the merge queue a failed leg runs once more before it fails: a
       # flaky test there removes the entry from the queue and restarts every
       # entry behind it. A pull request gets no second run, so flakes still
@@ -366,8 +368,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           SUITE: ${{ matrix.suite }}
           PACKAGES: ${{ needs.changes.outputs.packages }}
-          # Fails the web leg without Firefox or WebKit rather than skipping their tests.
-          E2E_REQUIRE_E2E_BROWSERS: ${{ matrix.suite == 'web' && '1' || '' }}
+          # Fails the web shards without Firefox or WebKit rather than skipping their tests.
+          E2E_REQUIRE_E2E_BROWSERS: ${{ startsWith(matrix.suite, 'web ') && '1' || '' }}
         run: |
           turbo=(pnpm exec turbo run --log-order=stream --log-prefix=none)
           case "$SUITE" in
@@ -375,10 +377,13 @@ jobs:
               args=(test --filter=e2e -- tests/unit) ;;
             'runner '*)
               args=(test --filter=e2e -- --shard="${SUITE#runner }") ;;
-            web)
+            'web '*)
+              turbo=(xvfb-run --auto-servernum "${turbo[@]}")
+              args=(test --filter=@e2e-dev/web -- --shard="${SUITE#web }") ;;
+            dom-conformance)
               # The electron intake opens a window, which needs a display.
               turbo=(xvfb-run --auto-servernum "${turbo[@]}")
-              args=(test --filter=@e2e-dev/web --filter=@e2e-dev/dom-conformance --concurrency=1) ;;
+              args=(test --filter=@e2e-dev/dom-conformance) ;;
             'desktop and mobile')
               args=(test --filter=@e2e-dev/desktop --filter=@e2e-dev/mobile --concurrency=1) ;;
             packages)
@@ -638,7 +643,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [integration, testbed 1/2, testbed 2/2]
+        suite: [integration 1/2, integration 2/2, testbed 1/2, testbed 2/2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@9fd676a19091d4595eefd76e4bd31c97133911f1 # v4.2.0
@@ -650,17 +655,20 @@ jobs:
         with:
           agent-device-version: ${{ inputs.agent-device-version }}
       - uses: ./.github/actions/turbo-cache
-      - name: Electron unit tests
-        if: ${{ matrix.suite == 'integration' }}
-        run: pnpm exec turbo run --log-order=stream --log-prefix=none test --filter=@e2e-dev/electron
       - name: Electron integration tests
-        if: ${{ matrix.suite == 'integration' }}
-        run: pnpm exec turbo run --log-order=stream --log-prefix=none test:integration --filter=@e2e-dev/electron
+        if: ${{ startsWith(matrix.suite, 'integration ') }}
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: pnpm exec turbo run --log-order=stream --log-prefix=none test:integration --filter=@e2e-dev/electron -- --shard "${SUITE#integration }"
       - name: Electron testbed
+        id: testbed
         if: ${{ startsWith(matrix.suite, 'testbed ') }}
         env:
           SUITE: ${{ matrix.suite }}
         run: pnpm exec turbo run --log-order=stream --log-prefix=none test --filter=@e2e-dev/electron-testbed -- --shard "${SUITE#testbed }"
+      - name: Electron unit tests
+        if: ${{ !cancelled() && matrix.suite == 'testbed 2/2' && (steps.testbed.outcome == 'success' || steps.testbed.outcome == 'failure') }}
+        run: pnpm exec turbo run --log-order=stream --log-prefix=none test --filter=@e2e-dev/electron
 
   # The one check the ruleset requires from this workflow. A skipped job
   # passes (the change cannot reach it); a failed or cancelled one fails it.

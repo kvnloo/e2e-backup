@@ -139,20 +139,25 @@ jobs:
             draft_mobile=true
           elif [ "$EVENT" = workflow_dispatch ] || { [ "$DRAFT" != true ] && [ "$MOBILE" = true ]; }; then
             if [ "$PLATFORM" = all ] || [ "$PLATFORM" = ios ]; then
+              ios_1='{"name":"deterministic 1/2","suite":"deterministic","shard":"1/2","comment":"ios 1/2","artifact":"deterministic-1-of-2"}'
+              ios_2='{"name":"deterministic 2/2","suite":"deterministic","shard":"2/2","comment":"ios 2/2","artifact":"deterministic-2-of-2"}'
               if [ "$AGENTIC" = true ]; then
-                suites='["deterministic","agentic"]'
+                ios_agentic='{"name":"agentic","suite":"agentic","shard":"","comment":"ios agent","artifact":"agentic"}'
+                suites="[$ios_1,$ios_2,$ios_agentic]"
               else
-                suites='["deterministic"]'
+                suites="[$ios_1,$ios_2]"
               fi
             fi
             if [ "$PLATFORM" = all ] || [ "$PLATFORM" = android ]; then
-              android_first='{"name":"deterministic 1/2","suite":"deterministic","shard":"1/2","comment":"android 1/2","artifact":"deterministic-1-of-2"}'
-              android_second='{"name":"deterministic 2/2","suite":"deterministic","shard":"2/2","comment":"android 2/2","artifact":"deterministic-2-of-2"}'
+              android_1='{"name":"deterministic 1/4","suite":"deterministic","shard":"1/4","comment":"android 1/4","artifact":"deterministic-1-of-4"}'
+              android_2='{"name":"deterministic 2/4","suite":"deterministic","shard":"2/4","comment":"android 2/4","artifact":"deterministic-2-of-4"}'
+              android_3='{"name":"deterministic 3/4","suite":"deterministic","shard":"3/4","comment":"android 3/4","artifact":"deterministic-3-of-4"}'
+              android_4='{"name":"deterministic 4/4","suite":"deterministic","shard":"4/4","comment":"android 4/4","artifact":"deterministic-4-of-4"}'
               if [ "$AGENTIC" = true ]; then
                 android_agentic='{"name":"agentic","suite":"agentic","shard":"","comment":"android agent","artifact":"agentic"}'
-                android_suites="[$android_first,$android_second,$android_agentic]"
+                android_suites="[$android_1,$android_2,$android_3,$android_4,$android_agentic]"
               else
-                android_suites="[$android_first,$android_second]"
+                android_suites="[$android_1,$android_2,$android_3,$android_4]"
               fi
             fi
           fi
@@ -164,7 +169,7 @@ jobs:
   # deterministic suite and the agentic one take about as long as each other,
   # so the gate's wall time is one of them, not their sum.
   ios:
-    name: ios ${{ matrix.suite }}
+    name: ios ${{ matrix.name }}
     needs: changes
     if: ${{ needs.changes.outputs.suites != '[]' }}
     runs-on: blacksmith-6vcpu-macos-26
@@ -177,7 +182,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(needs.changes.outputs.suites) }}
+        include: ${{ fromJSON(needs.changes.outputs.suites) }}
     defaults:
       run:
         working-directory: apps/mobile-benchmark
@@ -193,7 +198,7 @@ jobs:
           agent-device-version: ${{ inputs.agent-device-version }}
       - uses: ./.github/actions/turbo-cache
       - name: Build
-        run: pnpm run build
+        run: pnpm exec turbo run build --filter=@e2e-dev/mobile-benchmark^...
         working-directory: .
       - name: Toolchain
         run: |
@@ -263,9 +268,10 @@ jobs:
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
           GITHUB_TOKEN: ${{ inputs.agent-device-version == '' && github.token || '' }}
           E2E_MOBILE_BENCHMARK_IOS_APP: ${{ steps.app.outputs.app-path }}
-          E2E_MOBILE_BENCHMARK_COMMENT: ios${{ matrix.suite == 'agentic' && ' agent' || '' }}
+          E2E_MOBILE_BENCHMARK_COMMENT: ${{ matrix.comment }}
           E2E_RUN: node node_modules/e2e/dist/cli/bin.js run --target ios-simulator ${{ matrix.suite == 'agentic' && '--config e2e.agent.config.ts --output .e2e/agent' || '' }}
-        run: $E2E_RUN || $E2E_RUN --last-failed
+          E2E_SHARD: ${{ matrix.shard != '' && format('--shard {0}', matrix.shard) || '' }}
+        run: $E2E_RUN $E2E_SHARD || $E2E_RUN --last-failed
       # The artifact upload below fails whenever the repository's quota is
       # full, so the failure evidence goes into the log as well.
       - name: Failure screens
@@ -285,7 +291,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mobile-benchmark-ios-${{ matrix.suite }}-report
+          name: mobile-benchmark-ios-${{ matrix.artifact }}-report
           path: &report-paths |
             apps/mobile-benchmark/.e2e/report.json
             apps/mobile-benchmark/.e2e/agent/report.json
@@ -297,7 +303,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mobile-benchmark-ios-${{ matrix.suite }}
+          name: mobile-benchmark-ios-${{ matrix.artifact }}
           path: &artifact-paths |
             apps/mobile-benchmark/.e2e/results
             apps/mobile-benchmark/.e2e/agent/results
@@ -343,7 +349,7 @@ jobs:
           agent-device-version: ${{ inputs.agent-device-version }}
       - uses: ./.github/actions/turbo-cache
       - name: Build
-        run: pnpm run build
+        run: pnpm exec turbo run build --filter=@e2e-dev/mobile-benchmark^...
       - name: Expo app
         id: app
         uses: ./.github/actions/expo-app

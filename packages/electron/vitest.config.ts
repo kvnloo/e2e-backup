@@ -1,10 +1,12 @@
 import { defineConfig } from 'vitest/config';
+import { WeightedShardSequencer } from './tests/weighted-shard-sequencer.ts';
 
 export default defineConfig({
   test: {
     testTimeout: 30_000,
     hookTimeout: 30_000,
     pool: 'forks',
+    sequence: { sequencer: WeightedShardSequencer },
     projects: [
       {
         test: {
