@@ -19,6 +19,20 @@ const foreign = defineEngine({
 });
 
 describe('agent tool pack', () => {
+  it('refuses tool-pack dispatch on HarmonyOS before reaching the device', async () => {
+    const h = harness({ platform: 'harmonyos', device: 'HDC-A' });
+    h.fake.respond('devices.list', () => [{ id: 'HDC-A', name: 'Phone', platform: 'harmonyos', kind: 'device', target: 'mobile', booted: true }]);
+    await h.start();
+    await h.open();
+    const before = h.fake.calls.length;
+    for (const create of [mobileTools, tvTools, foldTools]) {
+      for (const defined of Object.values(create(h.engine))) {
+        await expect(defined.tool.execute!({}, { toolCallId: 'test', messages: [], context: undefined })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+      }
+    }
+    expect(h.fake.calls.length).toBe(before);
+  });
+
   it('scopes every tool to the platforms of its engines and rejects a foreign handle', () => {
     const ios = harness({ platform: 'ios' }).engine;
     const android = harness({ platform: 'android' }).engine;

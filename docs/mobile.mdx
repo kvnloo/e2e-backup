@@ -1,9 +1,9 @@
 ---
 title: Mobile
-description: "Test iOS and Android apps on simulators, emulators, and connected phones with @e2e-dev/mobile, using the same agent, screen, and expect APIs as web tests."
+description: "Test iOS, Android, and HarmonyOS apps on simulators, emulators, and connected phones with @e2e-dev/mobile, using the same agent, screen, and expect APIs as web tests."
 "og:image": "https://e2e.com/docs/images/og/mobile.png?v=0a8bfea0a3"
 "twitter:image": "https://e2e.com/docs/images/og/mobile.png?v=0a8bfea0a3"
-keywords: [iOS, Android, iPhone, iPad, simulator, emulator]
+keywords: [iOS, Android, HarmonyOS, ArkUI, iPhone, iPad, simulator, emulator]
 ---
 
 import { Video } from './snippets/video.jsx';
@@ -65,7 +65,7 @@ Android:
 }
 ```
 
-`mobile()` needs `app.bundleId`, `app.appPath`, or both. The engine installs
+On iOS and Android, `mobile()` needs `app.bundleId`, `app.appPath`, or both. The engine installs
 nothing on its own. Call `app.install()` once per device, in a
 fixture with [`auto: true`](/fixtures#run-a-fixture-for-every-test) that
 remembers the devices it installed on (`context.metadata.deviceId`).
@@ -76,7 +76,7 @@ To run the suite in CI, see [Mobile jobs](/ci#mobile-jobs).
 
 ### Launch arguments and permissions
 
-`app.launchArguments` and `app.permissions` apply to every fresh launch.
+On iOS and Android, `app.launchArguments` and `app.permissions` apply to every fresh launch.
 
 ```ts
 engine: mobile({
@@ -691,6 +691,70 @@ with agent-device's message.
 - `--video` on an iPhone is built from screenshots at about 15 frames a
   second, and drops frames.
 </Accordion>
+
+### Local HarmonyOS phone
+
+Connect an unlocked physical phone and confirm its serial with `hdc list targets`.
+Install the [HarmonyOS driver plugin](https://agent-device.dev/docs/installation#harmonyos-prerequisites)
+using the CLI version pinned by `@e2e-dev/mobile` (0.22.10):
+
+<CodeGroup>
+```sh npm
+npx agent-device@0.22.10 plugins add @agent-device/harmonyos@0.22.10
+```
+
+```sh pnpm
+pnpm dlx agent-device@0.22.10 plugins add @agent-device/harmonyos@0.22.10
+```
+
+```sh bun
+bunx agent-device@0.22.10 plugins add @agent-device/harmonyos@0.22.10
+```
+</CodeGroup>
+
+If a local daemon was already running,
+finish its active sessions before restarting it so it loads the plugin.
+Sign and install the ArkUI app on the phone.
+Configure the app's bundle name:
+
+```ts title="e2e.config.ts"
+import { mobile } from '@e2e-dev/mobile';
+import type { E2EConfig } from 'e2e';
+
+export default {
+  targets: [{
+    name: 'harmony-phone',
+    engine: mobile({
+      platform: 'harmonyos',
+      app: { bundleId: 'com.example.e2ecounter' },
+    }),
+  }],
+} satisfies E2EConfig;
+```
+
+With several phones connected, set `device` to the HDC serial or pass
+`--device <serial>` to the run. Each target uses one worker. This example uses the ArkUI
+component IDs `counterValue` and `incrementButton` so the same test can run
+with translated labels.
+
+```ts
+import { test } from '@e2e-dev/mobile';
+import { expect } from 'e2e';
+
+test('increments the ArkUI counter', async ({ app, screen }) => {
+  await app.open();
+  const counter = screen.getByTestId('counterValue');
+  await expect(counter).toHaveText(/\b0$/);
+  await screen.getByTestId('incrementButton').tap();
+  await expect(counter).toHaveText(/\b1$/);
+  await screen.screenshot('counter-after-tap');
+});
+```
+
+The local target supports taps, `app.open({ restart: true })` and screenshots
+on physical phones. Keep `snapshot` at its default, `'full'`, so screenshots
+can mask every input. See the [mobile reference](/reference/mobile#snapshot)
+for unsupported operations and capture limits.
 
 ## Hosted devices
 

@@ -68,7 +68,13 @@ function pack(engines: readonly Engine[]): { active: () => AgentDeviceSurface; a
   const runtimes = engines.map(requireRuntime);
   const platforms = [...new Set(runtimes.map((runtime) => runtime.options.platform))];
   return {
-    active: () => runningSurface(runtimes),
+    active: () => {
+      const surface = runningSurface(runtimes);
+      if (surface.options.platform === 'harmonyos') {
+        throw new EngineError('UNSUPPORTED_CAPABILITY', 'device tool packs are unavailable on the local HarmonyOS target', { retryable: false });
+      }
+      return surface;
+    },
     annotate: (mutates) => ({ mutates, platforms }),
   };
 }

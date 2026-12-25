@@ -5,13 +5,14 @@ import type { MobileExtension } from './engine.ts';
 import { appLabel, navigationLink, screenLink } from './links.ts';
 import type { MobileNavigateOptions } from './fixtures.ts';
 import { navigateOptions, openOptions } from './launch-options.ts';
+import type { MobilePlatform } from './options.ts';
 import type { AgentDeviceSurface, InstallAppOptions } from './surface.ts';
-import type { InputBudget } from './support.ts';
+import { unsupported, type InputBudget } from './support.ts';
 
 /** One open handle on a mobile target: an app on one device, as `runtime.launch()` returns it. */
-export type MobileHandle = EngineSessionHandle<MobileExtension>;
+export type MobileHandle<Platform extends string = MobilePlatform> = EngineSessionHandle<MobileExtension<Platform>>;
 
-const surfaces = new WeakMap<MobileHandle, RevocableHandle<AgentDeviceSurface>>();
+const surfaces = new WeakMap<object, RevocableHandle<AgentDeviceSurface>>();
 
 export function surfaceOf(handle: MobileHandle): AgentDeviceSurface | undefined {
   return surfaces.get(handle)?.current;
@@ -33,38 +34,44 @@ async function operate<T>(
   }
 }
 
+export function sessionHandle<Platform extends MobilePlatform>(held: RevocableHandle<AgentDeviceSurface<Platform>>): MobileHandle<Platform>;
 export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): MobileHandle {
+  const harmony = held.value.options.platform === 'harmonyos';
   const handle: MobileHandle = {
     observe: (options, call) => operate(held, 'observe', call, (surface, budget) => surface.observe(call, options, budget)),
     locate: (expression, call) => operate(held, 'locate', call, (surface, budget) => surface.locate(expression, call, budget)),
     measureViewportIntersection: (ref, call) => operate(held, 'viewport intersection', call, (surface, budget) => surface.viewportIntersection(ref, call, budget)),
     perform: (ref, action, call) => operate(held, action.kind, call, (surface, budget) => surface.perform(ref, action, call, budget)),
-    actions: { kinds: DEVICE_ACTIONS },
+    actions: { kinds: harmony ? ['tap'] : DEVICE_ACTIONS },
     performAt: (point, action, call) => operate(held, action.kind, call, (surface, budget) => surface.performAt(point, action, call, budget)),
-    pointerActions: { kinds: DEVICE_POINTER_ACTIONS },
+    pointerActions: { kinds: harmony ? ['tap'] : DEVICE_POINTER_ACTIONS },
     info: async () => held.value.info(),
-    navigate: async ({ url, options }, call) => {
-      const checked = navigateOptions(options as MobileNavigateOptions | undefined);
-      if (call.origin === 'agent') {
-        await operate(held, 'open link', call, (surface, budget) => surface.navigate(navigationLink(url, surface.linkBase), checked.app, call.signal, budget));
-        return;
-      }
-      await operate(held, 'screen.navigate', call, (surface, budget) => surface.navigate(screenLink(url, surface.linkBase), checked.app, call.signal, budget));
-    },
-    back: (call) => operate(held, 'back', call, (surface, budget) => surface.back(call, budget)),
+    ...(harmony ? {} : {
+      navigate: async ({ url, options }, call) => {
+        const checked = navigateOptions(options as MobileNavigateOptions | undefined);
+        if (call.origin === 'agent') {
+          await operate(held, 'open link', call, (surface, budget) => surface.navigate(navigationLink(url, surface.linkBase), checked.app, call.signal, budget));
+          return;
+        }
+        await operate(held, 'screen.navigate', call, (surface, budget) => surface.navigate(screenLink(url, surface.linkBase), checked.app, call.signal, budget));
+      },
+      back: (call) => operate(held, 'back', call, (surface, budget) => surface.back(call, budget)),
+      reset: (call) => operate(held, 'reset', call, (surface) => surface.reset(call), true),
+      keyboard: {
+        type: ({ text, replace }, call) => operate(held, 'type', call, (surface, budget) => surface.typeText(text, { replace: replace === true }, call, budget)),
+        press: ({ key, modifiers }, call) =>
+          operate(held, 'press', call, (surface, budget) => surface.pressFocusedKey(modifiers === undefined || modifiers.length === 0 ? key : `${modifiers.join('+')}+${key}`, call, budget)),
+        dismiss: (call) => operate(held, 'keyboard dismiss', call, (surface, budget) => surface.dismissKeyboard(call.signal, budget)),
+      },
+    }),
     openApp: (options, call) => operate(held, 'app.open', call, (surface, budget) => surface.openRequestedApp(openOptions(options), call.signal, budget), true),
-    reset: (call) => operate(held, 'reset', call, (surface) => surface.reset(call), true),
     closeApp: (call) => operate(held, 'close', call, (surface) => surface.closeApp(call.signal), true),
-    keyboard: {
-      type: ({ text, replace }, call) => operate(held, 'type', call, (surface, budget) => surface.typeText(text, { replace: replace === true }, call, budget)),
-      press: ({ key, modifiers }, call) =>
-        operate(held, 'press', call, (surface, budget) => surface.pressFocusedKey(modifiers === undefined || modifiers.length === 0 ? key : `${modifiers.join('+')}+${key}`, call, budget)),
-      dismiss: (call) => operate(held, 'keyboard dismiss', call, (surface, budget) => surface.dismissKeyboard(call.signal, budget)),
-    },
     artifacts: {
       screenshot: (options, call) => operate(held, 'screenshot', call, (surface, budget) => surface.screenshot(options, call, budget)),
-      startVideo: (call) => operate(held, 'start video', call, (surface) => surface.startVideo(call)),
-      stopVideo: (call) => operate(held, 'stop video', call, (surface) => surface.stopVideo(call)),
+      ...(harmony ? {} : {
+        startVideo: (call) => operate(held, 'start video', call, (surface) => surface.startVideo(call)),
+        stopVideo: (call) => operate(held, 'stop video', call, (surface) => surface.stopVideo(call)),
+      }),
     },
     ...(held.value.supportsStorage
       ? {
@@ -93,7 +100,14 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
           locator: (selector: string) => customLocator(own, { kind: 'custom', type: 'selector', value: selector }),
         }),
         keyboard: (core, screenStep) => {
-          if (core.dismiss === undefined) throw new Error('Mobile handles require keyboard.dismiss');
+          if (core.dismiss === undefined) {
+            if (!harmony) throw new Error('Mobile handles require keyboard.dismiss');
+            return {
+              ...core,
+              dismiss: async () => { throw unsupported('screen.keyboard.dismiss is unavailable on HarmonyOS'); },
+              isShown: async () => { throw unsupported('screen.keyboard.isShown is unavailable on HarmonyOS'); },
+            };
+          }
           return {
             ...core,
             // oxlint-disable-next-line typescript/unbound-method -- core's own dismiss, passed through unchanged like the spread passes type and press

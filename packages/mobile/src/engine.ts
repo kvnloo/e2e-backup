@@ -16,7 +16,7 @@ import { surfaceSettings } from './surface.ts';
 import { startWorker, type MobileRuntime } from './worker.ts';
 
 /** What a mobile handle's `extend` returns, as the `mobile()` engine's type carries it. */
-export type MobileExtension = EngineExtensionOf<MobileContext>;
+export type MobileExtension<Platform extends string = MobilePlatform> = EngineExtensionOf<MobileContext<Platform extends MobilePlatform ? Platform : MobilePlatform>>;
 
 /** Select one local device by name, simulator UDID or Android serial for this launch. */
 export interface MobileLaunchOptions {
@@ -28,13 +28,13 @@ export interface MobileLaunchOptions {
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface MobileEngine<Platform extends string = string> extends Engine<MobileResource, Platform, MobileExtension, MobileLaunchOptions> {}
+export type MobileEngine<Platform extends string = string> = Engine<MobileResource, Platform, MobileExtension<Platform>, MobileLaunchOptions>;
 
 const runtimes = new WeakMap<Engine, MobileRuntime>();
 
 export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRuntime<Platform>): MobileEngine<Platform> {
   const { app, options: { platform } } = runtime;
-  const engine = defineEngine<MobileResource, Platform, MobileExtension, MobileLaunchOptions>({
+  const engine = defineEngine<MobileResource, Platform, MobileExtension<Platform>, MobileLaunchOptions>({
     name: 'mobile',
     version: ownVersion(),
     replayProfile: () => undefined,
@@ -96,11 +96,11 @@ export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRunt
 /** Creates one agent-device engine: one device per worker; a test launches the pinned app with `app.open()`. */
 export function mobile<Platform extends MobilePlatform>(options: MobileOptions<Platform>): MobileEngine<Platform> {
   const platform: unknown = (options as Partial<MobileOptions> | undefined)?.platform;
-  if (platform !== 'ios' && platform !== 'android') {
-    throw new ConfigurationError('INVALID_CONFIG', `mobile() needs platform: 'ios' or 'android', got ${JSON.stringify(platform) ?? 'no platform'}`);
+  if (platform !== 'ios' && platform !== 'android' && platform !== 'harmonyos') {
+    throw new ConfigurationError('INVALID_CONFIG', `mobile() needs platform: 'ios', 'android', or 'harmonyos', got ${JSON.stringify(platform) ?? 'no platform'}`);
   }
   const factory: ClientFactory = (session, connection) => {
-    const local = connection?.client?.stateDir !== undefined && connection.daemon === undefined;
+    const local = platform === 'harmonyos' || (connection?.client?.stateDir !== undefined && connection.daemon === undefined);
     return createAgentDeviceClient(
       obj({
         ...connection?.client,
@@ -112,11 +112,11 @@ export function mobile<Platform extends MobilePlatform>(options: MobileOptions<P
       local ? { host: localHost() } : {},
     );
   };
-  return buildEngine(mobileRuntime(options, factory, ensureLocalDaemon));
+  return buildEngine(mobileRuntime(options, factory, () => ensureLocalDaemon(platform)));
 }
 
-async function ensureLocalDaemon(): Promise<void> {
-  if (ambientDaemonIsLocal()) await ensureDaemon();
+async function ensureLocalDaemon(platform: MobilePlatform): Promise<void> {
+  if (platform === 'harmonyos' || ambientDaemonIsLocal()) await ensureDaemon();
 }
 
 export function mobileRuntime<Platform extends MobilePlatform>(
