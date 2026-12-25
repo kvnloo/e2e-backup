@@ -535,7 +535,9 @@ jobs:
       - name: Check the addon needs no newer glibc than Node
         working-directory: packages/mobile-experimental
         run: |
+          set -o pipefail
           newest="$(grep -aoE 'GLIBC_2\.[0-9]+' mobile-experimental.linux-x64-gnu.node | sort -uV | tail -n 1)"
+          [ -n "$newest" ] || { echo "::error::the addon names no glibc version"; exit 1; }
           printf '%s\n' "$newest" GLIBC_2.28 | sort -VC || { echo "::error::the addon needs $newest"; exit 1; }
       - name: Load the mobile addon through the engine
         working-directory: packages/mobile-experimental

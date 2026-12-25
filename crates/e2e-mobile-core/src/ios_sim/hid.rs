@@ -41,15 +41,34 @@ unsafe extern "C" {
 
 const GONE: &str = "the simulator's input port is gone; did it shut down?";
 
-/// Sends a Mach message whose header is filled in, and gives a stuck simulator a second to take it.
-pub fn send_mach<T>(message: &mut T, size: u32) -> Outcome<()> {
+/// What `mach_msg` answers when nobody took the message in time.
+pub const SEND_TIMED_OUT: i32 = 0x1000_0004;
+
+/// Sends a Mach message whose header is filled in, and answers with the kernel's code. A message that nobody took in `limit`
+/// comes back with rights of its own to the ports it names, which are given up here.
+pub fn offer_mach<T>(message: &mut T, size: u32, limit: Duration) -> i32 {
     const SEND: i32 = 1;
     const SEND_TIMEOUT: i32 = 0x10;
-    debug_assert!(size as usize <= size_of::<T>());
-    match unsafe { mach_msg(std::ptr::from_mut(message).cast(), SEND | SEND_TIMEOUT, size, 0, 0, 1000, 0) } {
+    const HEADER_WORDS: usize = 6;
+    debug_assert!(size as usize <= size_of::<T>() && size_of::<T>() >= HEADER_WORDS * 4);
+    let message = std::ptr::from_mut(message);
+    let code = unsafe { mach_msg(message.cast(), SEND | SEND_TIMEOUT, size, 0, 0, limit.as_millis() as u32, 0) };
+    if code == SEND_TIMED_OUT {
+        // SAFETY: the message holds a whole header, whose third and fourth word name the destination and the port to answer on.
+        let [_, _, remote, local, ..] = unsafe { message.cast::<[u32; HEADER_WORDS]>().read_unaligned() };
+        for name in [remote, local].into_iter().filter(|name| *name != 0) {
+            unsafe { mach_port_deallocate(mach_task_self_, name) };
+        }
+    }
+    code
+}
+
+/// Sends a Mach message whose header is filled in, and gives a stuck simulator a second to take it.
+pub fn send_mach<T>(message: &mut T, size: u32) -> Outcome<()> {
+    match offer_mach(message, size, Duration::from_secs(1)) {
         0 => Ok(()),
         0x1000_0003 => Err(DriverFailure::engine(GONE)),
-        0x1000_0004 => Err(DriverFailure::engine("the simulator does not read its input").with_hint("restart the simulator")),
+        SEND_TIMED_OUT => Err(DriverFailure::engine("the simulator does not read its input").with_hint("restart the simulator")),
         code => Err(DriverFailure::engine(format!("sending input failed with {code:#x}"))),
     }
 }

@@ -338,6 +338,10 @@ impl MobileSession for AndroidSession {
         let started = Instant::now();
         let tree = self.agent.tree(params.max_depth, params.max_children, call)?;
         self.measure(tree.display);
+        // An empty snapshot would say that nothing is on the screen.
+        if let Some(why) = tree::unanswered(&tree) {
+            return Err(DriverFailure::engine(format!("{}: {why}", call.label())).retryable());
+        }
         let capture_ms = started.elapsed().as_secs_f64() * 1000.0;
         let mut snapshot = tree::snapshot(&tree, &self.geometry, params, &self.app_names, capture_ms);
         if let Some(app) = snapshot.app_bundle_id.clone() {

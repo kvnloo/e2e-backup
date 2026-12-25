@@ -39,6 +39,8 @@ final class Input {
   private Object manager;
   private Method inject;
   private boolean direct = true;
+  /** The one field a secret may go into: the one the last secret fill gave the focus. */
+  private AccessibilityNodeInfo handed;
 
   Input(UiAutomation ui, Screen screen, Nodes nodes) {
     this.ui = ui;
@@ -155,12 +157,16 @@ final class Input {
     }
   }
 
-  void type(String text) throws Exception {
+  /** A secret's keys each wait for the one before, since any of them can make the app move the focus on. */
+  void type(boolean sensitive, String text) throws Exception {
     KeyEvent[] events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray());
     if (events == null) throw new Refusal(Refusal.UNSPELLABLE, "the text has characters that no key types");
     afterEdit();
+    int down = 0;
     for (int i = 0; i < events.length; i++) {
-      sendKey(KeyEvent.changeTimeRepeat(events[i], SystemClock.uptimeMillis(), 0), i == events.length - 1 ? WAIT_FOR_FINISH : ASYNC);
+      if (sensitive && down == 0) requireHanded(field());
+      down += events[i].getAction() == KeyEvent.ACTION_DOWN ? 1 : -1;
+      sendKey(KeyEvent.changeTimeRepeat(events[i], SystemClock.uptimeMillis(), 0), sensitive || i == events.length - 1 ? WAIT_FOR_FINISH : ASYNC);
     }
   }
 
@@ -208,17 +214,27 @@ final class Input {
     if (left > 0) SystemClock.sleep(left);
   }
 
-  /** Taps the point unless the field there has the focus already, and returns once a field has it. */
-  void focus(float x, float y, int timeout) throws Exception {
+  /**
+   * Taps the point unless the field there has the focus already, and returns once a field has it. For a secret that is the
+   * field at the point and no other, and it is remembered.
+   */
+  void focus(float x, float y, int timeout, boolean sensitive) throws Exception {
+    handed = null;
     AccessibilityNodeInfo before = field();
-    if (before != null && covers(before, x, y)) return;
+    if (before != null && covers(before, x, y)) {
+      if (sensitive) handed = before;
+      return;
+    }
     AccessibilityNodeInfo wanted = null;
     for (AccessibilityNodeInfo field : nodes.fields()) if (field.isVisibleToUser() && covers(field, x, y)) wanted = field;
     touch(x, y, 1, 0, 0);
     long deadline = SystemClock.uptimeMillis() + timeout;
     while (true) {
       AccessibilityNodeInfo now = field();
-      if (now != null && (covers(now, x, y) || now.equals(wanted) || !now.equals(before) && !isThere(wanted))) return;
+      if (now != null && (covers(now, x, y) || now.equals(wanted) || !sensitive && !now.equals(before) && !isThere(wanted))) {
+        if (sensitive) handed = now;
+        return;
+      }
       if (SystemClock.uptimeMillis() >= deadline) throw new Refusal(Refusal.NO_FIELD, "a tap there gave no text field the focus");
       SystemClock.sleep(MOVE_MS);
     }
@@ -232,14 +248,20 @@ final class Input {
     return field != null && field.refresh() && field.isVisibleToUser();
   }
 
+  /** Refuses a secret unless the field that has the focus is the one it was handed for. */
+  private void requireHanded(AccessibilityNodeInfo field) throws Refusal {
+    if (handed == null || !handed.equals(field)) throw new Refusal(Refusal.NO_FIELD, "the focus is not in the field this secret is for");
+  }
+
   /** A field that can be set still refuses while its screen is only coming in, so it is asked again for a moment. */
-  void setText(String text) throws Exception {
+  void setText(boolean sensitive, String text) throws Exception {
     Bundle arguments = new Bundle();
     arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
     long deadline = SystemClock.uptimeMillis() + REFUSES_MS;
     while (true) {
       AccessibilityNodeInfo field = field();
       if (field == null) throw new Refusal(Refusal.NO_FIELD, "no text field has the focus");
+      if (sensitive) requireHanded(field);
       boolean taken = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments);
       editedAt = SystemClock.uptimeMillis();
       screen.stirred();

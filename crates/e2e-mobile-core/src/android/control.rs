@@ -625,7 +625,8 @@ impl AndroidSession {
             clear = if is_clear { clear + 1 } else { 0 };
             Ok((clear == looks).then_some(()))
         });
-        opened.map(drop).map_err(DriverFailure::delivered)
+        let locked = || DriverFailure::engine(format!("{}: the emulator reached {state}, but its screen is still locked", call.label()));
+        opened.and_then(|opened| opened.ok_or_else(locked)).map_err(DriverFailure::delivered)
     }
 
     // Lock

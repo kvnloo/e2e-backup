@@ -4,12 +4,12 @@ use super::adb::{Server, quiet, sdk_tool};
 use super::console::{Console, port_of};
 use super::describe;
 use crate::call::Call;
+use crate::driver::claims;
 use crate::types::*;
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus};
-use std::sync::{Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -20,9 +20,6 @@ const POLL: Duration = Duration::from_millis(250);
 
 /// How long to wait for word from the ADB server before looking whether the emulator itself still runs.
 const LOOK: Duration = Duration::from_secs(1);
-
-/// The ports of the boots that are under way. An emulator takes its own only a while after it started.
-static BOOTING: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Avd {
@@ -82,25 +79,29 @@ fn avds_in(home: &Path) -> Vec<Avd> {
 /// again only when the boot fails.
 pub fn boot(server: &Server, avd: &str, call: &Call) -> Outcome<DeviceInfo> {
     let taken: Vec<u16> = server.devices(call)?.iter().filter_map(|device| port_of(&device.serial)).collect();
-    let port = reserve_port(&taken).ok_or_else(|| {
+    let (port, _hold) = reserve_port(&claims(), &taken)?.ok_or_else(|| {
         DriverFailure::engine(format!("{}: every emulator port of this machine is taken", call.label())).with_hint("shut an emulator down first")
     })?;
-    let booted = boot_on(server, avd, port, &[], call);
-    release_port(port);
-    booted
+    boot_on(server, avd, port, &[], call)
 }
 
-/// A free port that no other boot of this process gets until it is released.
-fn reserve_port(taken: &[u16]) -> Option<u16> {
+/// A free port that no other boot on this machine gets while its lock is held. An emulator takes its port only a while
+/// after it started.
+fn reserve_port(claims: &Path, taken: &[u16]) -> Outcome<Option<(u16, File)>> {
     let is_free = |port: u16| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok();
-    let mut booting = BOOTING.lock().unwrap_or_else(PoisonError::into_inner);
-    let port = PORTS.step_by(2).find(|port| !booting.contains(port) && !taken.contains(port) && is_free(*port) && is_free(port + 1))?;
-    booting.push(port);
-    Some(port)
-}
-
-fn release_port(port: u16) {
-    BOOTING.lock().unwrap_or_else(PoisonError::into_inner).retain(|booting| *booting != port);
+    std::fs::create_dir_all(claims).map_err(|error| DriverFailure::engine(format!("could not create {}: {error}", claims.display())))?;
+    for port in PORTS.step_by(2).filter(|port| !taken.contains(port)) {
+        let path = claims.join(format!("emulator-port-{port}.lock"));
+        let failed = |error: std::io::Error| DriverFailure::engine(format!("could not claim the emulator port {port}: {}: {error}", path.display()));
+        let file = File::options().create(true).truncate(false).write(true).open(&path).map_err(failed)?;
+        match file.try_lock() {
+            // Looked at under the lock: a boot that ended since holds the port by now.
+            Ok(()) if is_free(port) && is_free(port + 1) => return Ok(Some((port, file))),
+            Ok(()) | Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(error)) => return Err(failed(error)),
+        }
+    }
+    Ok(None)
 }
 
 fn boot_on(server: &Server, avd: &str, port: u16, options: &[&str], call: &Call) -> Outcome<DeviceInfo> {
@@ -150,8 +151,9 @@ fn ended(child: &mut Child) -> Option<ExitStatus> {
 }
 
 fn end(child: &mut Child, avd: &str, port: u16, call: &Call) {
-    // On Windows ending the child leaves the emulator, which its console ends. The port may be another emulator's by now.
-    if cfg!(windows) && ended(child).is_none() {
+    // On Windows ending the child leaves the emulator, which its console ends. Once the child is gone, nothing tells
+    // whether the emulator on the port is the one it started.
+    if cfg!(windows) && matches!(child.try_wait(), Ok(None)) {
         let ending = call.cleanup(Duration::from_secs(2));
         let _ = Console::open(port, &ending).and_then(|mut console| if console.avd(&ending)? == avd { console.kill(&ending) } else { Ok(()) });
     }

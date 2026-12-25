@@ -6,9 +6,14 @@ use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(5);
+
+/// How long what a tool started may keep its output open after the tool itself ended.
+const DRAINS: Duration = Duration::from_secs(1);
 
 pub struct Output {
     pub ok: bool,
@@ -50,8 +55,19 @@ pub fn run(command: &mut Command, call: &Call) -> Outcome<Output> {
             return Err(stopped);
         }
     };
-    let read = |thread: std::thread::JoinHandle<Vec<u8>>| thread.join().unwrap_or_default();
-    Ok(Output { ok: status.success(), stdout: read(stdout), stderr: String::from_utf8_lossy(&read(stderr)).into_owned() })
+    // What the tool started can hold its output open for good.
+    let held = || !(stdout.thread.is_finished() && stderr.thread.is_finished());
+    let over = Instant::now() + DRAINS;
+    while held() && Instant::now() < over {
+        if let Err(stopped) = call.wait(POLL) {
+            end_group(child.id());
+            return Err(stopped);
+        }
+    }
+    if held() {
+        end_group(child.id());
+    }
+    Ok(Output { ok: status.success(), stdout: stdout.take(), stderr: String::from_utf8_lossy(&stderr.take()).into_owned() })
 }
 
 /// `run` for a command that changes the device: once it started, it may have done so.
@@ -66,14 +82,28 @@ pub fn reinstall<T>(remove: impl FnOnce() -> Outcome<bool>, install: impl FnOnce
     install().map_err(|failure| if removed { failure.delivered() } else { failure })
 }
 
-fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut read = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut read);
+/// What a pipe has said so far. Its thread is never joined: a process that left the group can hold the pipe for good.
+struct Drain {
+    read: Arc<Mutex<Vec<u8>>>,
+    thread: JoinHandle<()>,
+}
+
+impl Drain {
+    fn take(&self) -> Vec<u8> {
+        std::mem::take(&mut self.read.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+fn drain(pipe: Option<impl Read + Send + 'static>) -> Drain {
+    let read = Arc::new(Mutex::new(Vec::new()));
+    let kept = read.clone();
+    let thread = std::thread::spawn(move || {
+        let (mut pipe, mut chunk) = (pipe, [0; 8192]);
+        while let Some(Ok(length @ 1..)) = pipe.as_mut().map(|pipe| pipe.read(&mut chunk)) {
+            kept.lock().unwrap_or_else(PoisonError::into_inner).extend_from_slice(&chunk[..length]);
         }
-        read
-    })
+    });
+    Drain { read, thread }
 }
 
 /// Ends a child that leads its own process group, and that group.
@@ -143,5 +173,20 @@ mod tests {
         assert_eq!((failure.code, failure.delivered), (DriverErrorCode::Timeout, true));
         std::thread::sleep(Duration::from_millis(1200));
         assert!(!marker.exists());
+    }
+
+    #[test]
+    fn a_tool_that_ended_is_not_waited_for_while_its_child_holds_the_output() {
+        let started = Instant::now();
+        let call = Call::new("openApp", Duration::from_secs(20), CancelToken::default());
+        // The second one also leaves the tool's process group, so ending that does not reach it.
+        for child in ["sleep 30 &", "perl -MPOSIX -e 'POSIX::setsid(); sleep 30' &"] {
+            let output = run(Command::new("/bin/sh").args(["-c", &format!("echo done; {child}")]), &call).unwrap();
+            assert_eq!((output.ok, output.text().as_str()), (true, "done"));
+        }
+        let short = Call::new("openApp", Duration::from_millis(200), CancelToken::default());
+        let failure = run(Command::new("/bin/sh").args(["-c", "sleep 30 &"]), &short).err().expect("it ran out of time");
+        assert_eq!(failure.code, DriverErrorCode::Timeout);
+        assert!(started.elapsed() < Duration::from_secs(15));
     }
 }

@@ -1,7 +1,9 @@
 //! One open simulator: every operation of the driver, made of the parts beside this file.
 
 use super::ax::{Accessibility, App};
-use super::device::{Build, Device, Family, LinkPrompt, LocaleSetting, Simulators, bundle_info, bundle_of_process, is_running, privacy_services, process_name};
+use super::device::{
+    Build, Device, Family, LinkPrompt, LocaleSetting, Simulators, bundle_info, bundle_of_process, ends_within, is_running, privacy_services, process_name,
+};
 use super::field::{Focused, Keyboard, POLL, Target, Touch, check_typeable, focused, needs_paste, needs_shift};
 use super::hid::{self, Ending, Hid};
 use super::pasteboard::Pasteboard;
@@ -70,6 +72,9 @@ const FIRST_ANSWER: Duration = Duration::from_secs(8);
 /// How long after a hardware keyboard left iOS brings the software one back for a field with the focus, also when it was
 /// dismissed or called back before that. A key that dismisses it just then does nothing.
 const RESTORES_KEYBOARD: Duration = Duration::from_millis(1500);
+
+/// How long after a change of its permission iOS may take to end an app. It takes about 120 ms, and for some it never does.
+const PERMISSION_END: Duration = Duration::from_millis(500);
 
 const DEFAULT_QUALITY: u8 = 80;
 
@@ -955,11 +960,22 @@ impl State {
 
     // Settings.
 
-    /// A permission can be several of the simulator's.
+    /// A permission can be several of the simulator's. iOS ends an app that runs while one changes, a moment later, so this
+    /// waits for that: an app opened before it would be ended too.
     fn set_permission(&mut self, params: &PermissionParams, call: &Call) -> Outcome<()> {
         let PermissionParams { bundle_id, permission, state } = params;
         self.device.app(bundle_id)?;
-        privacy_services(*permission)?.iter().try_for_each(|service| change(&self.touched, call, || self.device.set_privacy(service, bundle_id, *state)))
+        let services = privacy_services(*permission)?;
+        let opened = self.app.as_ref().filter(|(pid, info)| info.bundle_id == *bundle_id && is_running(*pid)).map(|(pid, _)| *pid);
+        let running = match opened {
+            None => self.device.app_pid(bundle_id, call)?,
+            opened => opened,
+        };
+        services.iter().try_for_each(|service| change(&self.touched, call, || self.device.set_privacy(service, bundle_id, *state)))?;
+        if let Some(pid) = running {
+            ends_within(pid, PERMISSION_END, call)?;
+        }
+        Ok(())
     }
 
     fn set_locale(&mut self, locale: Option<&str>, call: &Call) -> Outcome<LocaleChange> {

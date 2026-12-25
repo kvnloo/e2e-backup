@@ -383,8 +383,18 @@ impl Device {
 
     /// The process of one of the simulator's services, by its label.
     pub fn service_pid(&self, label: &str, call: &Call) -> Outcome<Option<i32>> {
+        self.job_pid(|job| job == label, call)
+    }
+
+    /// The process of an app, whether or not it is in front.
+    pub fn app_pid(&self, bundle_id: &str, call: &Call) -> Outcome<Option<i32>> {
+        let prefix = format!("UIKitApplication:{bundle_id}[");
+        self.job_pid(|job| job.starts_with(&prefix), call)
+    }
+
+    fn job_pid(&self, is_it: impl Fn(&str) -> bool, call: &Call) -> Outcome<Option<i32>> {
         let list = self.run_tool("bin/launchctl", &["list"], call)?;
-        let row = list.lines().map(|line| line.split('\t').collect::<Vec<_>>()).find(|row| row.last() == Some(&label));
+        let row = list.lines().map(|line| line.split('\t').collect::<Vec<_>>()).find(|row| row.last().is_some_and(|job| is_it(job)));
         Ok(row.and_then(|row| row.first()?.parse().ok()))
     }
 
@@ -870,6 +880,11 @@ pub fn is_running(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
 
+/// Gives a process `limit` to end by itself, and answers whether it did.
+pub fn ends_within(pid: i32, limit: Duration, call: &Call) -> Outcome<bool> {
+    Ok(call.until(limit, TICK, || Ok((!is_running(pid)).then_some(())))?.is_some())
+}
+
 /// A new `NSUUID`, which names a callback of this process.
 pub fn new_uuid() -> Id {
     let allocated: Allocated<AnyObject> = unsafe { msg_send![class!(NSUUID), alloc] };
@@ -880,6 +895,20 @@ pub fn new_uuid() -> Id {
 mod tests {
     use super::*;
     use crate::CancelToken;
+
+    #[test]
+    fn a_process_that_ends_a_moment_later_is_waited_for_and_one_that_stays_is_not() {
+        let mut app = std::process::Command::new("/bin/cat").stdin(std::process::Stdio::piped()).spawn().expect("a process to end");
+        let (input, pid) = (app.stdin.take(), i32::try_from(app.id()).expect("a pid"));
+        let call = Call::new("setPermission", Duration::from_secs(60), CancelToken::default());
+        assert_eq!(ends_within(pid, TICK, &call), Ok(false));
+        let ending = std::thread::spawn(move || {
+            drop(input);
+            app.wait()
+        });
+        assert_eq!(ends_within(pid, Duration::from_secs(30), &call), Ok(true));
+        ending.join().expect("the thread").expect("its end");
+    }
 
     #[test]
     fn a_call_that_ended_or_another_process_gets_no_signal() {

@@ -304,18 +304,18 @@ impl AndroidSession {
     pub(super) fn fill_field(&mut self, params: &FillParams, call: &Call) -> Outcome<()> {
         let at = self.aim(params.point, params.target.as_ref(), call)?;
         let timeout = millis(FOCUS, call);
-        self.agent.request(Operation::Focus, &Arguments::default().float(at.x).float(at.y).count(timeout), call)?;
+        self.agent.request(Operation::Focus, &Arguments::default().float(at.x).float(at.y).count(timeout).flag(params.sensitive), call)?;
         // The tap that gave the field its focus may already have gone out.
         self.replace_text(params, call).map_err(DriverFailure::delivered)
     }
 
     fn replace_text(&mut self, params: &FillParams, call: &Call) -> Outcome<()> {
         let whole = if params.key_delay_ms.is_none() { params.text.as_str() } else { "" };
-        match self.agent.attempt(Operation::SetText, &Arguments::default().text(whole), call)? {
+        match self.agent.attempt(Operation::SetText, &Arguments::default().flag(params.sensitive).text(whole), call)? {
             Ok(_) if params.key_delay_ms.is_none() => return Ok(()),
             Ok(_) => {}
-            // Some fields take only what a keyboard sends.
-            Err((Refusal::TextRefused, _)) => {
+            // Some fields take only what a keyboard sends. The keys that empty one go to whatever has the focus, so a secret stops.
+            Err((Refusal::TextRefused, _)) if !params.sensitive => {
                 self.agent.key(keycode::A, CTRL, call)?;
                 self.agent.key(keycode::DEL, 0, call)?;
             }
@@ -349,7 +349,7 @@ impl AndroidSession {
     }
 
     fn type_or_paste(&mut self, text: &str, sensitive: bool, call: &Call) -> Outcome<()> {
-        match self.agent.attempt(Operation::Type, &Arguments::default().text(text), call)? {
+        match self.agent.attempt(Operation::Type, &Arguments::default().flag(sensitive).text(text), call)? {
             Ok(_) => Ok(()),
             Err((Refusal::Unspellable, _)) if sensitive => Err(DriverFailure::invalid_argument(format!(
                 "{}: no key types some characters of this secret, and a secret is never put on the clipboard",

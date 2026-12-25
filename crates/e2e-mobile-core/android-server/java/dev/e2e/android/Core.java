@@ -140,13 +140,13 @@ final class Core {
         input.key(in.readInt(), in.readInt());
         return null;
       case TYPE:
-        input.type(text(in));
+        input.type(in.readBoolean(), text(in));
         return null;
       case FOCUS:
-        input.focus(in.readFloat(), in.readFloat(), in.readInt());
+        input.focus(in.readFloat(), in.readFloat(), in.readInt(), in.readBoolean());
         return null;
       case SET_TEXT:
-        input.setText(text(in));
+        input.setText(in.readBoolean(), text(in));
         return null;
       case PASTE:
         input.paste(text(in));

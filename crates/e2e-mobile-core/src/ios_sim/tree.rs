@@ -116,6 +116,13 @@ impl Element {
         self.traits >> bit & 1 == 1
     }
 
+    /// Whether the other is the same control, which the system lists twice. One that only fills the same frame is not.
+    fn is_listed_again_as(&self, other: &Self) -> bool {
+        let named = !(self.label.is_empty() && self.identifier.is_empty());
+        let same = (&self.label, &self.identifier) == (&other.label, &other.identifier);
+        self.frame == other.frame && (named && same || !self.address.is_empty() && self.address == other.address)
+    }
+
     pub fn is_field(&self) -> bool {
         matches!(self.kind, TEXT_FIELD | SECURE_TEXT_FIELD | TEXT_VIEW | SEARCH_FIELD)
     }
@@ -531,9 +538,9 @@ impl Front<'_> {
         if frame.is_empty() || !clip.contains(center) || self.is_covered(at, on_keyboard, center) {
             return None;
         }
-        let controls = self.controls.iter().filter(|(control, _)| in_front.contains(control) && self.elements[*control].frame != frame);
+        let controls =
+            self.controls.iter().filter(|(control, _)| in_front.contains(control) && !self.elements[at].is_listed_again_as(&self.elements[*control]));
         let mut taken: Vec<Rect> = controls.map(|(_, rect)| *rect).collect();
-        let is_blocked = taken.iter().any(|rect| rect.contains(center));
         let bars = self.covers.iter().filter(|cover| cover.kind == CoverKind::SearchBar && self.is_in_front(cover, at, on_keyboard));
         taken.extend(bars.map(|bar| bar.rect));
         if !taken.iter().any(|rect| rect.contains(center)) {
@@ -542,10 +549,7 @@ impl Front<'_> {
         // A tap beside the center must not land on a control of the element's own either.
         let own = self.controls.iter().filter(|(control, rect)| (at + 1..self.ends[at]).contains(control) && !rect.contains(center));
         taken.extend(own.map(|(_, rect)| *rect));
-        clear_part(clip.clip(&frame), &taken)
-            .map(|part| part.center())
-            .filter(|point| !self.is_covered(at, on_keyboard, *point))
-            .or((!is_blocked).then_some(center))
+        clear_part(clip.clip(&frame), &taken).map(|part| part.center()).filter(|point| !self.is_covered(at, on_keyboard, *point))
     }
 
     fn is_covered(&self, at: usize, on_keyboard: bool, point: Point) -> bool {
@@ -857,6 +861,9 @@ mod tests {
         let half_covered = [list.clone(), row([0.0, 672.0, 390.0, 36.0])];
         assert_eq!(seen(&[&half_covered, &footer(BUTTON)]), Some(Point { x: 195.0, y: 678.5 }), "the part above the footer");
         assert_eq!(seen(&[&[list.clone(), row([0.0, 690.0, 390.0, 36.0])], &footer(BUTTON)]), None, "all of it is behind the footer");
+        let same_frame = |label| [list.clone(), row([0.0, 685.0, 390.0, 76.0]), el(2, BUTTON, label, [0.0, 685.0, 390.0, 76.0])];
+        assert_eq!(seen(&[&same_frame("Checkout")]), None, "another control that fills the same frame");
+        assert_eq!(seen(&[&same_frame("row")]), Some(Point { x: 195.0, y: 723.0 }), "the same control, listed twice");
         let holder = el(3, OTHER, "row", [0.0, 672.0, 390.0, 36.0]);
         let with_own = [list.clone(), holder, el(4, BUTTON, "More", [150.0, 672.0, 90.0, 13.0])];
         assert_eq!(seen(&[&with_own, &footer(BUTTON)]), Some(Point { x: 315.0, y: 678.5 }), "beside its own button");
@@ -898,7 +905,7 @@ mod tests {
         let floating = [28.0, 798.0, 346.0, 48.0];
         assert_eq!(seen(755.0, floating, SEARCH_FIELD), Some(Point { x: 201.0, y: 761.5 }));
         assert_eq!(seen(700.0, floating, SEARCH_FIELD), Some(Point { x: 201.0, y: 726.0 }), "clear of the bar");
-        assert_eq!(seen(766.0, floating, SEARCH_FIELD), Some(Point { x: 201.0, y: 792.0 }), "no part of it is clear");
+        assert_eq!(seen(766.0, floating, SEARCH_FIELD), None, "no part of it is clear");
         assert_eq!(seen(755.0, floating, BUTTON), Some(Point { x: 201.0, y: 781.0 }), "a toolbar without a search field");
         assert_eq!(seen(755.0, [0.0, 798.0, 402.0, 76.0], SEARCH_FIELD), Some(Point { x: 201.0, y: 781.0 }), "a bar that does not float");
     }
@@ -945,8 +952,8 @@ mod tests {
         // The poster on a contact's card is a scene of its own, with the same views as a sheet.
         let poster = [of("_UIScenePresentationView", el(5, OTHER, "", full)), of(PRESENTATION, el(6, OTHER, "", full)), of(PRESENTED, el(7, OTHER, "", full))];
         assert_eq!(hittable(&[&elements[..8], &poster].concat()), ["Back", "Kate Bell"]);
-        // A sheet of half the height leaves what it does not reach.
-        elements[10].frame = Rect { y: 422.0, height: 422.0, ..elements[10].frame };
+        // A sheet of half the height leaves what it does not reach, and has its content further down.
+        elements[10..].iter_mut().for_each(|element| element.frame.y += 375.0);
         assert!(hittable(&elements).contains(&"Kate Bell".to_owned()));
     }
 

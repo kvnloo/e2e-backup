@@ -267,7 +267,34 @@ describe('observation', () => {
     expect(h.fake.of('screenshot')).toHaveLength(before + 2);
   });
 
-  it('reads the screen once for an image with no secure field to mask', async () => {
+  it('masks a secure field that appears only while the image is taken, and withholds one that keeps coming and going', async () => {
+    const h = harness();
+    shoot(h, encodePng({ width: 195, height: 422, channels: 4, pixels: new Uint8Array(195 * 422 * 4).fill(255) }));
+    await openHandle(h);
+    const showSecure = (...next: boolean[]): void => {
+      const app = { depth: 0, role: 'Application', label: 'Bank', rect: { x: 0, y: 0, width: 390, height: 844 } };
+      const pin = { depth: 1, role: 'SecureTextField', label: 'PIN', secure: true, rect: { x: 0, y: 600, width: 390, height: 40 } };
+      h.fake.respond('snapshot', () => {
+        const isShown = next.length > 1 ? next.shift() : next[0];
+        return { nodes: isShown === true ? [app, pin] : [app] };
+      });
+    };
+
+    showSecure(false, true);
+    const seen = await h.handle.observe!({ pixels: true }, operation());
+    expect(seen.maskedRegionCount).toBe(1);
+    expect(pixelAt(decodePng(seen.pixels!.data), 100, 310)).toEqual([0, 0, 0]);
+    showSecure(false, true);
+    const written = await h.handle.artifacts!.screenshot({}, operation());
+    expect(pixelAt(decodePng(new Uint8Array(await written.arrayBuffer())), 100, 310)).toEqual([0, 0, 0]);
+
+    showSecure(false, true, false);
+    expect((await h.handle.observe!({ pixels: true }, operation())).pixels).toBeUndefined();
+    showSecure(false, true, false);
+    await expect(h.handle.artifacts!.screenshot({}, operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('withheld') });
+  });
+
+  it('reads the screen again after an image with no secure field to mask, and takes no second image', async () => {
     const h = harness();
     shoot(h, encodePng({ width: 195, height: 422, channels: 4, pixels: new Uint8Array(195 * 422 * 4) }));
     await openHandle(h);
@@ -275,7 +302,7 @@ describe('observation', () => {
     const before = h.fake.calls.length;
     await h.handle.observe!({ pixels: true }, operation());
     await h.handle.artifacts!.screenshot({}, operation());
-    expect(h.fake.methods(before)).toEqual(['snapshot', 'screenshot', 'snapshot', 'screenshot']);
+    expect(h.fake.methods(before)).toEqual(['snapshot', 'screenshot', 'snapshot', 'snapshot', 'screenshot', 'snapshot']);
   });
 
   it('masks a secure field on a screenshot that came back turned 90 degrees from the screen', async () => {
@@ -827,6 +854,21 @@ describe('a screen the driver cannot read yet', () => {
     }
     await expectScreen(missing).toHaveCount(0);
     await expectScreen(missing).toBeHidden();
+  });
+
+  it('never passes an absence on an Android screen whose windows do not answer', async () => {
+    const h = harness({ platform: 'android' });
+    await using context = await launch(h.engine, { timeout: 5_000 });
+    await context.app.open();
+    let reads = 0;
+    h.fake.respond('snapshot', () => {
+      reads += 1;
+      throw new Refusal('ENGINE_FAILURE', 'snapshot: no window of the device answered, so the screen is off or its app is busy', { retryable: true });
+    });
+    const missing = context.screen.getByText('Missing');
+    await expect(expectScreen(missing).toHaveCount(0, { timeout: 300 })).rejects.toThrow('no window of the device answered');
+    await expect(expectScreen(missing).toBeHidden({ timeout: 300 })).rejects.toThrow('no window of the device answered');
+    expect(reads).toBeGreaterThan(1);
   });
 
   it('fails a locate whose capture spent the budget with the reason, so the wait ends saying why', async () => {

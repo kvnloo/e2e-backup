@@ -127,6 +127,24 @@ fn a_tree_with_children_left_out_or_no_answer_is_truncated() {
     assert!(silent.truncated && !silent.warnings.is_empty());
 }
 
+#[test]
+fn a_bar_that_answers_does_not_stand_in_for_the_app_that_does_not() {
+    let bar = window(3, 5, "com.android.systemui", WHOLE, vec![node(0, 0, [0, 0, 1080, 63])]);
+    let app = |active, nodes| Window { active, ..window(APPLICATION, 1, "dev.app", WHOLE, nodes) };
+    let shown = || vec![node(0, 0, [0, 0, 1080, 2400])];
+    let told = |windows: Vec<Window>| {
+        let tree = tree(windows);
+        (read(&tree, false).truncated, unanswered(&tree).is_some())
+    };
+    assert_eq!(told(vec![app(true, vec![]), bar.clone()]), (true, true));
+    assert_eq!(told(vec![bar.clone()]), (true, false), "no app is up that could have answered");
+    assert_eq!(told(vec![app(true, shown()), bar.clone()]), (false, false));
+    let dialog = Window { active: true, ..window(APPLICATION, 2, "dev.app", WHOLE, shown()) };
+    assert_eq!(told(vec![app(false, vec![]), dialog, bar.clone()]), (true, false), "the app behind a dialog can be seen too");
+    let lock_screen = Window { active: true, ..bar };
+    assert_eq!(told(vec![lock_screen]), (false, false));
+}
+
 fn answered(ids: &[&str], action: AlertAction) -> Option<String> {
     let nodes: Vec<RawNode> = (0..)
         .zip(ids)

@@ -357,6 +357,7 @@ impl Bar {
 /// Puts a system alert, which SpringBoard draws, over the app it covers. Without an app, the alert is the whole tree.
 pub fn over(app: Option<RawSnapshot>, mut system: RawSnapshot, alert: usize) -> RawSnapshot {
     let end = subtree_ends(&system.nodes)[alert];
+    let truncated = system.truncated;
     let shift = system.nodes[alert].depth.saturating_sub(1);
     let mut shown: Vec<RawNode> = system.nodes.drain(alert..end).collect();
     for node in &mut shown {
@@ -365,8 +366,9 @@ pub fn over(app: Option<RawSnapshot>, mut system: RawSnapshot, alert: usize) -> 
     }
     let mut under = app.unwrap_or_else(|| {
         system.nodes.truncate(1);
-        RawSnapshot { truncated: false, ..system }
+        system
     });
+    under.truncated |= truncated;
     under.nodes.iter_mut().for_each(|node| node.hittable = false);
     under.nodes.append(&mut shown);
     number(&mut under.nodes);
@@ -633,6 +635,19 @@ mod tests {
     fn a_cut_tree_does_not_say_that_the_keyboard_is_gone() {
         let cut = json!({ "app": "a", "orientation": 1, "scale": 3.0, "screen": [400.0, 800.0], "truncated": true, "nodes": [[0, 2, 0, 0, 0, 400, 800]] });
         assert_eq!(serde_json::from_value::<Capture>(cut).unwrap().into_snapshot(1.0).keyboard, KeyboardInfo::Unknown);
+    }
+
+    #[test]
+    fn a_cut_tree_stays_one_when_an_alert_is_put_over_the_app() {
+        let read = |truncated: bool, role: u32| {
+            let rows = json!([[0, 2, 0, 0, 0, 400, 800], [1, role, 0, 60, 300, 280, 180, "", "Allow?"]]);
+            let capture = json!({ "app": "a", "orientation": 1, "scale": 3.0, "screen": [400.0, 800.0], "truncated": truncated, "nodes": rows });
+            serde_json::from_value::<Capture>(capture).unwrap().into_snapshot(1.0)
+        };
+        for (app, system) in [(false, false), (false, true), (true, false), (true, true)] {
+            assert_eq!(over(Some(read(app, 9)), read(system, 7), 1).truncated, app || system, "app {app}, system {system}");
+            assert_eq!(over(None, read(system, 7), 1).truncated, system, "system {system} alone");
+        }
     }
 
     #[test]

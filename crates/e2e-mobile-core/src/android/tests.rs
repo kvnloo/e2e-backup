@@ -28,6 +28,21 @@ fn a_device_that_cannot_be_asked_keeps_the_name_adb_has() {
     assert_eq!((offline.name.as_str(), offline.os_version, offline.booted), ("sdk gphone64", None, false));
 }
 
+fn config(serial: &str) -> DeviceSessionConfig {
+    DeviceSessionConfig {
+        platform: Platform::Android,
+        device_id: serial.into(),
+        backend: None,
+        coordinates: None,
+        adb_host: None,
+        adb_port: None,
+        signing_team: None,
+        bundle_prefix: None,
+        allow_provisioning_updates: None,
+        runner: None,
+    }
+}
+
 #[test]
 fn droidsim_behind_adb_is_no_device_of_this_backend() {
     let adb = FakeAdb::new(|asked, stream| {
@@ -39,18 +54,7 @@ fn droidsim_behind_adb_is_no_device_of_this_backend() {
     });
     let listed = android_devices(&adb.server, &call(5000)).unwrap();
     assert_eq!(listed.iter().map(|device| device.serial.as_str()).collect::<Vec<_>>(), ["emulator-5554"]);
-    let config = DeviceSessionConfig {
-        platform: Platform::Android,
-        device_id: "127.0.0.1:5600".into(),
-        backend: None,
-        coordinates: None,
-        adb_host: None,
-        adb_port: None,
-        signing_team: None,
-        bundle_prefix: None,
-        allow_provisioning_updates: None,
-        runner: None,
-    };
+    let config = config("127.0.0.1:5600");
     let mut claim = Claim::on_nothing();
     claim.adb = Some(adb.server.clone());
     let refused = Android::default().open(&config, &claim, &call(5000)).err().unwrap();
@@ -91,18 +95,7 @@ fn device(
             let _ = stream.write_all(&packet(3, &[0]));
         }
     });
-    let config = DeviceSessionConfig {
-        platform: Platform::Android,
-        device_id: serial.into(),
-        backend: None,
-        coordinates: None,
-        adb_host: None,
-        adb_port: None,
-        signing_team: None,
-        bundle_prefix: None,
-        allow_provisioning_updates: None,
-        runner: None,
-    };
+    let config = config(serial);
     let session = AndroidSession::open(&adb.server, &config, &call(5000)).unwrap();
     (adb, session)
 }
@@ -251,8 +244,8 @@ fn a_dismissal_that_the_lock_screen_missed_is_sent_again() {
     assert_eq!(dismissals.load(Ordering::SeqCst), 0, "a PIN is asked for");
 }
 
-#[test]
-fn a_fold_ends_only_after_the_lock_screen_that_comes_late() {
+/// An emulator's serial, whose console says that it has a hinge.
+fn foldable() -> String {
     let console = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let serial = format!("emulator-{}", console.local_addr().unwrap().port());
     std::thread::spawn(move || {
@@ -263,9 +256,101 @@ fn a_fold_ends_only_after_the_lock_screen_that_comes_late() {
             }
         }
     });
-    let (looks, dismissals, _adb, mut session) = locks(&serial, |looks, dismissals| [looks >= 2 && dismissals == 0, true, false]);
+    serial
+}
+
+#[test]
+fn a_fold_ends_only_after_the_lock_screen_that_comes_late() {
+    let (looks, dismissals, _adb, mut session) = locks(&foldable(), |looks, dismissals| [looks >= 2 && dismissals == 0, true, false]);
     session.fold(FoldPose::Closed, &call(20_000)).unwrap();
     assert_eq!((looks.load(Ordering::SeqCst), dismissals.load(Ordering::SeqCst)), (6, 1), "clear twice, locked, then clear three times");
+
+    let (_, _, _adb, mut session) = locks(&foldable(), |_, _| [true, true, true]);
+    let failure = session.fold(FoldPose::Closed, &call(60_000)).unwrap_err();
+    assert_eq!((failure.code, failure.delivered), (DriverErrorCode::EngineFailure, true), "a lock screen that stays: {}", failure.message);
+}
+
+/// A tree of one window with no node, which is what comes when the app does not answer.
+fn silent_screen() -> Vec<u8> {
+    let whole = |wire: Wire| [0, 0, 1080, 2400].into_iter().fold(wire, Wire::int);
+    let display = [1080, 2400, 420, 0].into_iter().fold(Wire::default(), Wire::int);
+    whole(whole(display.int(1000).int(-1).byte(0).short(1).int(1).byte(1).byte(1).int(1))).text("App").byte(0).0
+}
+
+#[test]
+fn a_screen_no_window_answers_for_is_a_failure_to_retry_and_an_empty_one_is_not() {
+    let params = SnapshotParams { interactive_only: true, max_depth: None, max_children: None };
+    let (_adb, mut session) = phone(|_, _| false, |operation, _| if operation == Operation::Tree as u8 { silent_screen() } else { Vec::new() });
+    let failure = session.snapshot(&params, &call(5000)).unwrap_err();
+    assert_eq!((failure.code, failure.delivered, failure.retryable), (DriverErrorCode::EngineFailure, false, true));
+
+    let app = |operation, _: &[u8]| match operation {
+        _ if operation == Operation::Tree as u8 => screen(420, &[]),
+        _ if operation == Operation::App as u8 => Wire::default().text("dev.app").text("App").text("1").byte(0).0,
+        _ => Vec::new(),
+    };
+    let (_adb, mut session) = phone(|_, _| false, app);
+    let empty = session.snapshot(&params, &call(5000)).unwrap();
+    assert!(empty.nodes.is_empty() && !empty.truncated);
+}
+
+/// The opcode and the body of every request the device server got.
+type Asked = Arc<Mutex<Vec<(u8, Vec<u8>)>>>;
+
+/// A phone that notes the requests that fill a field, and answers each with a status.
+fn fills(status: impl Fn(u8) -> u8 + Send + Sync + 'static) -> (Asked, FakeAdb, AndroidSession) {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let log = sent.clone();
+    let adb = FakeAdb::new(move |asked, stream| {
+        if asked.contains("app_process") {
+            server::host_until_closed(stream);
+        } else if asked.starts_with("localabstract:") {
+            while let Some((id, operation, arguments)) = server::request(stream) {
+                if operation == Operation::Hello as u8 {
+                    server::answer(stream, id, 0, false, &server::hello());
+                    continue;
+                }
+                server::answer(stream, id, status(operation), false, &[]);
+                log.lock().unwrap().push((operation, arguments));
+            }
+        } else if asked == "sync:" {
+            server::take_push(stream);
+        } else if asked.starts_with("shell") {
+            let _ = stream.write_all(&packet(3, &[0]));
+        }
+    });
+    let session = AndroidSession::open(&adb.server, &config("R58M123"), &call(5000)).unwrap();
+    (sent, adb, session)
+}
+
+#[test]
+fn a_secret_is_bound_to_its_field_and_never_goes_out_key_by_key_unchecked() {
+    let fill = |sensitive, key_delay_ms| FillParams { point: Point { x: 100.0, y: 200.0 }, target: None, text: "hunter2".into(), sensitive, key_delay_ms };
+    let flagged = |flag: u8, text: &str| [&[flag], text.as_bytes()].concat();
+    for sensitive in [true, false] {
+        let flag = u8::from(sensitive);
+        let (sent, _adb, mut session) = fills(|_| 0);
+        session.fill(&fill(sensitive, None), &call(5000)).unwrap();
+        session.fill(&fill(sensitive, Some(1)), &call(5000)).unwrap();
+        let sent = sent.lock().unwrap();
+        let focuses: Vec<_> = sent.iter().filter(|(operation, _)| *operation == Operation::Focus as u8).collect();
+        assert!(focuses.len() == 2 && focuses.iter().all(|(_, arguments)| arguments.len() == 13 && arguments[12] == flag));
+        let texts: Vec<_> = sent.iter().filter(|(operation, _)| *operation != Operation::Focus as u8).cloned().collect();
+        let keys = "hunter2".chars().map(|key| (Operation::Type as u8, flagged(flag, &key.to_string())));
+        let set = |text| (Operation::SetText as u8, flagged(flag, text));
+        assert_eq!(texts, [set("hunter2"), set("")].into_iter().chain(keys).collect::<Vec<_>>());
+    }
+
+    // `Refusal.TEXT_REFUSED`: a field that takes only what a keyboard sends.
+    let refuses = |operation| if operation == Operation::SetText as u8 { 4 } else { 0 };
+    let operations = |sent: &Mutex<Vec<(u8, Vec<u8>)>>| sent.lock().unwrap().iter().map(|(operation, _)| *operation).collect::<Vec<_>>();
+    let (sent, _adb, mut session) = fills(refuses);
+    let failure = session.fill(&fill(true, None), &call(5000)).unwrap_err();
+    assert_eq!((failure.code, failure.delivered), (DriverErrorCode::ElementNotActionable, true));
+    assert_eq!(operations(&sent), [Operation::Focus as u8, Operation::SetText as u8]);
+    let (sent, _adb, mut session) = fills(refuses);
+    session.fill(&fill(false, None), &call(5000)).unwrap();
+    assert_eq!(operations(&sent).last(), Some(&(Operation::Type as u8)), "a text that is no secret is typed");
 }
 
 #[test]
@@ -589,18 +674,7 @@ fn a_lost_locale_write_reply_still_restores_all_languages_on_close() {
             let _ = stream.write_all(&packet(3, &[0]));
         }
     });
-    let config = DeviceSessionConfig {
-        platform: Platform::Android,
-        device_id: "R58M123".into(),
-        backend: None,
-        coordinates: None,
-        adb_host: None,
-        adb_port: None,
-        signing_team: None,
-        bundle_prefix: None,
-        allow_provisioning_updates: None,
-        runner: None,
-    };
+    let config = config("R58M123");
     let mut session = AndroidSession::open(&adb.server, &config, &call(5000)).unwrap();
     let failure = session.set_locale(Some("fr-FR"), &call(5000)).unwrap_err();
     assert!(failure.delivered);

@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { loadNativeDriver, nativeDriver, type NativeMobileDriver } from '../../src/addon.ts';
 import type { DriverCall } from '../../src/driver.ts';
@@ -9,6 +10,23 @@ import { deviceInfo } from '../helpers/fake-driver.ts';
 import { contextOn, operation, PROJECT_ROOT, stepFactory } from '../helpers/harness.ts';
 import { deferred, testIdQuery } from '../helpers/engine.ts';
 import { ANDROID_ID_SNAPSHOT, screenOf, SETTINGS_ID, SETTINGS_SNAPSHOT, type ScreenFixture } from '../helpers/screens.ts';
+
+const localBuilds = vi.hoisted(() => new Set<string>());
+
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>();
+  return { ...fs, existsSync: (file: import('node:fs').PathLike) => localBuilds.has(path.basename(String(file))) || fs.existsSync(file) };
+});
+
+vi.mock('node:module', async (original) => {
+  const { createRequire } = await original<typeof import('node:module')>();
+  return {
+    createRequire: (from: string) => (specifier: string): unknown => {
+      if (/mobile-experimental[.-](?:darwin|linux|win32)/.test(specifier)) throw new Error(`Cannot load ${path.basename(specifier)}`);
+      return createRequire(from)(specifier);
+    },
+  };
+});
 
 const CANCELLED: DriverFailure = { code: 'CANCELLED', message: 'the call was cancelled', delivered: false, retryable: false };
 
@@ -160,17 +178,36 @@ it('cancels a hardware button press still pending when the input budget runs out
   expect(fake.cancelled).toHaveLength(1);
 });
 
+function loadOn(platform: string, arch: string, glibcVersionRuntime?: string): () => NativeMobileDriver {
+  return () => {
+    const real = { platform: Object.getOwnPropertyDescriptor(process, 'platform')!, arch: Object.getOwnPropertyDescriptor(process, 'arch')! };
+    const report = vi.spyOn(process.report, 'getReport').mockReturnValue({ header: { glibcVersionRuntime } });
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+    Object.defineProperty(process, 'arch', { value: arch, configurable: true });
+    try {
+      return loadNativeDriver();
+    } finally {
+      Object.defineProperty(process, 'platform', real.platform);
+      Object.defineProperty(process, 'arch', real.arch);
+      report.mockRestore();
+    }
+  };
+}
+
 it.each([
-  ['linux', 'arm64'],
-  ['win32', 'arm64'],
-] as const)('reports %s on %s as unsupported: no driver is built for it', (platform, arch) => {
-  const real = { platform: Object.getOwnPropertyDescriptor(process, 'platform')!, arch: Object.getOwnPropertyDescriptor(process, 'arch')! };
-  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
-  Object.defineProperty(process, 'arch', { value: arch, configurable: true });
+  ['linux', 'arm64', '2.39'],
+  ['win32', 'arm64', undefined],
+  ['linux', 'x64', undefined],
+])('reports %s on %s with glibc %s as unsupported: no driver is built for it', (platform, arch, glibc) => {
+  expect(loadOn(platform, arch, glibc)).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining(`no native driver for ${platform} on ${arch}`) }));
+});
+
+it('names the package to install, and never one that is not published', () => {
+  expect(loadOn('linux', 'x64', '2.39')).toThrow(expect.objectContaining({ code: 'ENGINE_FAILURE', message: expect.stringContaining('install @e2e-dev/mobile-experimental-linux-x64-gnu') }));
+  localBuilds.add('mobile-experimental.linux-arm64-gnu.node');
   try {
-    expect(() => loadNativeDriver()).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining(`no native driver for ${platform} on ${arch}`) }));
+    expect(loadOn('linux', 'arm64', '2.39')).toThrow(expect.objectContaining({ code: 'ENGINE_FAILURE', message: expect.stringMatching(/^(?!.*@e2e-dev\/mobile-experimental-linux-arm64).*run build:native/) }));
   } finally {
-    Object.defineProperty(process, 'platform', real.platform);
-    Object.defineProperty(process, 'arch', real.arch);
+    localBuilds.clear();
   }
 });

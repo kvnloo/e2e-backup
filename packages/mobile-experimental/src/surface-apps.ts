@@ -41,7 +41,9 @@ export interface AppLaunchOptions {
   readonly permissions?: LaunchPermissions | undefined;
 }
 
-type Running = 'yes' | 'no' | 'unknown';
+type Suspicion = 'ended' | 'unknown';
+
+type Running = 'yes' | 'no' | Suspicion;
 
 type StartAppOptions = Pick<AppLaunchOptions, 'launchArguments' | 'permissions'>;
 
@@ -51,7 +53,7 @@ const LAUNCH_READ_RETRY_CAP_MS = 10_000;
 
 interface OpenApps {
   readonly launched: Map<string, string>;
-  readonly uncertain: Set<string>;
+  readonly suspects: Map<string, Suspicion>;
   pinnedId: string | undefined;
   session: { readonly id: string | undefined } | undefined;
 }
@@ -90,7 +92,7 @@ export class SurfaceApps {
   }
 
   openHandle(): void {
-    this.open = { launched: new Map(), uncertain: new Set(), pinnedId: undefined, session: undefined };
+    this.open = { launched: new Map(), suspects: new Map(), pinnedId: undefined, session: undefined };
   }
 
   closeHandle(): void {
@@ -131,7 +133,10 @@ export class SurfaceApps {
 
   openApp(app: string, { relaunch }: { readonly relaunch?: boolean }, operation: Operation): Promise<void> {
     return this.lifecycle(operation.signal, async () => {
-      const brought = async (): Promise<Running> => ((await this.isRunning(app, operation)) === 'unknown' ? 'unknown' : 'yes');
+      const brought = async (): Promise<Running> => {
+        const running = await this.isRunning(app, operation);
+        return running === 'no' ? 'yes' : running;
+      };
       await this.startApp(app, relaunch === true ? 'no' : await brought(), {}, operation);
       await this.ensureReadable(app, { signal: operation.signal, timeoutMs: LAUNCH_READ_RETRY_CAP_MS });
     });
@@ -173,15 +178,20 @@ export class SurfaceApps {
   private async isRunning(app: string, operation: Operation): Promise<Running> {
     const id = this.open?.launched.get(app);
     if (id === undefined) return 'no';
-    if (this.open?.uncertain.has(id) !== true) return 'yes';
-    const front = await this.link.command('foreground app', (driver, call) => driver.foregroundApp(call), operation).catch(() => null);
-    return front?.bundleId === id ? 'yes' : 'unknown';
+    const suspicion = this.open?.suspects.get(id);
+    if (suspicion === undefined) return 'yes';
+    return (await this.isInFront(id, operation)) === true ? 'yes' : suspicion;
+  }
+
+  private async isInFront(id: string, operation: Operation): Promise<boolean | undefined> {
+    const front = await this.link.command('foreground app', (driver, call) => driver.foregroundApp(call), operation).catch(() => undefined);
+    return front === undefined ? undefined : front?.bundleId === id;
   }
 
   private async startApp(app: string, running: Running, options: StartAppOptions, operation: Operation): Promise<void> {
     assertAppId(app);
     if (options.permissions !== undefined) assertPermissions('app.open({ permissions })', options.permissions, 'INVALID_ARGUMENT');
-    const relaunch = running === 'no' || (running === 'unknown' && hasLaunchOptions(options));
+    const relaunch = running === 'no';
     const declared = app === this.pinnedApp ? this.declared : {};
     const launchArguments = launchArgumentsForOpen(this.platform, options.launchArguments) ?? (running === 'yes' ? undefined : declared.launchArguments);
     const permissions = options.permissions ?? (running === 'no' ? declared.permissions : undefined);
@@ -244,13 +254,18 @@ export class SurfaceApps {
 
   async setPermission(permission: DevicePermission, state: PermissionState, operation: Operation): Promise<void> {
     assertPermission('context.setPermission', permission, state, 'INVALID_ARGUMENT');
-    await this.permission(permission, state, this.appArgument('context.setPermission', undefined), operation);
+    const app = this.appArgument('context.setPermission', undefined);
+    const { open } = this;
+    const id = open?.launched.get(app);
+    const wasInFront = id !== undefined && (await this.isInFront(id, operation)) === true;
+    await this.permission(permission, state, app, operation);
+    if (wasInFront) open?.suspects.set(id, (await this.isInFront(id, operation)) === false ? 'ended' : 'unknown');
   }
 
   private async permission(permission: Permission, state: PermissionState, app: string, operation: Operation): Promise<void> {
     const label = `permission ${permission} ${state}`;
     const bundleId = await this.bundleIdOf(app, operation, `${label} for`);
-    this.open?.uncertain.add(bundleId);
+    if (this.open?.suspects.has(bundleId) === false) this.open.suspects.set(bundleId, 'unknown');
     await this.link.command(label, (driver, call) => driver.setPermission({ bundleId, permission, state }, call), operation).catch((error: unknown) => {
       throw appNotInstalled(error, app, this.link.where, `${label} for`);
     });
@@ -269,7 +284,7 @@ export class SurfaceApps {
       if (name !== undefined) launched.set(name, id);
     }
     if (id !== undefined) {
-      open.uncertain.delete(id);
+      open.suspects.delete(id);
       this.identity = id;
     }
     this.launching = true;
@@ -293,9 +308,10 @@ export class SurfaceApps {
       const app = options.app ?? this.pinnedApp;
       if (app === undefined) throw unsupported(`app.open() needs the target's \`app.bundleId\`, or ${UNINSTALLED_BUILD}`);
       const running = options.restart === true ? 'no' : await this.isRunning(app, operation);
-      if (running === 'yes' && hasLaunchOptions(options)) {
+      if ((running === 'yes' || running === 'unknown') && hasLaunchOptions(options)) {
         const hint = app === this.pinnedApp ? ' or call app.close() first' : '';
-        throw new TestError('INVALID_ARGUMENT', `the app is already running; pass { restart: true }${hint}`);
+        const problem = running === 'yes' ? 'the app is already running' : 'the app may still be running after its permission changed';
+        throw new TestError('INVALID_ARGUMENT', `${problem}; pass { restart: true }${hint}`);
       }
       await this.startApp(app, running, options, operation);
       await this.ensureReadable(app, operation);

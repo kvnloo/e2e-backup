@@ -248,9 +248,13 @@ pub struct SessionManager {
 
 impl Default for SessionManager {
     fn default() -> Self {
-        let home = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
-        Self::new(Backends::default(), home.join(".e2e").join("devices"))
+        Self::new(Backends::default(), claims())
     }
+}
+
+/// The directory of the locks that every process on the machine shares.
+pub fn claims() -> PathBuf {
+    std::env::home_dir().unwrap_or_else(std::env::temp_dir).join(".e2e").join("devices")
 }
 
 impl SessionManager {

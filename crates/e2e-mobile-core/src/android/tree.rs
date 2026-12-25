@@ -194,14 +194,26 @@ fn raw(node: &Node, window: &Window, app: Option<&str>, index: u32, geometry: &G
     }
 }
 
+/// Whether a window holds an app or what took its place, and is no bar around one.
+fn holds_content(window: &Window) -> bool {
+    window.kind == APPLICATION || window.active && window.kind != INPUT_METHOD
+}
+
+/// What to say of a tree that tells nothing of what is on the screen: no window answered, or only the bars around one that
+/// did not.
+pub fn unanswered(tree: &Tree) -> Option<&'static str> {
+    let answered = |window: &Window| !window.nodes.is_empty();
+    let silent = !tree.windows.iter().any(|window| window.kind != INPUT_METHOD && answered(window));
+    let (told, untold): (Vec<&Window>, Vec<&Window>) = tree.windows.iter().filter(|window| holds_content(window)).partition(|window| answered(window));
+    (silent || told.is_empty() && !untold.is_empty()).then_some("no window of the device answered, so the screen is off or its app is busy")
+}
+
 pub fn snapshot(tree: &Tree, geometry: &Geometry, params: &SnapshotParams, app_names: &HashMap<String, Option<String>>, capture_ms: f64) -> RawSnapshot {
     let app = app_of(&tree.windows);
     let mut nodes = nodes(tree, geometry);
-    let answered = tree.windows.iter().any(|window| window.kind != INPUT_METHOD && !window.nodes.is_empty());
-    let mut warnings = Vec::new();
-    if !answered {
-        warnings.push("no window of the device answered, so the screen is off or its app is busy".to_owned());
-    }
+    let content = || tree.windows.iter().filter(|window| holds_content(window));
+    let is_whole = content().next().is_some() && content().all(|window| !window.nodes.is_empty());
+    let mut warnings: Vec<String> = unanswered(tree).map(str::to_owned).into_iter().collect();
     if tree.content_hidden {
         warnings.push("a window on the screen forbids captures (FLAG_SECURE), so a screenshot shows it black".to_owned());
     }
@@ -217,7 +229,7 @@ pub fn snapshot(tree: &Tree, geometry: &Geometry, params: &SnapshotParams, app_n
         app_name: app.and_then(|app| app_names.get(app)?.clone()),
         app_bundle_id: app.map(str::to_owned),
         keyboard: keyboard(tree, geometry),
-        truncated: !answered || tree.windows.iter().flat_map(|window| &window.nodes).any(|node| node.has(bits::PARTIAL)),
+        truncated: !is_whole || tree.windows.iter().flat_map(|window| &window.nodes).any(|node| node.has(bits::PARTIAL)),
         warnings,
         capture_ms,
     }

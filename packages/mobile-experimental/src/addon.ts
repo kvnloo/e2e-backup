@@ -27,22 +27,30 @@ const UNPACKAGED_PLATFORM = 'linux-arm64-gnu';
 
 const ownRequire = createRequire(import.meta.url);
 
+function hasGlibc(): boolean {
+  const report = process.report.getReport() as { readonly header?: { readonly glibcVersionRuntime?: string } };
+  return report.header?.glibcVersionRuntime !== undefined;
+}
+
 export function loadNativeDriver(): NativeMobileDriver {
   const platform = NATIVE_PLATFORMS[`${process.platform}-${process.arch}`];
   const localBuild = path.join(import.meta.dirname, '..', `mobile-experimental.${platform}.node`);
-  if (platform === undefined || (platform === UNPACKAGED_PLATFORM && !existsSync(localBuild))) {
-    throw new EngineError('UNSUPPORTED_CAPABILITY', `@e2e-dev/mobile-experimental has no native driver for ${process.platform} on ${process.arch}; it has one for macOS, for Linux x64 with glibc, and for Windows x64`, { retryable: false });
-  }
+  const isPackaged = platform !== UNPACKAGED_PLATFORM;
+  const unsupported = (): EngineError =>
+    new EngineError('UNSUPPORTED_CAPABILITY', `@e2e-dev/mobile-experimental has no native driver for ${process.platform} on ${process.arch}; it has one for macOS, for Linux x64 with glibc, and for Windows x64`, { retryable: false });
+  if (platform === undefined || (!isPackaged && !existsSync(localBuild))) throw unsupported();
   const packageName = `@e2e-dev/mobile-experimental-${platform}`;
   const failures: string[] = [];
-  for (const specifier of [localBuild, packageName]) {
+  for (const specifier of isPackaged ? [localBuild, packageName] : [localBuild]) {
     try {
       return ownRequire(specifier) as NativeMobileDriver;
     } catch (cause) {
       failures.push(`${specifier}: ${(cause as Error).message.split('\n')[0] ?? ''}`);
     }
   }
-  throw new EngineError('ENGINE_FAILURE', `the mobile engine's native driver could not be loaded; install ${packageName} beside @e2e-dev/mobile-experimental (${failures.join('; ')})`, { retryable: false });
+  if (process.platform === 'linux' && !hasGlibc()) throw unsupported();
+  const remedy = isPackaged ? `install ${packageName} beside @e2e-dev/mobile-experimental` : 'build it again with `pnpm --filter @e2e-dev/mobile-experimental run build:native`';
+  throw new EngineError('ENGINE_FAILURE', `the mobile engine's native driver could not be loaded; ${remedy} (${failures.join('; ')})`, { retryable: false });
 }
 
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;

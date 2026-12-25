@@ -72,9 +72,11 @@ describe('context apps and settings', () => {
   it('starts an app that a permission change may have ended with its launch arguments, without restarting one that still runs', async () => {
     const h = harness({ launchArguments: ['-Mode', 'audit'], permissions: { camera: 'grant' } });
     const handle = await openHandle(h);
-    const change = async (front: string | null): Promise<number> => {
+    const show = (front: string | null): void => h.fake.respond('foregroundApp', () => (front === null ? null : { bundleId: front }));
+    const change = async (after: string | null, before: string | null = SETTINGS_ID): Promise<number> => {
+      show(before);
+      h.fake.respond('setPermission', () => show(after));
       await contextFor(h).setPermission('camera', 'deny');
-      h.fake.respond('foregroundApp', () => (front === null ? null : { bundleId: front }));
       return h.fake.calls.length;
     };
     const launchArguments = ['--fresh'];
@@ -92,7 +94,16 @@ describe('context apps and settings', () => {
 
     before = await change(null);
     await handle.openApp!({ launchArguments }, operation());
-    expect(h.fake.sent(before)).toEqual([opening(SETTINGS_ID, { arguments: launchArguments })]);
+    expect(h.fake.sent(before)).toEqual([opening(SETTINGS_ID, { relaunch: false, arguments: launchArguments })]);
+
+    before = await change('com.example.other', 'com.example.other');
+    await expect(handle.openApp!({ launchArguments }, operation()), 'it may run in the background').rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT',
+      message: expect.stringContaining('may still be running'),
+    });
+    expect(h.fake.sent(before)).toEqual([]);
+    await handle.openApp!({ launchArguments, restart: true }, operation());
+    expect(h.fake.lastArgs('openApp')).toMatchObject({ relaunch: true, arguments: launchArguments });
 
     before = await change(null);
     await navigatorFor(h)('myapp://orders/42');
@@ -661,7 +672,7 @@ describe('context apps and settings', () => {
     });
     expect(h.fake.calls).toHaveLength(before);
     await device.setPermission('camera', 'deny');
-    expect(h.fake.steps(before)).toEqual(['setPermission']);
+    expect(h.fake.steps(before)).toEqual(['foregroundApp', 'setPermission', 'foregroundApp']);
   });
 
   it('switches Wi-Fi and airplane mode on Android; on iOS, where the simulator shares the network, refuses going offline and restores with no device command', async () => {
