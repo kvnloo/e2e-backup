@@ -92,7 +92,7 @@ export interface MobileScreenMembers {
 }
 
 /** `screen` on a mobile target: the app on the device. */
-export type MobileScreen<Platform extends string = MobilePlatform> = Screen & ([Platform] extends ['harmonyos'] ? Omit<MobileScreenMembers, 'navigate' | 'back' | 'keyboard'> & {
+export type MobileScreen<Platform extends string = MobilePlatform> = Screen & ([Platform] extends ['harmonyos'] ? Omit<MobileScreenMembers, 'navigate' | 'keyboard'> & {
   readonly keyboard: Keyboard & { readonly dismiss?: never };
 } : MobileScreenMembers);
 

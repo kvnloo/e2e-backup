@@ -8,7 +8,7 @@
 "@e2e-dev/testmu": patch
 ---
 
-Add `mobile({ platform: 'harmonyos', app: { bundleId: 'com.example.app' } })` to run taps, app restarts and screenshots against an installed app on one local phone.
+Add `mobile({ platform: 'harmonyos', app: { bundleId: 'com.example.app' } })` to test an installed app on one local phone. Tap controls, enter text, scroll, go back, restart the app and take screenshots with input fields masked.
 
 ```ts
 {

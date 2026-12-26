@@ -751,8 +751,11 @@ test('increments the ArkUI counter', async ({ app, screen }) => {
 });
 ```
 
-The local target supports taps, `app.open({ restart: true })` and screenshots
-on physical phones. Keep `snapshot` at its default, `'full'`, so screenshots
+Use `screen.getByTestId('name').fill('Ada')` to target an ArkUI input or
+`screen.keyboard.type('Ada')` to type into the focused field. Scroll with
+`screen.swipe({ direction: 'down' })` or `screen.scrollTo('bottom')`.
+Use `screen.back()` for the system Back action and `app.open({ restart: true })`
+to relaunch the app. Keep `snapshot` at its default, `'full'`, so screenshots
 can mask every input. See the [mobile reference](/reference/mobile#snapshot)
 for unsupported operations and capture limits.
 

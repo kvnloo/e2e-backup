@@ -31,15 +31,14 @@ describe('local HarmonyOS target', () => {
     expect(() => mobile({ app: { bundleId: 'com.example.counter' }, platform: 'harmonyos', device: provider })).toThrowError(expect.objectContaining({ code: 'INVALID_CONFIG' }));
   });
 
-  it('limits the handle to tap, restart and screenshots', async () => {
+  it('exposes only supported local phone operations', async () => {
     const h = harness({ platform: 'harmonyos', device: phone.id });
     h.fake.respond('devices.list', () => [phone]);
     await h.start();
     const handle = await h.open();
-    expect(handle.actions?.kinds).toEqual(['tap']);
-    expect(handle.pointerActions?.kinds).toEqual(['tap']);
-    expect(handle.keyboard).toBeUndefined();
-    expect(handle.back).toBeUndefined();
+    expect(handle.actions?.kinds).toEqual(['tap', 'fill', 'swipe', 'scrollTo', 'scrollIntoView']);
+    expect(handle.pointerActions?.kinds).toEqual(['tap', 'swipeTo']);
+    expect(handle.keyboard?.dismiss).toBeUndefined();
     expect(handle.reset).toBeUndefined();
     expect(handle.navigate).toBeUndefined();
     expect(Object.keys(handle.artifacts!)).toEqual(['screenshot']);
@@ -74,6 +73,32 @@ describe('local HarmonyOS target', () => {
     }
   });
 
+  it('fills ArkUI fields, types, scrolls and goes back through the public screen', async () => {
+    const h = harness({ platform: 'harmonyos', device: phone.id, bundleId: 'com.example.counter', transition: 0 });
+    h.fake.respond('devices.list', () => [phone]);
+    h.fake.respond('capture.snapshot', () => ({
+      refsGeneration: 7,
+      nodes: [
+        { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 600, height: 1000 } },
+        { index: 1, parentIndex: 0, type: 'Scroll', rect: { x: 0, y: 300, width: 600, height: 400 } },
+        { index: 2, parentIndex: 1, ref: 'e3', type: 'TextInput', identifier: 'name', focused: true, rect: { x: 20, y: 340, width: 300, height: 60 } },
+      ],
+    }));
+    await using context = await launch(h.engine);
+    await context.app.open();
+    const { screen } = context;
+    await screen.getByTestId('name').fill('Ada');
+    expect(h.fake.lastArgs('interactions.fill')).toMatchObject({ ref: formatPinnedRef('e3', 7), text: 'Ada' });
+    await screen.keyboard.type(' Lovelace');
+    expect(h.fake.lastArgs('interactions.type')).toEqual({ text: ' Lovelace' });
+    await screen.swipe({ direction: 'down', distance: 0.5 });
+    expect(h.fake.lastArgs('interactions.pan')).toMatchObject({ dx: 0, dy: -200 });
+    await screen.scrollTo('top');
+    expect(h.fake.methods()).toContain('interactions.swipe');
+    await screen.back();
+    expect(h.fake.methods()).toContain('command.back');
+  });
+
   it('reports unsupported keyboard methods through the public screen', async () => {
     const h = harness({ platform: 'harmonyos', device: phone.id, bundleId: 'com.example.counter' });
     h.fake.respond('devices.list', () => [phone]);
@@ -82,6 +107,8 @@ describe('local HarmonyOS target', () => {
       await context.app.open();
       await expect(context.screen.keyboard.dismiss()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
       await expect(context.screen.keyboard.isShown()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+      await expect(context.screen.keyboard.press('Backspace')).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+      expect(h.fake.methods()).not.toContain('interactions.type');
     } finally {
       await context.dispose();
     }
@@ -137,6 +164,7 @@ describe('local HarmonyOS target', () => {
   it.each([
     { snapshot: undefined, type: 'TextInput', password: false },
     { snapshot: 'full', type: 'TextInput', password: false },
+    { snapshot: 'full', type: 'Search', password: false },
     { snapshot: 'full', type: 'CustomControl', password: true },
     { snapshot: 'full', type: 'CustomCombo', password: false },
   ] as const)('masks an ArkUI $type with snapshot $snapshot', async ({ snapshot, type, password }) => {
@@ -182,7 +210,11 @@ describe('local HarmonyOS target', () => {
     expect(JSON.stringify(treeOnly.root)).not.toContain(field.value.trim());
     expect(JSON.stringify(observation.root)).not.toContain(field.value.trim());
     expect(observation.maskedRegionCount).toBe(1);
-    const target = observation.root.children!.flatMap((node) => [node, ...(node.children ?? [])]).find((node) => node.name === 'Continue')!;
+    const nodes = observation.root.children!.flatMap((node) => [node, ...(node.children ?? [])]);
+    const masked = nodes.find((node) => node.states?.secure);
+    expect(masked).toBeDefined();
+    expect(masked!.inputPurpose).toBe(password ? 'password' : undefined);
+    const target = nodes.find((node) => node.name === 'Continue')!;
     await h.handle.perform!(target.ref, { kind: 'tap' }, operation());
     expect(h.fake.methods()).toContain('interactions.press');
     const artifact = await h.handle.artifacts!.screenshot({}, operation());
