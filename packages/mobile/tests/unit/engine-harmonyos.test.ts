@@ -55,6 +55,25 @@ describe('local HarmonyOS target', () => {
     expect(() => mobile({ app: { bundleId: 'com.example.counter' }, platform: 'harmonyos', device: ['a', 'b'] })).toThrow(/one local phone/);
   });
 
+  it('rejects per-call launch options before sending commands to a HarmonyOS phone', async () => {
+    const h = harness({ platform: 'harmonyos', device: phone.id, bundleId: 'com.example.counter' });
+    h.fake.respond('devices.list', () => [phone]);
+    const context = await launch(h.engine);
+    try {
+      const unsupported = { code: 'UNSUPPORTED_CAPABILITY' };
+      await expect(context.app.open({ launchArguments: ['--fresh'] })).rejects.toMatchObject(unsupported);
+      await expect(context.app.open({ permissions: { camera: 'grant' } })).rejects.toMatchObject(unsupported);
+      expect(h.fake.methods()).not.toContain('apps.open');
+      await context.app.open();
+      await expect(context.app.open({ permissions: 'all' })).rejects.toMatchObject(unsupported);
+      await expect(context.app.open({ restart: true, launchArguments: ['--fresh'] })).rejects.toMatchObject(unsupported);
+      expect(h.fake.methods().filter((method) => method === 'apps.open')).toHaveLength(1);
+      expect(h.fake.methods()).not.toContain('settings.update');
+    } finally {
+      await context.dispose();
+    }
+  });
+
   it('reports unsupported keyboard methods through the public screen', async () => {
     const h = harness({ platform: 'harmonyos', device: phone.id, bundleId: 'com.example.counter' });
     h.fake.respond('devices.list', () => [phone]);

@@ -1229,9 +1229,16 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   private async startApp(app: string, options: StartAppOptions, signal: AbortSignal): Promise<void> {
+    const relaunch = options.relaunch === true;
+    if (options.launchArguments !== undefined || options.permissions !== undefined) {
+      if (this.options.platform === 'harmonyos') throw unsupported('HarmonyOS does not support app.open() with launch arguments or permission presets.');
+      if (!relaunch && this.handle?.launched.has(app)) {
+        const hint = app === this.pinnedApp && this.device?.attached !== true ? ' or call app.close() first' : '';
+        throw new TestError('INVALID_ARGUMENT', `the app is already running; pass { restart: true }${hint}`);
+      }
+    }
     assertAppId(app);
     if (options.permissions !== undefined) assertPermissions('app.open({ permissions })', options.permissions, 'INVALID_ARGUMENT');
-    const relaunch = options.relaunch === true;
     const configured = relaunch && app === this.pinnedApp;
     const launchArguments = launchArgumentsForOpen(this.options.platform, options.launchArguments) ?? (configured ? this.app.launchArguments : undefined);
     const permissions = options.permissions ?? (configured ? this.app.permissions : undefined);
@@ -1415,10 +1422,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       const app = options.app ?? this.pinnedApp;
       if (app === undefined) throw unsupported(`app.open() needs the target's \`app.bundleId\`, or ${UNINSTALLED_BUILD}`);
       const running = this.handle?.launched.has(app) === true;
-      if (running && options.restart !== true && (options.launchArguments !== undefined || options.permissions !== undefined)) {
-        const hint = app === this.pinnedApp && this.device?.attached !== true ? ' or call app.close() first' : '';
-        throw new TestError('INVALID_ARGUMENT', `the app is already running; pass { restart: true }${hint}`);
-      }
       await this.startApp(app, obj({ relaunch: !running || options.restart === true, launchArguments: options.launchArguments, permissions: options.permissions }), signal);
       await this.ensureReadable(app, signal, budget);
     });

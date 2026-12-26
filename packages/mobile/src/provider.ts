@@ -140,7 +140,7 @@ export interface DeviceProvider {
 /** Context passed to a device provider's storage hooks in the worker process. */
 export interface DeviceStorageContext {
   /** Platform the leased device runs. */
-  readonly platform: MobilePlatform;
+  readonly platform: DeviceRequest['platform'];
   /** Bundle id (iOS) or package name (Android) of the target app. */
   readonly appId: string;
   readonly runId: string;
