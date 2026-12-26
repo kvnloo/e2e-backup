@@ -42,9 +42,9 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
     locate: (expression, call) => operate(held, 'locate', call, (surface, budget) => surface.locate(expression, call, budget)),
     measureViewportIntersection: (ref, call) => operate(held, 'viewport intersection', call, (surface, budget) => surface.viewportIntersection(ref, call, budget)),
     perform: (ref, action, call) => operate(held, action.kind, call, (surface, budget) => surface.perform(ref, action, call, budget)),
-    actions: { kinds: harmony ? ['tap'] : DEVICE_ACTIONS },
+    actions: { kinds: harmony ? ['tap', 'fill', 'swipe', 'scrollTo', 'scrollIntoView'] : DEVICE_ACTIONS },
     performAt: (point, action, call) => operate(held, action.kind, call, (surface, budget) => surface.performAt(point, action, call, budget)),
-    pointerActions: { kinds: harmony ? ['tap'] : DEVICE_POINTER_ACTIONS },
+    pointerActions: { kinds: harmony ? ['tap', 'swipeTo'] : DEVICE_POINTER_ACTIONS },
     info: async () => held.value.info(),
     ...(harmony ? {} : {
       navigate: async ({ url, options }, call) => {
@@ -55,15 +55,17 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
         }
         await operate(held, 'screen.navigate', call, (surface, budget) => surface.navigate(screenLink(url, surface.linkBase), checked.app, call.signal, budget));
       },
-      back: (call) => operate(held, 'back', call, (surface, budget) => surface.back(call, budget)),
       reset: (call) => operate(held, 'reset', call, (surface) => surface.reset(call), true),
-      keyboard: {
-        type: ({ text, replace }, call) => operate(held, 'type', call, (surface, budget) => surface.typeText(text, { replace: replace === true }, call, budget)),
-        press: ({ key, modifiers }, call) =>
-          operate(held, 'press', call, (surface, budget) => surface.pressFocusedKey(modifiers === undefined || modifiers.length === 0 ? key : `${modifiers.join('+')}+${key}`, call, budget)),
-        dismiss: (call) => operate(held, 'keyboard dismiss', call, (surface, budget) => surface.dismissKeyboard(call.signal, budget)),
-      },
     }),
+    back: (call) => operate(held, 'back', call, (surface, budget) => surface.back(call, budget)),
+    keyboard: {
+      type: ({ text, replace }, call) => operate(held, 'type', call, (surface, budget) => surface.typeText(text, { replace: replace === true }, call, budget)),
+      press: ({ key, modifiers }, call) =>
+        operate(held, 'press', call, (surface, budget) => surface.pressFocusedKey(modifiers === undefined || modifiers.length === 0 ? key : `${modifiers.join('+')}+${key}`, call, budget)),
+      ...(harmony ? {} : {
+        dismiss: (call) => operate(held, 'keyboard dismiss', call, (surface, budget) => surface.dismissKeyboard(call.signal, budget)),
+      }),
+    },
     openApp: (options, call) => operate(held, 'app.open', call, (surface, budget) => surface.openRequestedApp(openOptions(options), call.signal, budget), true),
     closeApp: (call) => operate(held, 'close', call, (surface) => surface.closeApp(call.signal), true),
     artifacts: {

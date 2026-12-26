@@ -283,12 +283,18 @@ text inputs from interactive captures, so those captures cannot place screenshot
 masks correctly. TypeScript rejects `'interactive'` for `MobileOptions<'harmonyos'>`
 and for `mobile({ platform: 'harmonyos', app: { bundleId: 'com.example.app' }, snapshot: 'interactive' })`.
 
-The local HarmonyOS target supports taps, `app.open()`, `app.close()`, and
-screenshots. Navigation, keyboard input, HAP installation, launch arguments,
+The local HarmonyOS target supports taps, `app.open()`, `app.close()`,
+`screen.back()`, swipes, scrolling to an edge and screenshots. Use `fill()`
+on an ArkUI `TextInput`, `TextArea` or `Search`, or `screen.keyboard.type()`
+after focusing a field. `screen.keyboard.press()` accepts Enter, Space and
+single characters. Backspace, keyboard dismissal and visibility checks,
+deep links, HAP installation, launch arguments,
 permission presets, video recording, emulators, and hosted devices return
 `UNSUPPORTED_CAPABILITY` or fail config validation. The driver cannot
-distinguish plain inputs from password inputs, so it masks both in screenshots
-and omits their contents and internal labels from model observations. An
+reliably distinguish plain inputs from password inputs. The engine masks both
+in screenshots and omits their contents and internal labels from model
+observations. The agent can fill a password secret only when the driver
+explicitly identifies a password field. An
 incomplete ArkUI snapshot or a screenshot whose dimensions don't exactly match
 the display is withheld.
 
