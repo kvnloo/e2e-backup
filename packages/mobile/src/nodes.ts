@@ -451,6 +451,7 @@ const ARK_INPUT_ROLES = new Map([
   ['text-input', 'textbox'],
   ['text-area', 'textbox'],
   ['search', 'searchbox'],
+  ['rich-editor', 'textbox'],
 ]);
 const ARK_SCROLL_KINDS = new Set(['scroll', 'list', 'grid', 'water-flow']);
 const ARK_TEXT_KEYS = ['value', 'text', 'label', 'contentDescription', 'placeholder'] as const;

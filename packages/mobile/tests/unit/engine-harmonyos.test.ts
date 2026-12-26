@@ -165,6 +165,7 @@ describe('local HarmonyOS target', () => {
     { snapshot: undefined, type: 'TextInput', password: false },
     { snapshot: 'full', type: 'TextInput', password: false },
     { snapshot: 'full', type: 'Search', password: false },
+    { snapshot: 'full', type: 'RichEditor', password: false },
     { snapshot: 'full', type: 'CustomControl', password: true },
     { snapshot: 'full', type: 'CustomCombo', password: false },
   ] as const)('masks an ArkUI $type with snapshot $snapshot', async ({ snapshot, type, password }) => {
