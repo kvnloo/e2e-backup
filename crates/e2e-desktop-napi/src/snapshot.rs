@@ -191,6 +191,13 @@ fn missed(error: ax::AXError) -> bool {
     error == ax::AX_CANNOT_COMPLETE
 }
 
+/// Whether a failed read of the window's own root means the window was not read: every error but a closed window,
+/// which has no tree. A window whose root answered with an error (a stall, a `kAXErrorFailure`, an unsupported
+/// attribute) is a bare window the snapshot calls incomplete, never an empty window that reads as complete.
+fn root_unread(error: ax::AXError) -> bool {
+    error != ax::AX_INVALID_ELEMENT
+}
+
 fn label(value: Option<String>) -> Option<String> {
     value.filter(|text| !text.trim().is_empty())
 }
@@ -654,12 +661,11 @@ impl Walk {
             // Gone since its parent listed it, or an element that refuses reads: nothing a later read would find.
             Err(_) if !root => return None,
             // The window closed after it was found: no tree, rather than an empty one that reads as complete.
-            Err(ax::AX_INVALID_ELEMENT) => return None,
-            Err(error) => {
-                if missed(error) {
-                    self.lose();
-                    self.root_unread = true;
-                }
+            Err(error) if !root_unread(error) => return None,
+            // The window's own root did not answer: a bare window, never an empty one that reads as complete.
+            Err(_) => {
+                self.lose();
+                self.root_unread = true;
                 Read {
                     role: "window",
                     ax_role: "AXWindow".into(),
@@ -996,7 +1002,7 @@ pub fn snapshot(request: Request, id: u32) -> Outcome<RawSnapshot> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_NODES, Request, Walk, content_name, expanded, inner_clip, level_of, missed, outside, selected, shown_value, undrawn_row};
+    use super::{MAX_NODES, Request, Walk, content_name, expanded, inner_clip, level_of, missed, outside, root_unread, selected, shown_value, undrawn_row};
     use crate::ax;
     use crate::refs::Home;
     use crate::windows::Rect;
@@ -1073,6 +1079,14 @@ mod tests {
         for error in [ax::AX_INVALID_ELEMENT, ax::AX_NO_VALUE, ax::AX_ATTRIBUTE_UNSUPPORTED, ax::AX_FAILURE, ax::AX_NOT_IMPLEMENTED] {
             assert!(!missed(error), "{error}");
         }
+    }
+
+    #[test]
+    fn leaves_the_window_unread_for_a_failed_root_read_that_is_not_a_closed_window() {
+        for error in [ax::AX_CANNOT_COMPLETE, ax::AX_FAILURE, ax::AX_NO_VALUE, ax::AX_ATTRIBUTE_UNSUPPORTED, ax::AX_NOT_IMPLEMENTED] {
+            assert!(root_unread(error), "{error}");
+        }
+        assert!(!root_unread(ax::AX_INVALID_ELEMENT));
     }
 
     #[test]
