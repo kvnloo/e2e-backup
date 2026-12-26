@@ -1,5 +1,8 @@
 import { mobile } from '../../src/index.ts';
-import type { DeviceLease, DeviceProvider, DeviceRequest, DeviceSession, MobileOptions, MobileAppOpenOptions } from '../../src/index.ts';
+import type { DeviceLease, DeviceProvider, DeviceRequest, DeviceSession, DeviceStorageContext, MobileOptions, MobileAppOpenOptions } from '../../src/index.ts';
+
+declare const storageContext: DeviceStorageContext;
+storageContext.platform satisfies DeviceRequest['platform'];
 
 ({ app: { bundleId: 'Settings' }, platform: 'ios', device: 'iPhone 16' }) satisfies MobileOptions;
 ({ app: { bundleId: 'Settings' }, platform: 'android', device: ['Pixel_8', 'Pixel_9'] }) satisfies MobileOptions;
