@@ -6,6 +6,8 @@ import { describe } from './support.ts';
 const COOKIE_KEYS = ['name', 'value', 'url', 'domain', 'path', 'expires', 'httpOnly', 'secure', 'sameSite'] as const;
 const SAME_SITE = ['Strict', 'Lax', 'None'] as const;
 const MAX_EXPIRES = 253_402_300_799;
+// oxlint-disable-next-line no-control-regex -- a cookie name or value cannot hold these control characters
+const REFUSED_CHARACTERS = /[\x00-\x08\x0a-\x1f\x7f;]/;
 
 export function resolveCookieUrl(url: string, resolveUrl: (url: string) => string): string {
   const target = resolveUrl(url);
@@ -52,9 +54,14 @@ function cookieProblem(cookie: object): string | undefined {
   for (const key of ['name', 'value'] as const) {
     if (typeof field(key) !== 'string') return `${key} must be a string, got ${describe(field(key))}`;
   }
+  const name = field('name') as string;
+  if (REFUSED_CHARACTERS.test(name) || name.includes('=')) return 'name must not contain ";", "=", or a control character';
+  if (REFUSED_CHARACTERS.test(field('value') as string)) return 'value must not contain ";" or a control character; cookie attributes such as path are fields of their own';
   for (const key of ['url', 'path'] as const) {
     if (field(key) !== undefined && typeof field(key) !== 'string') return `${key} must be a string, got ${describe(field(key))}`;
   }
+  const path = field('path') as string | undefined;
+  if (path && !path.startsWith('/')) return `path must start with "/", got ${describe(path)}`;
   const domain = field('domain');
   if (domain !== undefined && (typeof domain !== 'string' || !isHostName(domain))) {
     return `domain must be a host name like "example.com" or ".example.com", got ${describe(domain)}`;
