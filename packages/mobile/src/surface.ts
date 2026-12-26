@@ -1473,9 +1473,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       const app = options.app ?? this.pinnedApp;
       if (app === undefined) throw unsupported(`app.open() needs the target's \`app.bundleId\`, or ${UNINSTALLED_BUILD}`);
       const running = this.handle?.launched.has(app) === true;
-      if (running && options.restart !== true && (options.launchArguments !== undefined || options.permissions !== undefined)) {
-        const hint = app === this.pinnedApp && this.device?.attached !== true ? ' or call app.close() first' : '';
-        throw new TestError('INVALID_ARGUMENT', `the app is already running; pass { restart: true }${hint}`);
+      if (options.launchArguments !== undefined || options.permissions !== undefined) {
+        if (this.options.platform === 'harmonyos') throw unsupported('HarmonyOS does not support app.open() with launch arguments or permission presets.');
+        if (running && options.restart !== true) {
+          const hint = app === this.pinnedApp && this.device?.attached !== true ? ' or call app.close() first' : '';
+          throw new TestError('INVALID_ARGUMENT', `the app is already running; pass { restart: true }${hint}`);
+        }
       }
       await this.openReadable(app, obj({ relaunch: !running || options.restart === true, launchArguments: options.launchArguments, permissions: options.permissions }), signal, budget);
     });
