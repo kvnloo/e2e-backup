@@ -6,7 +6,7 @@ import { DEFAULT_SHUTDOWN_TIMEOUT_MS, DEFAULT_STARTUP_TIMEOUT_MS, type SpawnedCo
 import type { NoticeLevel } from './events.ts';
 import { errorMessage, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { SecretLedger, StreamRedactor, type SecretList } from '@e2e-dev/core/lib/internal/redact';
-import { sleep } from '@e2e-dev/core/lib/internal/time';
+import { sleep, waitAtMost } from '@e2e-dev/core/lib/internal/time';
 import { printableUrl } from '@e2e-dev/core/lib/internal/urls';
 import { processSecrets, processSecretsBeside } from '@e2e-dev/core/lib/run/secrecy';
 
@@ -97,13 +97,24 @@ function describeExit(exit: ExitStatus): string {
   return exit.code === null ? `was terminated by ${exit.signal}` : `exited with code ${exit.code}`;
 }
 
-async function answers(url: string, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+type Probe = 'ready' | 'not-ready' | 'refused';
+
+function isRefused(cause: unknown): boolean {
+  if (!(cause instanceof Error)) return false;
+  if ('code' in cause && cause.code === 'ECONNREFUSED') return true;
+  return isRefused(cause.cause) || (cause instanceof AggregateError && cause.errors.some(isRefused));
+}
+
+async function probeUrl(url: string, timeoutMs: number, signal?: AbortSignal): Promise<Probe> {
+  const body = new AbortController();
   try {
-    const timeout = AbortSignal.timeout(timeoutMs);
-    const response = await fetch(url, { redirect: 'manual', signal: signal === undefined ? timeout : AbortSignal.any([timeout, signal]) });
-    return response.status >= 200 && response.status <= 499;
-  } catch {
-    return false;
+    const signals = [AbortSignal.timeout(timeoutMs), body.signal, ...(signal === undefined ? [] : [signal])];
+    const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.any(signals) });
+    return response.status >= 200 && response.status <= 499 ? 'ready' : 'not-ready';
+  } catch (cause) {
+    return isRefused(cause) ? 'refused' : 'not-ready';
+  } finally {
+    setTimeout(() => body.abort(), READY_PROBE_TIMEOUT_MS).unref();
   }
 }
 
@@ -139,7 +150,8 @@ export class ManagedProcess {
     if (this.command.reuseExisting === true && !reuse) {
       this.hooks.notice?.('reuseExisting is ignored in CI, starting the server', 'warning');
     }
-    if (await answers(readyUrl, Math.min(READY_PROBE_TIMEOUT_MS, startupTimeout), signal)) {
+    const before = await probeUrl(readyUrl, Math.min(READY_PROBE_TIMEOUT_MS, startupTimeout), signal);
+    if (before === 'ready') {
       if (reuse) {
         this.hooks.notice?.(`reusing the process already serving ${displayUrl}`);
         return 'reused';
@@ -179,14 +191,17 @@ export class ManagedProcess {
     }
     this.child = child;
     live.add(child);
+    let patient: AbortController | undefined;
     let spawnError: Error | undefined;
     child.on('error', (error) => {
       spawnError = error;
+      patient?.abort();
     });
     let exit: ExitStatus | undefined;
     const exited = new Promise<void>((resolve) => {
       child.once('exit', (code, exitSignal) => {
         exit = { code, signal: exitSignal };
+        patient?.abort();
         resolve();
         const unexpected = this.watching;
         this.watching = false;
@@ -196,9 +211,29 @@ export class ManagedProcess {
       });
     });
 
-    const half = startupTimeout / 2;
+    const portWasFree = before === 'refused';
+    const half = Math.ceil(startupTimeout / 2);
     let noticed = half < PROGRESS_NOTICE_MIN_MS;
     let pollMs = READY_POLL_MIN_MS;
+    let ready = false;
+    let markReady = (): void => undefined;
+    const answered = new Promise<void>((resolve) => {
+      markReady = () => {
+        ready = true;
+        resolve();
+      };
+    });
+    const probe = async (timeoutMs: number, remainingMs: number): Promise<void> => {
+      if (!portWasFree || patient !== undefined) {
+        if ((await probeUrl(readyUrl, timeoutMs, signal)) === 'ready') markReady();
+        return;
+      }
+      const own = new AbortController();
+      patient = own;
+      const result = await probeUrl(readyUrl, remainingMs, signal === undefined ? own.signal : AbortSignal.any([signal, own.signal]));
+      patient = undefined;
+      if (result === 'ready') markReady();
+    };
     for (;;) {
       if (aborted()) {
         await this.stop(force);
@@ -214,6 +249,11 @@ export class ManagedProcess {
       if (exit !== undefined) {
         throw this.unreachable(`${this.label} ${describeExit(exit)} before becoming ready`, logOffset);
       }
+      if (ready) {
+        patient?.abort();
+        this.watching = true;
+        return;
+      }
       const remaining = deadline - Date.now();
       if (remaining <= 0) {
         await this.stop(force);
@@ -227,11 +267,9 @@ export class ManagedProcess {
         );
       }
       const untilHalf = noticed ? Number.POSITIVE_INFINITY : Math.max(READY_POLL_MIN_MS, remaining - half);
-      if (await answers(readyUrl, Math.min(READY_PROBE_TIMEOUT_MS, remaining, untilHalf), signal)) {
-        if (exit !== undefined || aborted()) continue;
-        this.watching = true;
-        return;
-      }
+      const probeMs = Math.min(READY_PROBE_TIMEOUT_MS, remaining, untilHalf);
+      await waitAtMost(Promise.race([probe(probeMs, remaining), answered]), probeMs);
+      if (ready) continue;
       await Promise.race([
         sleep(Math.min(pollMs, untilHalf, Math.max(0, deadline - Date.now())), signal).catch(() => undefined),
         exited,

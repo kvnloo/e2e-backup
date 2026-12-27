@@ -735,10 +735,12 @@ describe('ManagedProcess stall diagnostics', () => {
   });
 });
 
-async function alreadyRunning(): Promise<{ url: string; close: () => Promise<void> }> {
-  const server = http.createServer((_request, response) => {
-    response.statusCode = 200;
-    response.end('ok');
+async function alreadyRunning({ answerAfterMs = 0, resetsFirst = false } = {}): Promise<{ url: string; close: () => Promise<void> }> {
+  let requests = 0;
+  const server = http.createServer((request, response) => {
+    requests += 1;
+    if (resetsFirst && requests === 1) request.socket.resetAndDestroy();
+    else setTimeout(() => response.end('ok'), answerAfterMs);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -837,6 +839,20 @@ describe('ManagedProcess reuseExisting', () => {
       await running.close();
     }
   });
+
+  it.each([
+    { name: 'answers slowly', resetsFirst: false },
+    { name: 'resets its first connection, then answers slowly', resetsFirst: true },
+  ])('does not take a server that already held the port for the app it started when it $name', async ({ resetsFirst }) => {
+    const running = await alreadyRunning({ answerAfterMs: 2_500, resetsFirst });
+    const app = new ManagedProcess('command', { ...serverApp(false), startupTimeout: 6_000 }, dir, running.url, { ci: false });
+    try {
+      await expect(app.start()).rejects.toMatchObject({ code: 'APP_UNREACHABLE' });
+    } finally {
+      await app.stop();
+      await running.close();
+    }
+  }, 20_000);
 
   it('spends the preflight probe from startupTimeout: a slow answer past the budget is APP_UNREACHABLE on time', async () => {
     const server = http.createServer((_request, response) => {

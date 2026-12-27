@@ -2,6 +2,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import { InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { ManagedProcess } from '../../src/run/managed-process.ts';
@@ -179,6 +180,42 @@ describe('ManagedProcess', () => {
     const failure = await app.start().catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(InfrastructureError);
     expect((failure as InfrastructureError).message).toContain('was not reachable');
+  }, 20_000);
+
+  it.each([
+    { name: 'answers every request after 4.5 seconds', handler: '(request, response) => setTimeout(() => response.end(), 4_500)' },
+    { name: 'never answers its first request', handler: '(request, response) => { if (seen++ > 0) response.end(); }' },
+    {
+      name: 'exits if its answer is cut off half a second in',
+      handler: `(request, response) => {
+        response.on('close', () => { if (!response.writableFinished) process.exit(1); });
+        response.write('first');
+        setTimeout(() => response.end('last'), 500);
+      }`,
+    },
+  ])('becomes ready and stays up when the app $name', async ({ handler }) => {
+    const port = await freePort();
+    const exits: string[] = [];
+    const app = new ManagedProcess(
+      'app.command',
+      {
+        executable: process.execPath,
+        args: ['-e', `let seen = 0; require('node:http').createServer(${handler}).listen(${port}, '127.0.0.1');`],
+        startupTimeout: 10_001,
+        shutdownTimeout: 2_000,
+      },
+      os.tmpdir(),
+      `http://127.0.0.1:${port}/`,
+      { unexpectedExit: (cause) => exits.push(cause.message) },
+    );
+    try {
+      await app.start();
+      // oxlint-disable-next-line e2e/no-test-sleep -- deliberate negative wait: the app must not exit after it is ready
+      await sleep(1_000);
+      expect(exits).toEqual([]);
+    } finally {
+      await app.stop();
+    }
   }, 20_000);
 
   it('with reuseExisting, starts and owns the app when nothing answers at readyUrl yet', async () => {
