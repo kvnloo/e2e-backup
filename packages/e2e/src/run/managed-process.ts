@@ -97,7 +97,7 @@ function describeExit(exit: ExitStatus): string {
   return exit.code === null ? `was terminated by ${exit.signal}` : `exited with code ${exit.code}`;
 }
 
-type Probe = 'ready' | 'not-ready' | 'refused';
+type Probe = 'ready' | 'not-ready' | 'refused' | 'timed-out';
 
 function isRefused(cause: unknown): boolean {
   if (!(cause instanceof Error)) return false;
@@ -106,15 +106,13 @@ function isRefused(cause: unknown): boolean {
 }
 
 async function probeUrl(url: string, timeoutMs: number, signal?: AbortSignal): Promise<Probe> {
-  const body = new AbortController();
   try {
-    const signals = [AbortSignal.timeout(timeoutMs), body.signal, ...(signal === undefined ? [] : [signal])];
-    const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.any(signals) });
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const response = await fetch(url, { redirect: 'manual', signal: signal === undefined ? timeout : AbortSignal.any([timeout, signal]) });
     return response.status >= 200 && response.status <= 499 ? 'ready' : 'not-ready';
   } catch (cause) {
+    if (cause instanceof Error && cause.name === 'TimeoutError') return 'timed-out';
     return isRefused(cause) ? 'refused' : 'not-ready';
-  } finally {
-    setTimeout(() => body.abort(), READY_PROBE_TIMEOUT_MS).unref();
   }
 }
 
@@ -212,10 +210,11 @@ export class ManagedProcess {
     });
 
     const portWasFree = before === 'refused';
-    const half = Math.ceil(startupTimeout / 2);
+    const half = startupTimeout / 2;
     let noticed = half < PROGRESS_NOTICE_MIN_MS;
     let pollMs = READY_POLL_MIN_MS;
     let ready = false;
+    let answersSlowly = false;
     let markReady = (): void => undefined;
     const answered = new Promise<void>((resolve) => {
       markReady = () => {
@@ -224,15 +223,21 @@ export class ManagedProcess {
       };
     });
     const probe = async (timeoutMs: number, remainingMs: number): Promise<void> => {
-      if (!portWasFree || patient !== undefined) {
-        if ((await probeUrl(readyUrl, timeoutMs, signal)) === 'ready') markReady();
+      if (!portWasFree || !answersSlowly || patient !== undefined) {
+        const result = await probeUrl(readyUrl, timeoutMs, signal);
+        if (result === 'ready') markReady();
+        if (result !== 'timed-out' || timeoutMs === READY_PROBE_TIMEOUT_MS) answersSlowly = result === 'timed-out';
         return;
       }
       const own = new AbortController();
       patient = own;
+      const sentAt = Date.now();
       const result = await probeUrl(readyUrl, remainingMs, signal === undefined ? own.signal : AbortSignal.any([signal, own.signal]));
       patient = undefined;
+      answersSlowly = false;
       if (result === 'ready') markReady();
+      const spent = result === 'ready' ? 0 : Date.now() - sentAt;
+      setTimeout(() => own.abort(), Math.max(0, READY_PROBE_TIMEOUT_MS - spent)).unref();
     };
     for (;;) {
       if (aborted()) {

@@ -845,7 +845,7 @@ describe('ManagedProcess reuseExisting', () => {
     { name: 'resets its first connection, then answers slowly', resetsFirst: true },
   ])('does not take a server that already held the port for the app it started when it $name', async ({ resetsFirst }) => {
     const running = await alreadyRunning({ answerAfterMs: 2_500, resetsFirst });
-    const app = new ManagedProcess('command', { ...serverApp(false), startupTimeout: 6_000 }, dir, running.url, { ci: false });
+    const app = new ManagedProcess('command', { ...serverApp(false), startupTimeout: 8_000 }, dir, running.url, { ci: false });
     try {
       await expect(app.start()).rejects.toMatchObject({ code: 'APP_UNREACHABLE' });
     } finally {

@@ -183,25 +183,42 @@ describe('ManagedProcess', () => {
   }, 20_000);
 
   it.each([
-    { name: 'answers every request after 4.5 seconds', handler: '(request, response) => setTimeout(() => response.end(), 4_500)' },
-    { name: 'never answers its first request', handler: '(request, response) => { if (seen++ > 0) response.end(); }' },
     {
-      name: 'exits if its answer is cut off half a second in',
+      name: 'takes 4.5 seconds to answer and exits if the answer is cut off',
       handler: `(request, response) => {
-        response.on('close', () => { if (!response.writableFinished) process.exit(1); });
-        response.write('first');
-        setTimeout(() => response.end('last'), 500);
+        setTimeout(() => {
+          response.on('close', () => { if (!response.writableFinished) process.exit(1); });
+          response.write('first');
+          setTimeout(() => response.end('last'), 100);
+        }, 4_500);
       }`,
+      watchMs: 1_000,
     },
-  ])('becomes ready and stays up when the app $name', async ({ handler }) => {
+    {
+      name: 'takes one connection at a time, ignores its first request and never finishes a 503 to its second',
+      handler: `(request, response) => {
+        seen += 1;
+        if (seen === 2) response.writeHead(503).write('starting');
+        if (seen > 2) response.end();
+      }`,
+      maxConnections: 1,
+    },
+    { name: 'never answers what it gets in its first 3 seconds', handler: '(request, response) => { if (performance.now() > 3_000) response.end(); }' },
+  ])('becomes ready and stays up when the app $name', async ({ handler, maxConnections, watchMs }) => {
     const port = await freePort();
     const exits: string[] = [];
     const app = new ManagedProcess(
       'app.command',
       {
         executable: process.execPath,
-        args: ['-e', `let seen = 0; require('node:http').createServer(${handler}).listen(${port}, '127.0.0.1');`],
-        startupTimeout: 10_001,
+        args: [
+          '-e',
+          `let seen = 0;
+          const server = require('node:http').createServer(${handler});
+          server.maxConnections = ${maxConnections ?? 100};
+          server.listen(${port}, '127.0.0.1');`,
+        ],
+        startupTimeout: 10_000,
         shutdownTimeout: 2_000,
       },
       os.tmpdir(),
@@ -211,7 +228,7 @@ describe('ManagedProcess', () => {
     try {
       await app.start();
       // oxlint-disable-next-line e2e/no-test-sleep -- deliberate negative wait: the app must not exit after it is ready
-      await sleep(1_000);
+      if (watchMs !== undefined) await sleep(watchMs);
       expect(exits).toEqual([]);
     } finally {
       await app.stop();
