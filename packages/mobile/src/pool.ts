@@ -104,6 +104,10 @@ interface LocalSource {
   candidates(signal: AbortSignal, taken: ReadonlySet<string>): Promise<readonly SlotBinding[]>;
 }
 
+export function harmonyDevice(options: MobileOptions): string | undefined {
+  return process.env[DEVICE_VARIABLE]?.trim() || (typeof options.device === 'string' ? options.device : undefined);
+}
+
 export async function harmonyPhone(client: AgentDeviceClient, binding: Pick<SlotBinding, 'device' | 'deviceId'> | undefined, session: string, signal: AbortSignal, reclaim?: (owner: string) => Promise<boolean>): Promise<HarmonyPhone> {
   const selected = binding?.deviceId ?? binding?.device;
   const inventory = await runCommand('devices', () => client.devices.list({ platform: 'harmonyos' }), signal);
@@ -502,8 +506,8 @@ export class DevicePool {
     if (device !== undefined && skip.has(reservationId(this.options.platform, device))) return undefined;
     if (this.options.platform === 'harmonyos') {
       if (!primary) return undefined;
-      const selected = device ?? (process.env[DEVICE_VARIABLE]?.trim() || undefined) ?? this.options.device;
-      const phone = await this.harmonyPhone(this.createClient(session), typeof selected === 'string' ? { device: selected } : undefined, session, signal);
+      const selected = device ?? harmonyDevice(this.options);
+      const phone = await this.harmonyPhone(this.createClient(session), { device: selected }, session, signal);
       if (skip.has(phone.id) || skip.has(reservationId(this.options.platform, phone.id)) || (reserve !== undefined && !reserve(phone.id))) return undefined;
       return { deviceId: phone.id, session };
     }

@@ -9,7 +9,7 @@ import type { AgentDeviceClient, MobileOptions } from './options.ts';
 import { deviceSelection, type SlotBinding } from './bindings.ts';
 import { parsePlistDict } from './plist.ts';
 import { attachTarget, type AttachedSession } from './attach.ts';
-import { bindConfiguredDevices, harmonyPhone, isDeviceList, listDevices } from './pool.ts';
+import { bindConfiguredDevices, harmonyDevice, harmonyPhone, isDeviceList, listDevices } from './pool.ts';
 import type { MobileRuntime } from './worker.ts';
 
 const MACHINE_CHECKS = new Set(['agent-device', 'toolchain', 'ios-runner-cache']);
@@ -142,7 +142,7 @@ async function doctorTargets(
   signal: AbortSignal,
 ): Promise<readonly { readonly name: string | undefined; readonly binding: SlotBinding | undefined }[]> {
   if (found !== undefined) return [{ name: found.deviceName, binding: { deviceId: found.deviceId } }];
-  if (options.platform === 'harmonyos') return devices.map((name) => ({ name, binding: undefined }));
+  if (options.platform === 'harmonyos') return [{ name: harmonyDevice(options), binding: undefined }];
   return (await doctorBindings(devices, options, client, signal)).map((binding, index) => ({ name: devices[index], binding }));
 }
 

@@ -92,7 +92,12 @@ describe('doctor', () => {
     ]);
   });
 
-  it.each(['HDC-A', 'Phone A'])('resolves the selected HarmonyOS phone %s to its HDC serial', async (device) => {
+  it.each([
+    ['HDC-A', ''],
+    ['Phone A', ''],
+    ['HDC-B', 'HDC-A'],
+  ])('resolves the selected HarmonyOS phone %s with E2E_DEVICE=%s to its HDC serial', async (device, override) => {
+    vi.stubEnv('E2E_DEVICE', override);
     const h = doctorHarness({ platform: 'harmonyos', device });
     const phone = { platform: 'harmonyos', kind: 'device', target: 'mobile', booted: true };
     h.fake.respond('devices.list', () => [
