@@ -586,10 +586,9 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       return declared.pointerActions;
     },
     pointerActionHint(kind) {
-      const hint = handle?.pointerActionHint;
-      if (hint === undefined) return undefined;
+      if (handle?.pointerActionHint === undefined) return undefined;
       try {
-        const text = hint.call(handle, kind);
+        const text = handle.pointerActionHint(kind);
         return typeof text === 'string' && text.trim() !== '' ? text.trim() : undefined;
       } catch {
         return undefined;

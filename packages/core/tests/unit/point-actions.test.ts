@@ -2,7 +2,7 @@ import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 import type { ActionContext, ExecutorActions, ExecutorObservation, ExecutorObserveOptions, ExecutorPixels, ExecutorVerb } from '../../src/agent/executor.ts';
 import { grammarTools } from '../../src/agent/primitives.ts';
-import { isScreenOutput } from '../../src/agent/screen-update.ts';
+import { isScreenOutput, type ScreenOutput } from '../../src/agent/screen-update.ts';
 import { defineEngine, EngineError, type EngineCall, type PointerActionKind } from '../../src/engine/index.ts';
 import { createHandleSession } from '../../src/engine/session.ts';
 import { TestError } from '../../src/internal/errors.ts';
@@ -18,10 +18,15 @@ function makePixels(marker: number): ExecutorPixels {
   };
 }
 
+function expectScreenOutput(value: unknown): Exclude<ScreenOutput, string> {
+  expect(isScreenOutput(value)).toBe(true);
+  if (!isScreenOutput(value)) throw new Error('expected ScreenOutput with pixels');
+  return value;
+}
+
 const CALL_OPTIONS = { toolCallId: 'call-1', messages: [], context: undefined };
 const ENGINE_CALL: EngineCall = { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' };
 
-/** Builds a minimal `ActionContext` and records the `pixels` flag of every `observe` call. */
 function makeContext(overrides: {
   readonly verbs?: readonly ExecutorVerb[];
   readonly actions?: Partial<ExecutorActions>;
@@ -49,6 +54,7 @@ function makeContext(overrides: {
     secondaryTap: noop,
     hover: noop,
     type: noop,
+    typeParam: async () => 'filled',
     typeSecret: noop,
     press: noop,
     select: noop,
@@ -100,7 +106,6 @@ describe('point action screenshot payloads', () => {
     });
     const tools = grammarTools(context);
 
-    // Enter pixel mode via screenshot.
     const shot = await tools['screenshot']!.execute!({}, CALL_OPTIONS);
     expect(isScreenOutput(shot)).toBe(true);
     expect(pixelRequests.at(-1)).toBe(true);
@@ -151,7 +156,6 @@ describe('point action screenshot payloads', () => {
     const tools = grammarTools(context);
     await tools['screenshot']!.execute!({}, CALL_OPTIONS);
 
-    // Bare-point verbs always capture fresh pixels, even when the coordinate falls inside a listed control's rect.
     for (const [name, input] of [
       ['tap_at', { x: 50, y: 50 }],
       ['hover_at', { x: 50, y: 50 }],
@@ -167,7 +171,6 @@ describe('point action screenshot payloads', () => {
       expect(pixelRequests.at(-1), `${name} captures pixels`).toBe(true);
     }
 
-    // Node-resolved type_at / press_at / select_at still omit redundant PNGs.
     for (const [name, input] of [
       ['type_at', { x: 50, y: 50, value: 'ada' }],
       ['press_at', { x: 50, y: 50, key: 'Enter' }],
@@ -198,13 +201,10 @@ describe('point action screenshot payloads', () => {
     const tools = grammarTools(context);
     await tools['screenshot']!.execute!({}, CALL_OPTIONS);
 
-    const typed = await tools['type_at']!.execute!({ x: 50, y: 50, value: 'yo' }, CALL_OPTIONS);
-    expect(isScreenOutput(typed)).toBe(true);
+    const typed = expectScreenOutput(await tools['type_at']!.execute!({ x: 50, y: 50, value: 'yo' }, CALL_OPTIONS));
     expect(pixelRequests.at(-1)).toBe(true);
-    if (isScreenOutput(typed)) {
-      expect(typed.text).toContain('is not an input; tapped it to focus it and typed through the keyboard');
-      expect(typed.text).toContain('the screenshot changed');
-    }
+    expect(typed.text).toContain('is not an input; tapped it to focus it and typed through the keyboard');
+    expect(typed.text).toContain('the screenshot changed');
   });
 
   it('omits PNGs on pre-dispatch refusals, but keeps PNGs on post-dispatch and ACTION_MAY_HAVE_COMMITTED failures', async () => {
@@ -237,7 +237,6 @@ describe('point action screenshot payloads', () => {
     expect(typeof refusedSelect).toBe('string');
     expect(noBarePixels.at(-1)).toBe(false);
 
-    // Uncertain commit or post-dispatch error keeps visual feedback across every bare-point verb.
     let frame = 1;
     const uncertain = () => {
       frame += 1;
@@ -275,7 +274,6 @@ describe('point action screenshot payloads', () => {
       expect(barePixels.at(-1), `${name} captures pixels on post-dispatch failure`).toBe(true);
     }
 
-    // swipe_at also preserves screenshots on ACTION_MAY_HAVE_COMMITTED.
     const { context: swipeContext, pixelRequests: swipePixels } = makeContext({
       frame: () => frame,
       verbs: ['tap', 'swipeAt'],
@@ -306,27 +304,19 @@ describe('point action screenshot payloads', () => {
     const tools = grammarTools(context);
     await tools['screenshot']!.execute!({}, CALL_OPTIONS);
 
-    // Focus tap repaints frame 1 -> 2, then pressKey fails with INVALID_ARGUMENT.
-    const invalidPress = await tools['press_at']!.execute!({ x: 300, y: 300, key: 'NotAKey' }, CALL_OPTIONS);
-    expect(isScreenOutput(invalidPress)).toBe(true);
+    const invalidPress = expectScreenOutput(await tools['press_at']!.execute!({ x: 300, y: 300, key: 'NotAKey' }, CALL_OPTIONS));
     expect(pixelRequests.at(-1)).toBe(true);
-    if (isScreenOutput(invalidPress)) expect(invalidPress.text).toContain('the screenshot changed');
+    expect(invalidPress.text).toContain('the screenshot changed');
 
-    // A subsequent no-op tap sees frame 2 === frame 2 and reports no change instead of crediting the earlier focus tap.
-    const noOp = await tools['tap_at']!.execute!({ x: 350, y: 350 }, CALL_OPTIONS);
-    expect(isScreenOutput(noOp)).toBe(true);
-    if (isScreenOutput(noOp)) {
-      expect(noOp.text).not.toContain('the screenshot changed');
-      expect(noOp.text).toContain('The screen did not change');
-    }
+    const noOp = expectScreenOutput(await tools['tap_at']!.execute!({ x: 350, y: 350 }, CALL_OPTIONS));
+    expect(noOp.text).not.toContain('the screenshot changed');
+    expect(noOp.text).toContain('The screen did not change');
 
-    // Same for UNSUPPORTED_CAPABILITY on pressKey after a focus tap.
     frame = 3;
     const unsupportedPress = await tools['press_at']!.execute!({ x: 300, y: 300, key: '+' }, CALL_OPTIONS);
     expect(isScreenOutput(unsupportedPress)).toBe(true);
     expect(pixelRequests.at(-1)).toBe(true);
 
-    // Listed-node keyboard fallback: tap completes, then typeText fails with UNSUPPORTED_CAPABILITY.
     let fallbackFrame = 1;
     const { context: fbContext, pixelRequests: fbPixels } = makeContext({
       frame: () => fallbackFrame,
@@ -347,10 +337,9 @@ describe('point action screenshot payloads', () => {
     });
     const fbTools = grammarTools(fbContext);
     await fbTools['screenshot']!.execute!({}, CALL_OPTIONS);
-    const failedFallback = await fbTools['type_at']!.execute!({ x: 50, y: 50, value: 'yo' }, CALL_OPTIONS);
-    expect(isScreenOutput(failedFallback)).toBe(true);
+    const failedFallback = expectScreenOutput(await fbTools['type_at']!.execute!({ x: 50, y: 50, value: 'yo' }, CALL_OPTIONS));
     expect(fbPixels.at(-1)).toBe(true);
-    if (isScreenOutput(failedFallback)) expect(failedFallback.text).toContain('the screenshot changed');
+    expect(failedFallback.text).toContain('the screenshot changed');
   });
 });
 
@@ -361,6 +350,7 @@ describe('HandleSession pointerActionHint', () => {
       name: 'hinted',
       version: '1.0.0',
       platform: 'macos',
+      appIdentity: () => 'hinted',
       start: async () => ({
         launch: async () => ({
           actions: { kinds: ['tap'] },
@@ -372,7 +362,6 @@ describe('HandleSession pointerActionHint', () => {
       }),
     });
     const runtime = await engine.start!({
-      app: { declared: {} },
       projectRoot: process.cwd(),
       headed: false,
       signal: ENGINE_CALL.signal,

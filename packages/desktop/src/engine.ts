@@ -21,7 +21,6 @@ const ACTIONS: readonly LocatorActionKind[] = ['tap', 'secondaryTap', 'fill', 'c
 
 const PHYSICAL_ACTIONS: readonly LocatorActionKind[] = [...ACTIONS, 'doubleTap', 'hover'];
 const PHYSICAL_POINTER_ACTIONS: readonly PointerActionKind[] = ['tap', 'doubleTap', 'secondaryTap', 'hover'];
-/** Guidance shown when a caller tries coordinate pointer actions without `physicalInput`. */
 const PHYSICAL_INPUT_HINT = 'reopen with physicalInput: true (desktop({ physicalInput: true })) to enable coordinate pointer actions on unlisted content';
 
 /** One desktop context. Its operations fail with `INVALID_STATE` after disposal. */

@@ -254,7 +254,6 @@ describe('ScreenPresenter', () => {
     const shot = (byte: number) => ({ data: new Uint8Array([byte]), mediaType: 'image/png' as const, width: 1, height: 1, scale: 1, maskedRegionCount: 0 });
     const textOf = (output: ReturnType<ScreenPresenter['present']>) => (typeof output === 'string' ? output : output.text);
 
-    // A -> B (omitted) -> B (no-op with pixels) must not attribute the earlier repaint to the no-op.
     const presenter = new ScreenPresenter();
     presenter.open(screen('b1', HOME, { pixels: shot(1) }));
     presenter.present(screen('b2', HOME), { lead: 'Typed into #n6.', expectChange: true });
@@ -264,7 +263,6 @@ describe('ScreenPresenter', () => {
     expect(afterNoOp).toContain('No prior screenshot baseline was available to compare against');
     expect(reportsNoEffect(afterNoOp)).toBe(true);
 
-    // A -> B (omitted) -> A (restored with pixels) must not falsely claim "The screen did not change".
     const inverse = new ScreenPresenter();
     inverse.open(screen('b1', HOME, { pixels: shot(1) }));
     inverse.present(screen('b2', HOME), { lead: 'Typed into #n6.', expectChange: true });
@@ -272,8 +270,6 @@ describe('ScreenPresenter', () => {
     expect(restored).not.toContain('had no visible effect');
     expect(restored).toContain('No prior screenshot baseline was available to compare against');
 
-    // An action with expectChange: false (e.g. keyboard fallback) after a pixel-omitting action
-    // must not claim "Screen unchanged" when attaching an uncompared screenshot, and must not trigger reportsNoEffect.
     const fallback = new ScreenPresenter();
     fallback.open(screen('b1', HOME, { pixels: shot(1) }));
     fallback.present(screen('b2', HOME), { lead: 'Typed into #n6.', expectChange: true });
@@ -282,7 +278,6 @@ describe('ScreenPresenter', () => {
     expect(uncomparedNoExpect).toContain('no prior screenshot baseline was available to compare against');
     expect(reportsNoEffect(uncomparedNoExpect)).toBe(false);
 
-    // Even a pixel-omitting refusal clears the digest so an independent repaint during the refusal cannot credit a later no-op.
     const refused = new ScreenPresenter();
     refused.open(screen('b1', HOME, { pixels: shot(1) }));
     refused.present(screen('b2', HOME), { lead: 'select_at (10, 10) failed: nothing listed.' });

@@ -935,7 +935,6 @@ function isInViewport(rect: SemanticNode['rect'], viewport: { readonly width: nu
   return rect.x < viewport.width && rect.y < viewport.height && rect.x + rect.width > 0 && rect.y + rect.height > 0;
 }
 
-/** True when an action threw a capability, argument, policy, or target-resolution refusal before dispatching input. */
 function isPreDispatchRefusal(cause: unknown): boolean {
   if (hasCause(cause, ({ code }) => code === 'ACTION_MAY_HAVE_COMMITTED')) return false;
   return hasCause(

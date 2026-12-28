@@ -1,13 +1,3 @@
-/**
- * Point-addressed actions on desktop-style handles:
- * - Hitting an unlisted point without bare-point pointer actions surfaces the
- *   engine's actionable `pointerActionHint` (e.g. `physicalInput: true`) and
- *   avoids attaching a redundant screenshot PNG on the refusal.
- * - Point actions that resolve by id to a listed accessibility node omit
- *   redundant full-window PNG screenshots, while bare-point actions and
- *   unlisted-content actions still attach visual feedback.
- */
-
 import { encodeSync } from '@swc/anyfiles-image';
 import { describe, expect, it } from 'vitest';
 import { defineEngine, EngineError, type ObservationPixels, type PointerActionKind } from '@e2e-dev/core/lib/engine/index';
@@ -47,6 +37,7 @@ describe('desktop-style point actions and screenshot payloads', () => {
       name: 'desktop-stub',
       version: '1.0.0',
       platform: 'macos',
+      appIdentity: () => 'desktop-stub',
       start: startWith({
         actions: { kinds: ['tap', 'hover', 'fill', 'press', 'selectOption', 'dragTo'] },
         perform: async (ref, action) => {
@@ -72,21 +63,13 @@ describe('desktop-style point actions and screenshot payloads', () => {
       currentTurn = n;
       pixelsByTurn[n] = 0;
       if (n === 0) return [{ toolName: 'screenshot', input: {} }];
-      // Listed button -> resolved by id, no PNG.
       if (n === 1) return [{ toolName: 'tap_at', input: { x: 50, y: 25 } }];
-      // Unlisted canvas point -> refused with physicalInput hint, no PNG.
       if (n === 2) return [{ toolName: 'tap_at', input: { x: 300, y: 300 } }];
-      // Listed textbox -> filled by id, no PNG.
       if (n === 3) return [{ toolName: 'type_at', input: { x: 50, y: 65, value: 'cpu' } }];
-      // Unlisted point for type_at -> refused with physicalInput hint, no PNG.
       if (n === 4) return [{ toolName: 'type_at', input: { x: 300, y: 300, value: 'hi' } }];
-      // Unlisted point for hover_at -> refused with physicalInput hint, no PNG.
       if (n === 5) return [{ toolName: 'hover_at', input: { x: 300, y: 300 } }];
-      // Unlisted point for press_at -> refused with physicalInput hint, no PNG.
       if (n === 6) return [{ toolName: 'press_at', input: { x: 300, y: 300, key: 'Enter' } }];
-      // Unlisted drag_at -> refused with physicalInput hint, no PNG.
       if (n === 7) return [{ toolName: 'drag_at', input: { x: 300, y: 300, to_x: 350, to_y: 350 } }];
-      // Listed combobox -> selected by id, no PNG.
       if (n === 8) return [{ toolName: 'select_at', input: { x: 50, y: 105, value: 'Fast' } }];
       return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'checked point actions' } }];
     });
@@ -94,7 +77,6 @@ describe('desktop-style point actions and screenshot payloads', () => {
     const { fixtures, session } = await attemptFixtures(engine, { config: { agents: { default: { model } } } });
     await fixtures.agent.act('test desktop point actions');
 
-    // `screen.tapAt` also surfaces the engine's hint when pointerActions lacks 'tap'.
     await expect(fixtures.screen.tapAt({ x: 300, y: 300 })).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
       message: expect.stringContaining('physicalInput: true'),
@@ -102,28 +84,21 @@ describe('desktop-style point actions and screenshot payloads', () => {
     await session.close({ signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' });
 
     expect(performed).toEqual(['tap:btn', 'fill:input', 'selectOption:select']);
-    // loopCalls[1] receives the result of call 0 (`screenshot`).
     expect(loopCalls[1]!.lastToolResult).toContain('"type":"file"');
-    // loopCalls[2] receives call 1 (`tap_at` on listed button): resolved by id, no PNG.
     expect(loopCalls[2]!.lastToolResult).toMatch(/Tapped #\S+ button "Inspect", the control at \(50, 25\)\./);
     expect(loopCalls[2]!.lastToolResult).not.toContain('"type":"file"');
-    // loopCalls[3] receives call 2 (`tap_at` on unlisted point): hint included, no PNG.
     expect(loopCalls[3]!.lastToolResult).toContain('UNSUPPORTED_CAPABILITY');
     expect(loopCalls[3]!.lastToolResult).toContain('physicalInput: true');
     expect(loopCalls[3]!.lastToolResult).not.toContain('"type":"file"');
-    // loopCalls[4] receives call 3 (`type_at` on listed textbox): filled by id, no PNG.
     expect(loopCalls[4]!.lastToolResult).toMatch(/Typed into #\S+ textbox "Filter", the control at \(50, 65\)\./);
     expect(loopCalls[4]!.lastToolResult).not.toContain('"type":"file"');
-    // loopCalls[5..8] receive calls 4..7 (unlisted type_at, hover_at, press_at, drag_at): hint included, no PNG.
     for (const idx of [5, 6, 7, 8]) {
       expect(loopCalls[idx]!.lastToolResult).toContain('UNSUPPORTED_CAPABILITY');
       expect(loopCalls[idx]!.lastToolResult).toContain('physicalInput: true');
       expect(loopCalls[idx]!.lastToolResult).not.toContain('"type":"file"');
     }
-    // loopCalls[9] receives call 8 (`select_at` on listed combobox): selected by id, no PNG.
     expect(loopCalls[9]!.lastToolResult).toMatch(/Selected "Fast" in #\S+ combobox "Mode"/);
     expect(loopCalls[9]!.lastToolResult).not.toContain('"type":"file"');
-    // Only call 0 (`screenshot`) requested pixels from the engine; calls 1-8 requested none.
     expect(pixelsByTurn[0]).toBeGreaterThan(0);
     expect(pixelsByTurn.slice(1, 9)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
   });
@@ -138,6 +113,7 @@ describe('desktop-style point actions and screenshot payloads', () => {
       name: 'desktop-physical-stub',
       version: '1.0.0',
       platform: 'macos',
+      appIdentity: () => 'desktop-physical-stub',
       start: startWith({
         actions: { kinds: ['tap', 'fill', 'press'] },
         perform: async (_ref, action) => {
@@ -170,15 +146,10 @@ describe('desktop-style point actions and screenshot payloads', () => {
       currentTurn = n;
       pixelsByTurn[n] = 0;
       if (n === 0) return [{ toolName: 'screenshot', input: {} }];
-      // Listed textbox resolved by id -> no redundant PNG.
       if (n === 1) return [{ toolName: 'type_at', input: { x: 50, y: 65, value: 'cpu' } }];
-      // Listed textbox press resolved by id -> no redundant PNG.
       if (n === 2) return [{ toolName: 'press_at', input: { x: 50, y: 65, key: 'Enter' } }];
-      // Bare-point tap inside a listed button -> dispatched via performAt, fresh PNG attached.
       if (n === 3) return [{ toolName: 'tap_at', input: { x: 50, y: 25 } }];
-      // Bare-point tap on unlisted canvas -> fresh PNG attached.
       if (n === 4) return [{ toolName: 'tap_at', input: { x: 300, y: 300 } }];
-      // Bare-point tap that fails with ACTION_MAY_HAVE_COMMITTED -> fresh PNG attached.
       if (n === 5) return [{ toolName: 'tap_at', input: { x: 350, y: 350 } }];
       return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'done' } }];
     });
@@ -188,10 +159,8 @@ describe('desktop-style point actions and screenshot payloads', () => {
     await session.close({ signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' });
 
     expect(pointerCalls).toEqual(['tap@50,25', 'tap@300,300', 'tap@350,350']);
-    // Calls 1 & 2 (`type_at`, `press_at` on listed textbox) omitted redundant PNGs.
     expect(loopCalls[2]!.lastToolResult).not.toContain('"type":"file"');
     expect(loopCalls[3]!.lastToolResult).not.toContain('"type":"file"');
-    // Calls 3, 4 & 5 (`tap_at` bare-point inside button, unlisted, and uncertain-commit failure) attached PNGs.
     expect(loopCalls[4]!.lastToolResult).toContain('"type":"file"');
     expect(loopCalls[5]!.lastToolResult).toContain('"type":"file"');
     expect(loopCalls[6]!.lastToolResult).toContain('"type":"file"');
@@ -211,16 +180,14 @@ describe('desktop-style point actions and screenshot payloads', () => {
       name: 'repaint-stub',
       version: '1.0.0',
       platform: 'macos',
+      appIdentity: () => 'repaint-stub',
       start: startWith({
         actions: { kinds: ['tap', 'fill'] },
         perform: async () => {
-          // Filling the listed textbox repaints an unlisted canvas to FRAME_B without changing the tree.
           frame = FRAME_B;
         },
         pointerActions: { kinds: ['tap'] },
-        performAt: async () => {
-          // No-op on the canvas: frame remains FRAME_B.
-        },
+        performAt: async () => {},
         observe: async (options) =>
           snapshot(SCREEN_NODES, options?.pixels === true ? { pixels: frame, maskedRegionCount: 0 } : {}),
       }),
@@ -243,7 +210,6 @@ describe('desktop-style point actions and screenshot payloads', () => {
     await expect(fixtures.agent.act('paint then no-op')).rejects.toThrow();
     await session.close({ signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' });
 
-    // The same-turn verdict on turn 2 must be rejected because the earlier listed action invalidated the pixel baseline.
     expect(loopCalls[3]!.lastToolResult).toContain('Rejected: tap_at had no visible effect in this turn');
   });
 
@@ -253,12 +219,12 @@ describe('desktop-style point actions and screenshot payloads', () => {
       name: 'focus-refusal-stub',
       version: '1.0.0',
       platform: 'macos',
+      appIdentity: () => 'focus-refusal-stub',
       start: startWith({
         actions: { kinds: ['tap'] },
         perform: async () => undefined,
         pointerActions: { kinds: ['tap'] },
         performAt: async (point) => {
-          // Focus tap at (300, 300) repaints the canvas; later tap at (350, 350) is a no-op.
           if (point.x === 300) frame = FRAME_B;
         },
         keyboard: {
@@ -287,10 +253,8 @@ describe('desktop-style point actions and screenshot payloads', () => {
     await expect(fixtures.agent.act('focus tap then invalid key then no-op')).rejects.toThrow();
     await session.close({ signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' });
 
-    // Call 1 (`press_at`) dispatched the focus tap, so its failure result must attach the updated PNG.
     expect(loopCalls[2]!.lastToolResult).toContain('"type":"file"');
     expect(loopCalls[2]!.lastToolResult).toContain('the screenshot changed');
-    // Call 2 (`tap_at` no-op + same-turn verdict) must be rejected instead of inheriting the focus tap's repaint.
     expect(loopCalls[3]!.lastToolResult).toContain('Rejected: tap_at had no visible effect in this turn');
   });
 
@@ -301,6 +265,7 @@ describe('desktop-style point actions and screenshot payloads', () => {
       name: 'canvas-delay-stub',
       version: '1.0.0',
       platform: 'macos',
+      appIdentity: () => 'canvas-delay-stub',
       start: startWith({
         actions: { kinds: ['tap', 'selectOption'] },
         perform: async () => undefined,
@@ -327,9 +292,7 @@ describe('desktop-style point actions and screenshot payloads', () => {
     await fixtures.agent.act('refused select_at then delayed canvas tap');
     await session.close({ signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' });
 
-    // Call 0 (`select_at` on empty canvas) failed pre-dispatch without pixels.
     expect(loopCalls[1]!.lastToolResult).not.toContain('"type":"file"');
-    // Call 1 (`tap_at`) must still wait out the 300 ms canvas redraw instead of short-circuiting on FRAME_A.
     expect(loopCalls[2]!.lastToolResult).toContain('"type":"file"');
     expect(loopCalls[2]!.lastToolResult).toContain('no prior screenshot baseline was available to compare against');
     expect(observedRedrawn).toBe(true);
@@ -342,6 +305,7 @@ describe('desktop-style point actions and screenshot payloads', () => {
       name: 'canvas-engine-refusal-stub',
       version: '1.0.0',
       platform: 'macos',
+      appIdentity: () => 'canvas-engine-refusal-stub',
       start: startWith({
         actions: { kinds: ['tap'] },
         perform: async () => undefined,
@@ -385,6 +349,7 @@ describe('desktop-style point actions and screenshot payloads', () => {
       name: 'independent-repaint-stub',
       version: '1.0.0',
       platform: 'macos',
+      appIdentity: () => 'independent-repaint-stub',
       start: startWith({
         actions: { kinds: ['tap', 'selectOption'] },
         perform: async () => undefined,
@@ -433,6 +398,7 @@ describe('desktop-style point actions and screenshot payloads', () => {
       name: 'listed-post-dispatch-stub',
       version: '1.0.0',
       platform: 'macos',
+      appIdentity: () => 'listed-post-dispatch-stub',
       start: startWith({
         actions: { kinds: ['tap', 'press', 'dragTo'] },
         perform: async (ref, action) => {
@@ -461,15 +427,10 @@ describe('desktop-style point actions and screenshot payloads', () => {
     const model = installFakeLoopModel((call) => {
       const n = call.toolResults.length;
       if (n === 0) return [{ toolName: 'screenshot', input: {} }];
-      // Pre-dispatch INVALID_ARGUMENT on listed press_at -> omits PNG.
       if (n === 1) return [{ toolName: 'press_at', input: { x: 50, y: 65, key: 'NotAKey' } }];
-      // Pre-dispatch NOT_ACTIONABLE on listed press_at -> omits PNG.
       if (n === 2) return [{ toolName: 'press_at', input: { x: 50, y: 65, key: 'Enter' } }];
-      // Post-dispatch ENGINE_FAILURE (without ACTION_MAY_HAVE_COMMITTED) on listed press_at -> keeps fresh PNG.
       if (n === 3) return [{ toolName: 'press_at', input: { x: 50, y: 65, key: 'Enter' } }];
-      // Pre-dispatch NOT_ACTIONABLE on by-id drag_at -> omits PNG.
       if (n === 4) return [{ toolName: 'drag_at', input: { x: 50, y: 25, to_x: 50, to_y: 105 } }];
-      // Post-dispatch ENGINE_FAILURE (without ACTION_MAY_HAVE_COMMITTED) on by-id drag_at -> keeps fresh PNG.
       if (n === 5) return [{ toolName: 'drag_at', input: { x: 50, y: 25, to_x: 50, to_y: 105 } }];
       return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'checked listed post-dispatch failures' } }];
     });
@@ -497,6 +458,7 @@ describe('desktop-style point actions and screenshot payloads', () => {
       name: 'tree-only-bare-screen-stub',
       version: '1.0.0',
       platform: 'macos',
+      appIdentity: () => 'tree-only-bare-screen-stub',
       start: startWith({
         actions: { kinds: ['tap'] },
         perform: async () => {
@@ -547,7 +509,9 @@ describe('desktop-style point actions and screenshot payloads', () => {
       name: 'pixels-disallowed-bare-screen-stub',
       version: '1.0.0',
       platform: 'macos',
+      appIdentity: () => 'pixels-disallowed-bare-screen-stub',
       start: startWith({
+        baseUrl: 'file:///app/index.html',
         keyboard: {
           type: async () => undefined,
           press: async () => {
@@ -569,7 +533,6 @@ describe('desktop-style point actions and screenshot payloads', () => {
     });
 
     const { fixtures, session } = await attemptFixtures(engine, {
-      app: { url: 'file:///app/index.html' },
       config: { agents: { default: { model } } },
     });
     await fixtures.agent.act('file-app bare screen delayed update');
