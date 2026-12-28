@@ -1,8 +1,9 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { onConfigLoaded } from '../../src/config/load.ts';
 import { sessionTelemetry } from '../../src/mcp-command.ts';
 import { readProjectTelemetry } from '../../src/session/process.ts';
 import { SessionOutput } from '../../src/session/output.ts';
@@ -34,6 +35,11 @@ async function servedWithTelemetry(cwd: string) {
     projectId: async () => undefined,
   });
   telemetry.session('mcp', []);
+  const loaded = new Set<string>();
+  onTestFinished(onConfigLoaded((_config, configPath) => void loaded.add(configPath)));
+  let projectTelemetry: Promise<boolean> | undefined;
+  const readTelemetryOnce = () =>
+    (projectTelemetry ??= readProjectTelemetry({ cwd, config: undefined, loaded }, new SessionOutput(() => true, processSecrets), telemetry));
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const frames: string[] = [];
@@ -46,7 +52,7 @@ async function servedWithTelemetry(cwd: string) {
     stdin,
     stdout,
     log: () => undefined,
-    onSessionEnd: sessionTelemetry(telemetry),
+    onSessionEnd: sessionTelemetry(telemetry, { loaded, read: readTelemetryOnce }),
   });
   const send = (message: Record<string, unknown>): void => void stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
   const answered = (id: number): Promise<void> =>
@@ -56,7 +62,7 @@ async function servedWithTelemetry(cwd: string) {
   send({ method: 'notifications/initialized' });
   const events = () =>
     debug.flatMap((text) => text.split('\n')).filter((line) => line.startsWith('[telemetry] ')).map((line) => JSON.parse(line.slice('[telemetry] '.length)) as { event: string; properties: Record<string, unknown> });
-  return { telemetry, stdin, frames, served, send, answered, events };
+  return { telemetry, stdin, frames, served, send, answered, events, readTelemetryOnce };
 }
 
 describe('e2e mcp telemetry', () => {
@@ -95,6 +101,36 @@ describe('e2e mcp telemetry', () => {
     await served;
     await telemetry.flush();
     expect(telemetry.disabledBy).toBe('config');
+    expect(events()).toEqual([]);
+  });
+
+  it('sends nothing for an ad-hoc engine session when the project config sets telemetry: false', async () => {
+    const cwd = tempDir();
+    const coreEngine = JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'));
+    writeFileSync(path.join(cwd, 'e2e.config.mjs'), `import { defineEngine } from ${coreEngine};\nexport default { telemetry: false, targets: [{ name: 'web', engine: defineEngine({ name: 'stub', version: '1.0.0', platform: 'web', appIdentity: () => 'stub', start: async () => ({ launch: async () => ({ dispose: async () => {} }), dispose: async () => {} }) }) }] };\n`);
+    const engineDir = path.join(cwd, 'node_modules', 'stub-engine');
+    mkdirSync(engineDir, { recursive: true });
+    writeFileSync(path.join(engineDir, 'package.json'), JSON.stringify({ name: 'stub-engine', type: 'module', exports: './index.mjs' }));
+    writeFileSync(path.join(engineDir, 'index.mjs'), `import { defineEngine } from ${coreEngine};\nexport default () => defineEngine({ name: 'stub', version: '1.0.0', platform: 'web', appIdentity: () => 'stub', start: async () => ({ launch: async () => ({ dispose: async () => {} }), dispose: async () => {} }) });\n`);
+
+    const { telemetry, stdin, frames, served, send, answered, events, readTelemetryOnce } = await servedWithTelemetry(cwd);
+    const response = (id: number) => frames.map((frame) => JSON.parse(frame) as { id?: number; result?: { isError?: boolean } }).find((message) => message.id === id);
+
+    send({ id: 2, method: 'tools/call', params: { name: 'open_session', arguments: { engine: 'stub-engine' } } });
+    await answered(2);
+    expect(response(2)?.result?.isError).not.toBe(true);
+
+    send({ id: 3, method: 'tools/call', params: { name: 'close_session', arguments: {} } });
+    await answered(3);
+    expect(response(3)?.result?.isError).not.toBe(true);
+
+    await readTelemetryOnce();
+    expect(telemetry.disabledBy).toBe('config');
+    expect(events()).toEqual([]);
+
+    stdin.end();
+    await served;
+    await telemetry.flush();
     expect(events()).toEqual([]);
   });
 

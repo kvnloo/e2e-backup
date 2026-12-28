@@ -31,14 +31,22 @@ function claimStdio(): { protocol: Writable; output: SessionOutput } {
   return { protocol, output };
 }
 
-export function sessionTelemetry(telemetry: Telemetry): NonNullable<ServeOptions['onSessionEnd']> {
+export function sessionTelemetry(
+  telemetry: Telemetry,
+  project: { readonly loaded: ReadonlySet<string>; readonly read: () => Promise<boolean> },
+): NonNullable<ServeOptions['onSessionEnd']> {
   return (summary, client) => {
-    telemetry.record(mcpSessionEvent(summary, client));
-    void telemetry.sendQueued();
+    const ready = project.loaded.size === 0 ? project.read() : Promise.resolve(telemetry.enabled);
+    void ready.then((enabled) => {
+      if (!enabled || !telemetry.enabled) return;
+      telemetry.record(mcpSessionEvent(summary, client));
+      return telemetry.sendQueued();
+    });
   };
 }
 
 export async function mcp(version: string, options: McpCommandOptions, telemetry: Telemetry): Promise<number> {
+  const cwd = process.cwd();
   const { protocol, output } = claimStdio();
   const stop = new AbortController();
   const guard = guardSessionProcess({
@@ -47,9 +55,12 @@ export async function mcp(version: string, options: McpCommandOptions, telemetry
     maxSessions: options.maxSessions,
     onStop: () => stop.abort(),
   });
+  let projectTelemetry: Promise<boolean> | undefined;
+  const readTelemetryOnce = (): Promise<boolean> =>
+    (projectTelemetry ??= readProjectTelemetry({ cwd, config: options.config, loaded: guard.loadedConfigs }, output, telemetry));
   try {
     const code = await serveMcp({
-      cwd: process.cwd(),
+      cwd,
       configPath: options.config,
       target: options.target,
       headed: options.headed === true,
@@ -61,9 +72,9 @@ export async function mcp(version: string, options: McpCommandOptions, telemetry
       log: (line) => output.log(`e2e mcp: ${line}`),
       output,
       signal: stop.signal,
-      onSessionEnd: sessionTelemetry(telemetry),
+      onSessionEnd: sessionTelemetry(telemetry, { loaded: guard.loadedConfigs, read: readTelemetryOnce }),
     });
-    await readProjectTelemetry({ cwd: process.cwd(), config: options.config, loaded: guard.loadedConfigs }, output, telemetry);
+    await readTelemetryOnce();
     return guard.crashed() ? 1 : code;
   } catch (cause) {
     const error = classifyError(cause);
