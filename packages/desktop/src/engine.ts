@@ -125,8 +125,8 @@ function openHandle(surface: DesktopSurface, physical: boolean, platform: Deskto
             return held.value.driverVersion;
           },
         },
-        screen: (_screen, step) => ({
-          mouse: createDesktopMouse(() => held.value, step),
+        screen: (_screen, screenStep) => ({
+          mouse: createDesktopMouse(() => held.value, screenStep),
         }),
       };
     },
