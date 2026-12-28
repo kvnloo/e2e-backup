@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { loadEngine } from '../../src/session/default-engine.ts';
+import { loadAppDiscovery, loadEngine } from '../../src/session/default-engine.ts';
 
 const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
 
@@ -190,6 +190,41 @@ describe('loadEngine', () => {
       message: expect.stringContaining('needs a valid platform'),
     });
     expect(await loadEngine({ package: 'needs-app', options: { app: { url: 'http://localhost:3000' } } }, lookup)).toMatchObject({ name: 'fake' });
+  });
+});
+
+describe('loadAppDiscovery', () => {
+  it('translates missing-option INVALID_CONFIG without attached listApps into UNSUPPORTED_CAPABILITY while surfacing explicit invalid options', async () => {
+    install(
+      lookup.cwd,
+      'mobile-like',
+      [
+        `import { ConfigurationError } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};`,
+        'export default function mobile(options) {',
+        '  const platform = options?.platform;',
+        "  if (platform !== 'ios' && platform !== 'android') {",
+        "    throw new ConfigurationError('INVALID_CONFIG', `mobile() needs platform: 'ios' or 'android', got ${JSON.stringify(platform) ?? 'no platform'}`);",
+        '  }',
+        '  if (options?.app === undefined) {',
+        "    throw new ConfigurationError('INVALID_CONFIG', 'mobile() needs app.bundleId or app.appPath');",
+        '  }',
+        "  return { name: 'mobile', version: '1.0.0', platform, appIdentity: () => 'mobile' };",
+        '}',
+      ].join('\n'),
+    );
+
+    await expect(loadAppDiscovery({ package: 'mobile-like' }, lookup)).rejects.toMatchObject({
+      code: 'UNSUPPORTED_CAPABILITY',
+      message: 'engine "mobile" (mobile-like) does not support listing apps',
+    });
+    await expect(loadAppDiscovery({ package: 'mobile-like', options: { platform: 'bogus' } }, lookup)).rejects.toMatchObject({
+      code: 'INVALID_CONFIG',
+      message: expect.stringContaining("mobile() needs platform: 'ios' or 'android'"),
+    });
+    await expect(loadEngine({ package: 'mobile-like' }, lookup)).rejects.toMatchObject({
+      code: 'INVALID_CONFIG',
+      message: expect.stringContaining("mobile() needs platform: 'ios' or 'android'"),
+    });
   });
 });
 

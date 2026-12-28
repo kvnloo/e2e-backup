@@ -63,13 +63,12 @@ export async function loadAppDiscovery(ref: FactoryRef, lookup: EngineLookup): P
   try {
     engine = await factory(options);
   } catch (cause) {
-    if (
-      (ref.options === undefined || !Object.hasOwn(ref.options, 'app')) &&
-      MISSING_APP_ERROR.test(errorMessage(cause))
-    ) {
-      if (typeof attached !== 'function') {
-        throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `engine "${factory.name || ref.package}" (${ref.package}) does not support listing apps`, { cause });
-      }
+    const missingApp = (ref.options === undefined || !Object.hasOwn(ref.options, 'app')) && MISSING_APP_ERROR.test(errorMessage(cause));
+    const missingRequiredOption = ref.options === undefined && isE2EError(cause) && cause.code === 'INVALID_CONFIG';
+    if (typeof attached !== 'function' && (missingApp || missingRequiredOption)) {
+      throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `engine "${factory.name || ref.package}" (${ref.package}) does not support listing apps`, { cause });
+    }
+    if (missingApp) {
       throw new ConfigurationError('INVALID_ARGUMENT', `list_apps: ${describe(ref)} needs the app under test when options are passed, or omit options to list apps`, { cause });
     }
     if (isE2EError(cause)) throw cause;

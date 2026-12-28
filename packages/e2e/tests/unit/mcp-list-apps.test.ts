@@ -271,15 +271,18 @@ describe('SessionHost.listApps', () => {
       message: expect.stringContaining('running'),
     });
 
-    let resolveLoad!: (engine: Engine) => void;
+    let resolveLoad: ((engine: Engine) => void) | undefined;
     const deferredHost = createHost(() => new Promise<Engine>((resolve) => { resolveLoad = resolve; }));
     const controller = new AbortController();
     const pending = deferredHost.listApps({ engine: '@e2e-dev/web' }, controller.signal);
     controller.abort();
-    resolveLoad({ name: 'web', version: '1.0.0', platform: 'web', appIdentity: () => 'web' });
-    await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+    try {
+      await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+    } finally {
+      resolveLoad?.({ name: 'web', version: '1.0.0', platform: 'web', appIdentity: () => 'web' });
+    }
 
-    let resolveList!: (apps: readonly EngineDiscoveredApp[]) => void;
+    let resolveList: ((apps: readonly EngineDiscoveredApp[]) => void) | undefined;
     let markListStarted!: () => void;
     const listStarted = new Promise<void>((resolve) => { markListStarted = resolve; });
     const hangingEngine: Engine = {
@@ -296,8 +299,11 @@ describe('SessionHost.listApps', () => {
     const pendingList = createHost(async () => hangingEngine).listApps({ engine: '@e2e-dev/desktop' }, listController.signal);
     await listStarted;
     listController.abort();
-    resolveList(sampleApps);
-    await expect(pendingList).rejects.toMatchObject({ code: 'CANCELLED' });
+    try {
+      await expect(pendingList).rejects.toMatchObject({ code: 'CANCELLED' });
+    } finally {
+      resolveList?.(sampleApps);
+    }
   });
 
   it('tracks cancelled listApps work in SessionOutput so split secrets are not flushed before the hook settles', async () => {
