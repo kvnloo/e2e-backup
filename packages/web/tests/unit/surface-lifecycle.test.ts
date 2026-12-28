@@ -130,6 +130,61 @@ describe('surface lifecycle', () => {
     expect(steps.map((step) => step.label)).toEqual(['https://example.test/verify', '/@oskar']);
   });
 
+  it('rejects foreground activation when the target tab closes during viewport preparation', async () => {
+    await surface.openApp(undefined, operation());
+    const openedSecond = await surface.screens.open!(operation());
+    const chromium = chromiumOf(surface);
+    const secondTab = chromium.target(openedSecond.id).tab;
+    await chromium.setViewport({ width: 1024, height: 768 });
+    const setViewport = CdpPage.prototype.setViewport;
+    vi.spyOn(CdpPage.prototype, 'setViewport').mockImplementationOnce(async function (this: CdpPage, size, dsf) {
+      await secondTab.page.close();
+      return setViewport.call(this, size, dsf).catch(() => undefined);
+    });
+    const bringToFront = vi.spyOn(CdpPage.prototype, 'bringToFront');
+    await expect(
+      chromium.showTab(secondTab, new AbortController().signal, { foreground: true }),
+    ).rejects.toMatchObject({ code: 'ACTION_FAILED', message: 'the tab is closed' });
+    expect(bringToFront).not.toHaveBeenCalled();
+  });
+
+  it('releases tabWork when foreground bringToFront aborts and absorbs late rejections', async () => {
+    await surface.openApp(undefined, operation());
+    const chromium = chromiumOf(surface);
+    const tab = chromium.shownTab()!;
+    let rejectBring!: (cause: unknown) => void;
+    let started!: () => void;
+    const bringStarted = new Promise<void>((resolve) => { started = resolve; });
+    const bringing = new Promise<void>((_, reject) => { rejectBring = reject; });
+    vi.spyOn(CdpPage.prototype, 'bringToFront').mockImplementationOnce(() => {
+      started();
+      return bringing;
+    });
+    const controller = new AbortController();
+    const pending = chromium.showTab(tab, controller.signal, { foreground: true });
+    const rejected = expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+    await bringStarted;
+    controller.abort();
+    await rejected;
+
+    const openedSecond = await surface.screens.open!(operation());
+    await chromium.showTab(chromium.target(openedSecond.id).tab, new AbortController().signal);
+    expect(chromium.shownTab()).toBe(chromium.target(openedSecond.id).tab);
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      rejectBring(new Error('late bringToFront failure'));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
   it('says the context closed when a handle is read after it was disposed', async () => {
     await opened.close();
     expect(() => chromiumOf(surface).cookieJar()).toThrow(/^the context this browser belongs to has closed$/);

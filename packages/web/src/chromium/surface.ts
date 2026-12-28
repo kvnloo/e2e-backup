@@ -1103,9 +1103,12 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       signal.throwIfAborted();
       open();
       await this.show(tab, signal);
-      if (options?.foreground === true && !tab.page.isClosed()) {
+      if (options?.foreground === true) {
+        if (!this.isOpen(tab) || this.shownTab() !== tab) throw new TestError('ACTION_FAILED', 'the tab is closed');
         signal.throwIfAborted();
-        await tab.page.bringToFront();
+        const bringing = tab.page.bringToFront();
+        void bringing.catch(() => undefined);
+        await raceAbort(bringing, signal, 'bringing the tab to the front');
       }
     }, true);
   }
