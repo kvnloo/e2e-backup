@@ -1,11 +1,3 @@
-/**
- * Translates TypeScript config-syntax engine option hints in error messages
- * (`desktop({ attach: true })`, `desktop({ maxDepth })`) into the active
- * gateway's ad-hoc engine syntax: `{"engine": {"package": "@e2e-dev/desktop", "options": {"attach": true}}}`
- * for MCP `open_session`, or `--engine '{"package": "@e2e-dev/desktop", "options": {"attach": true}}'`
- * for CLI `e2e session open`.
- */
-
 import { classifyError, E2EError } from '@e2e-dev/core/lib/internal/errors';
 import type { FactoryRef } from '../session/default-engine.ts';
 import type { SessionGateway } from '../session-tools/surface.ts';
@@ -19,11 +11,6 @@ interface Cursor {
   index: number;
 }
 
-/**
- * Replaces `<factory>({ ... })` config-syntax hints in `text` with the
- * matching `open_session` JSON object for `ref`. Leaves quoted strings,
- * unrelated text, and unparseable expressions unchanged.
- */
 export function formatEngineOptionHints(
   text: string,
   ref: Pick<FactoryRef, 'package' | 'export'>,
@@ -65,11 +52,6 @@ export function formatEngineOptionHints(
   return last === 0 ? text : out + text.slice(last);
 }
 
-/**
- * Returns the exclusive end index of a quoted literal starting at `start`, or
- * `undefined` when `start` does not open a closed quoted span (ignoring
- * apostrophes preceded by a word character, such as `shortcut's`).
- */
 function quotedSpanEnd(text: string, start: number): number | undefined {
   const quote = text[start];
   if (quote !== '"' && quote !== "'") return undefined;
@@ -88,11 +70,6 @@ function quotedSpanEnd(text: string, start: number): number | undefined {
   return undefined;
 }
 
-/**
- * Returns `cause` with any `<factory>({ ... })` option hints in its message
- * translated to `open_session` JSON, preserving the classified error category,
- * code, and retryability. Returns `cause` unchanged when nothing matched.
- */
 export function translateEngineOptionHints(
   cause: unknown,
   ref: Pick<FactoryRef, 'package' | 'export'>,
@@ -109,7 +86,6 @@ export function translateEngineOptionHints(
   });
 }
 
-/** Candidate factory identifiers that an engine package's errors may name. */
 function factoryNames(ref: Pick<FactoryRef, 'package' | 'export'>, engineName: string | undefined): readonly string[] {
   const names = new Set<string>();
   if (engineName !== undefined && IDENTIFIER.test(engineName)) names.add(engineName);

@@ -426,7 +426,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     const fakes = engines({ scene: () => [{ id: 'save', role: 'button', name: 'Save' }] });
     const bare = host(fakes.next);
     const signal = new AbortController().signal;
-    const opened = await bare.open({ engine: '@e2e-dev/desktop', app: FAKE_APP });
+    const opened = await bare.open({ engine: '@e2e-dev/desktop' });
     const id = sessionId(opened);
     try {
       expect(opened.text).not.toContain('npx e2e init');
@@ -448,10 +448,8 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       expect(tapText).toContain(`Tapped #${saveId}.`);
       expect(tapText).not.toContain('Test line:');
       expect(tapText).not.toContain('No test line:');
-      // No live locator probe ran for test-line generation.
       expect(fakes.made[0]!.operations.filter((op) => op.method === 'locate')).toHaveLength(locatesBefore);
 
-      // Lean run_code labels outcomes as Steps rather than Test lines.
       const { result: script } = await bare.call(id, 'run_code', { code: "await screen.getByRole('button', 'Save').tap();" }, { signal });
       const scriptText = script.content.map((part) => ('text' in part ? part.text : '')).join('\n');
       expect(script.isError).not.toBe(true);
@@ -461,7 +459,6 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       await bare.close('done', id);
     }
 
-    // Opting out of testLines in a config-file session keeps services/Secrets in run_code prose.
     const configLean = await bare.open({ testLines: false });
     const configLeanId = sessionId(configLean);
     try {
@@ -474,8 +471,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       await bare.close('done', configLeanId);
     }
 
-    // Opting into testLines restores locate, test_lines, and per-action test lines.
-    const opted = await bare.open({ engine: '@e2e-dev/desktop', app: FAKE_APP, testLines: true });
+    const opted = await bare.open({ engine: '@e2e-dev/desktop', testLines: true });
     const optedId = sessionId(opted);
     try {
       expect(opted.text).toContain('- locate ');
@@ -491,9 +487,8 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       await bare.close('done', optedId);
     }
 
-    // Ad-hoc CLI sessions keep testLines enabled by default since e2e session open has no --test-lines flag.
     const cliHost = host(fakes.next, { gateway: 'cli' });
-    const cliOpened = await cliHost.open({ engine: '@e2e-dev/desktop', app: FAKE_APP });
+    const cliOpened = await cliHost.open({ engine: '@e2e-dev/desktop' });
     const cliId = sessionId(cliOpened);
     try {
       expect(cliOpened.text).toContain('- locate ');
@@ -514,7 +509,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     const fake = createFakeEngine({ screens: { open: false } });
     const sessions = host(() => fake);
     const signal = new AbortController().signal;
-    const opened = await sessions.open({ engine: '@e2e-dev/desktop', app: FAKE_APP });
+    const opened = await sessions.open({ engine: '@e2e-dev/desktop' });
     const id = sessionId(opened);
     try {
       expect(opened.text).toContain('- activate: Bring the active window');
@@ -528,8 +523,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       await sessions.close('done', id);
     }
 
-    // With testLines enabled, activate reports and records its no-line reason in test_lines.
-    const authoring = await sessions.open({ engine: '@e2e-dev/desktop', app: FAKE_APP, testLines: true });
+    const authoring = await sessions.open({ engine: '@e2e-dev/desktop', testLines: true });
     const authoringId = sessionId(authoring);
     try {
       const { result: activated } = await sessions.call(authoringId, 'activate', {}, { signal });
@@ -542,16 +536,14 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       await sessions.close('done', authoringId);
     }
 
-    // An engine with no screens capability does not list activate.
     const plain = host(engines().next);
-    const plainOpened = await plain.open({ engine: '@e2e-dev/mobile', app: FAKE_APP });
+    const plainOpened = await plain.open({ engine: '@e2e-dev/mobile' });
     expect(plainOpened.text).not.toContain('- activate:');
     await plain.close('done');
   });
 
   it('translates factory config-syntax option hints to open_session JSON in ad-hoc engine errors only', async () => {
     const signal = new AbortController().signal;
-    // Open-time failure in an ad-hoc session translates desktop({ attach: true }) to JSON.
     const openFail = host(
       engines({
         onStart: () => {
@@ -559,14 +551,11 @@ describe('SessionHost', { timeout: 60_000 }, () => {
         },
       }).next,
     );
-    await expect(openFail.open({ engine: '@e2e-dev/desktop', app: FAKE_APP })).rejects.toThrow(
+    await expect(openFail.open({ engine: '@e2e-dev/desktop' })).rejects.toThrow(
       'quit the running copy first, or drive it with {"engine": {"package": "@e2e-dev/desktop", "options": {"attach": true}}}',
     );
-    // The same error on a config-file session keeps TypeScript config syntax.
     await expect(openFail.open({})).rejects.toThrow('drive it with desktop({ attach: true })');
 
-    // Call-time action failure in an ad-hoc session translates desktop({ physicalInput: true }) to JSON
-    // without rewriting matching text in the re-observed screen or run_code console output.
     const docNode = { id: 'doc', role: 'button' as const, name: 'Before' };
     const callFail = host(
       engines({
@@ -577,7 +566,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
         },
       }).next,
     );
-    const adHocId = sessionId(await callFail.open({ engine: '@e2e-dev/desktop', app: FAKE_APP }));
+    const adHocId = sessionId(await callFail.open({ engine: '@e2e-dev/desktop' }));
     try {
       const { result: obs } = await callFail.call(adHocId, 'observe', {}, { signal });
       const noteId = /#(\S+) textbox "Note"/.exec(obs.content.map((part) => ('text' in part ? part.text : '')).join('\n'))![1]!;
@@ -599,7 +588,6 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       expect(scriptText).toContain('console:\n   desktop({ attach: true })');
       expect(scriptText).toContain('{"engine": {"package": "@e2e-dev/desktop", "options": {"physicalInput": true}}}');
 
-      // Assertions and user-thrown errors in run_code keep their original values untouched.
       const { result: assertionFailed } = await callFail.call(
         adHocId,
         'run_code',
@@ -625,7 +613,6 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       await callFail.close('done', adHocId);
     }
 
-    // Teardown cleanup errors translate hints in ad-hoc sessions.
     const closeFail = host(
       engines({
         onDispose: () => {
@@ -633,12 +620,11 @@ describe('SessionHost', { timeout: 60_000 }, () => {
         },
       }).next,
     );
-    const closeId = sessionId(await closeFail.open({ engine: '@e2e-dev/desktop', app: FAKE_APP }));
+    const closeId = sessionId(await closeFail.open({ engine: '@e2e-dev/desktop' }));
     const closed = await closeFail.close('done', closeId);
     expect(closed.text).toContain('{"engine": {"package": "@e2e-dev/desktop", "options": {"attach": true}}}');
     expect(closed.text).not.toContain('desktop({ attach: true })');
 
-    // Call-time action failure in a config-file session keeps TypeScript config syntax.
     const configId = sessionId(await callFail.open({}));
     try {
       const { result: obs } = await callFail.call(configId, 'observe', {}, { signal });
@@ -651,15 +637,15 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       await callFail.close('done', configId);
     }
 
-    // Recoverable opening navigation failures translate hints in ad-hoc sessions only.
     const navFail = host(
       engines({
+        app: { url: 'http://127.0.0.1:4173' },
         onNavigate: () => {
           throw new Error('pass web({ chromiumSandbox: false }) to launch without the sandbox');
         },
       }).next,
     );
-    const adHocNav = await navFail.open({ engine: '@e2e-dev/web', app: { url: 'http://127.0.0.1:4173' } });
+    const adHocNav = await navFail.open({ engine: '@e2e-dev/web' });
     try {
       expect(adHocNav.text).toContain('Opening http://127.0.0.1:4173/ failed:');
       expect(adHocNav.text).toContain('{"engine": {"package": "@e2e-dev/web", "options": {"chromiumSandbox": false}}}');
@@ -667,7 +653,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     } finally {
       await navFail.close('done', sessionId(adHocNav));
     }
-    const adHocPathNav = await navFail.open({ engine: '@e2e-dev/web', app: { url: 'http://127.0.0.1:4173' }, path: '/demo' });
+    const adHocPathNav = await navFail.open({ engine: '@e2e-dev/web', path: '/demo' });
     try {
       expect(adHocPathNav.text).toContain('Opening /demo failed:');
       expect(adHocPathNav.text).toContain('{"engine": {"package": "@e2e-dev/web", "options": {"chromiumSandbox": false}}}');
@@ -682,7 +668,6 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       await navFail.close('done', sessionId(configNav));
     }
 
-    // CLI gateway formats ad-hoc engine hints as --engine FactoryRef JSON (without outer {"engine": ...} wrapper).
     const cliOpenFail = host(
       engines({
         onStart: () => {
@@ -691,7 +676,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       }).next,
       { gateway: 'cli' },
     );
-    await expect(cliOpenFail.open({ engine: '@e2e-dev/desktop', app: FAKE_APP })).rejects.toThrow(
+    await expect(cliOpenFail.open({ engine: '@e2e-dev/desktop' })).rejects.toThrow(
       `drive it with --engine '{"package": "@e2e-dev/desktop", "options": {"attach": true}}'`,
     );
 
@@ -704,7 +689,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       }).next,
       { gateway: 'cli' },
     );
-    const cliAdHocId = sessionId(await cliCallFail.open({ engine: '@e2e-dev/desktop', app: FAKE_APP }));
+    const cliAdHocId = sessionId(await cliCallFail.open({ engine: '@e2e-dev/desktop' }));
     try {
       const { result: obs } = await cliCallFail.call(cliAdHocId, 'observe', {}, { signal });
       const noteId = /#(\S+) textbox "Note"/.exec(obs.content.map((part) => ('text' in part ? part.text : '')).join('\n'))![1]!;

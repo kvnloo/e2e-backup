@@ -346,11 +346,9 @@ describe('DesktopSurface: screens', () => {
     const { surface, fake, app } = await launched([MAIN]);
     await surface.activateScreen('101', operation(), { foreground: true });
     expect(fake.of('focusWindow').map((call) => call.args)).toEqual([[fake.pid, '101']]);
-    // A newly focused dialog (such as Save As) still becomes active after foregrounding the already-active window.
     app.open = [{ ...MAIN, is_focused: false }, { ...PANEL, is_focused: true }];
     expect(await active(surface)).toBe('102');
 
-    // Foregrounding a different window still activates and selects it.
     app.open = [MAIN, PANEL];
     await surface.activateScreen('102', operation(), { foreground: true });
     expect(fake.of('focusWindow').map((call) => call.args)).toEqual([[fake.pid, '101'], [fake.pid, '102']]);

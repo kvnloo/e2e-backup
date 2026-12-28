@@ -57,22 +57,22 @@ describe('loadEngine', () => {
     });
   });
 
-  it('translates validate() option hints for a re-exported engine using engine.name and the caller package', async () => {
+  it('translates config-resolution option hints for a re-exported engine using engine.name and the caller package', async () => {
     install(
       lookup.cwd,
       'dual-engine',
-      "export default function wrapped() { return { name: 'web', version: '1.0.0', platform: 'web', validate() { throw new Error('web({ credentialOrigins }) requires web({ headers })'); } }; }\n",
+      "export default function wrapped() { return { name: 'web', version: '1.0.0', platform: 'web', appIdentity() { throw new Error('web({ credentialOrigins }) requires web({ headers })'); } }; }\n",
     );
     await expect(
-      loadEngineConfig({ cwd: lookup.cwd, enginesDir: lookup.enginesDir, env: {} }, { package: 'dual-engine', app: { url: 'http://127.0.0.1:3000' } }),
+      loadEngineConfig({ cwd: lookup.cwd, enginesDir: lookup.enginesDir, env: {} }, { package: 'dual-engine', options: { app: { url: 'http://127.0.0.1:3000' } } }),
     ).rejects.toMatchObject({
-      code: 'INVALID_CONFIG',
+      code: 'ERROR',
       message: expect.stringContaining('{"engine": {"package": "dual-engine", "options": {"credentialOrigins": "<value>"}}} requires {"engine": {"package": "dual-engine", "options": {"headers": "<value>"}}}'),
     });
     await expect(
-      loadEngineConfig({ cwd: lookup.cwd, enginesDir: lookup.enginesDir, env: {}, gateway: 'cli' }, { package: 'dual-engine', app: { url: 'http://127.0.0.1:3000' } }),
+      loadEngineConfig({ cwd: lookup.cwd, enginesDir: lookup.enginesDir, env: {}, gateway: 'cli' }, { package: 'dual-engine', options: { app: { url: 'http://127.0.0.1:3000' } } }),
     ).rejects.toMatchObject({
-      code: 'INVALID_CONFIG',
+      code: 'ERROR',
       message: expect.stringContaining(`--engine '{"package": "dual-engine", "options": {"credentialOrigins": "<value>"}}' requires --engine '{"package": "dual-engine", "options": {"headers": "<value>"}}'`),
     });
   });

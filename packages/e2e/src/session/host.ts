@@ -62,9 +62,7 @@ interface LiveSession {
   readonly kind: 'standalone';
   readonly target: ResolvedTarget;
   readonly origin: string;
-  /** The engine ref of an ad-hoc `engine` session, for translating config-syntax option hints in errors. */
   readonly engineRef: FactoryRef | undefined;
-  /** Whether the session records and prints per-action test lines and test-authoring hints. */
   readonly testLines: boolean;
   readonly headed: boolean;
   readonly outputDir: string;

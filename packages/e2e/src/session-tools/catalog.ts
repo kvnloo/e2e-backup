@@ -56,9 +56,7 @@ export interface CatalogOptions {
   readonly testRan?: string | undefined;
   readonly attached?: boolean | undefined;
   readonly hasAgent?: boolean | undefined;
-  /** Whether to record and print test lines (and serve `locate` and `test_lines`); default true. */
   readonly testLines?: boolean | undefined;
-  /** Whether the session was opened ad-hoc via `open_session { engine }` with no config file. */
   readonly adHoc?: boolean | undefined;
   readonly warn: (message: string) => void;
   readonly onActionFailed?: ((cause: unknown) => void) | undefined;

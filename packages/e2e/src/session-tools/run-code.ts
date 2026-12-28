@@ -40,11 +40,8 @@ interface RunCodeOptions extends RunCodeSession {
   readonly screen: Pick<ScreenPresenter, 'update'>;
   readonly record?: ((drafted: readonly Drafted[]) => void) | undefined;
   readonly onFailed?: ((code: string, cause: unknown) => void) | undefined;
-  /** Rewrites engine error messages without touching logged console output, code source, or screen text. */
   readonly formatError?: ((text: string) => string) | undefined;
-  /** Whether the session records and labels outcomes as `Test lines`; default true. */
   readonly testLines?: boolean | undefined;
-  /** Omit test-authoring and config-only hints (`expect`, `services`, `Secrets`, `test_lines`) for lean ad-hoc sessions. */
   readonly lean?: boolean | undefined;
 }
 
