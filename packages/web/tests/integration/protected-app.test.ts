@@ -54,9 +54,12 @@ describe('app.headers and app.basicAuth', () => {
   });
 
   it('sends the headers to the app\'s origin only, on every context of the worker', async () => {
-    await withContext({ headers: { 'X-Fixture-Header': 'let-me-in' } }, app, async (context) => {
+    await withContext({ headers: { 'X-Fixture-Header': 'let-me-in', 'Sec-GPC': '1', DNT: '1' } }, app, async (context) => {
       expect(await headingAt(context, `${app.url}/headers`)).toBe('let-me-in');
+      expect(await headingAt(context, `${app.url}/headers?name=sec-gpc`)).toBe('1');
+      expect(await headingAt(context, `${app.url}/headers?name=dnt`)).toBe('1');
       expect(await headingAt(context, `${otherPort}/headers`)).toBe('none');
+      expect(await headingAt(context, `${otherSite}/headers?name=sec-gpc`)).toBe('none');
       expect(await headingAt(context, `${otherSite}/headers`)).toBe('none');
       await context.handle.reset(operation());
       expect(await headingAt(context, `${app.url}/headers`)).toBe('let-me-in');
@@ -78,12 +81,37 @@ describe('app.headers and app.basicAuth', () => {
     });
   });
 
-  it('follows the origin a request starts on through its redirects', async () => {
-    await withContext({ headers: { 'x-fixture-header': 'rides-redirects' } }, app, async (context) => {
-      app.redirects.set('/to-other-headers', `${otherSite}/headers`);
-      expect(await headingAt(context, `${app.url}/to-other-headers`)).toBe('rides-redirects');
-      other.redirects.set('/to-app-headers', `${app.url}/headers`);
-      expect(await headingAt(context, `${otherSite}/to-app-headers`)).toBe('none');
+  it('sends the headers on the redirect hops that land on an allowed origin, and no other', async () => {
+    app.redirects.set('/to-app', `${app.url}/headers`);
+    app.redirects.set('/to-listed', `${otherPort}/headers`);
+    app.redirects.set('/to-unlisted', `${otherSite}/headers`);
+    app.redirects.set('/away-and-back', `${otherSite}/to-app`);
+    app.redirects.set('/away-back-and-away', `${otherSite}/to-app-and-away`);
+    other.redirects.set('/to-app', `${app.url}/headers`);
+    other.redirects.set('/to-app-and-away', `${app.url}/to-unlisted`);
+    await withContext({ headers: { 'X-Fixture-Header': 'per-hop' }, credentialOrigins: [otherPort] }, app, async (context) => {
+      expect(await headingAt(context, `${app.url}/to-app`)).toBe('per-hop');
+      expect(await headingAt(context, `${app.url}/to-listed`)).toBe('per-hop');
+      expect(await headingAt(context, `${app.url}/to-unlisted`)).toBe('none');
+      expect(await headingAt(context, `${app.url}/away-and-back`)).toBe('per-hop');
+      expect(await headingAt(context, `${app.url}/away-back-and-away`)).toBe('none');
+      expect(await headingAt(context, `${otherSite}/to-app`)).toBe('per-hop');
+    });
+  });
+
+  it('scopes the headers to each redirect hop of a web worker request too', async () => {
+    app.redirects.set('/to-listed', `${otherPort}/headers`);
+    app.redirects.set('/to-unlisted', `${otherSite}/headers`);
+    await withContext({ headers: { 'x-fixture-header': 'from-worker' }, credentialOrigins: [otherPort] }, app, async (context) => {
+      await context.handle.navigate({ url: app.url }, operation());
+      const page = await testPage(context.handle);
+      const fetched = (url: string) => page.evaluate((target) => new Promise<string>((resolve) => {
+        const source = `fetch(${JSON.stringify(target)}).then((r) => r.text()).then(postMessage, (cause) => postMessage(String(cause)))`;
+        const worker = new Worker(URL.createObjectURL(new Blob([source])));
+        worker.addEventListener('message', ({ data }) => resolve(data as string));
+      }), url);
+      expect(await fetched(`${app.url}/to-listed`)).toContain('>from-worker<');
+      expect(await fetched(`${app.url}/to-unlisted`)).toContain('>none<');
     });
   });
 

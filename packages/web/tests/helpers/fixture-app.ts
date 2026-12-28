@@ -518,8 +518,8 @@ export function startFixtureApp(): Promise<FixtureApp> {
       return;
     }
     if (url.pathname === '/headers') {
-      const value = request.headers['x-fixture-header'];
-      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      const value = request.headers[url.searchParams.get('name') ?? 'x-fixture-header'];
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'access-control-allow-origin': '*' });
       response.end(headersPage(Array.isArray(value) ? value.join(',') : value));
       return;
     }

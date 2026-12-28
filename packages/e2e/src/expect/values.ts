@@ -20,6 +20,94 @@ import { collectionEquality } from './collection-equality.ts';
 import { arrayBufferEquality } from './array-buffer-equality.ts';
 import { vitestExpect } from './vitest-expect.ts';
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false;
+  if (Object.getPrototypeOf(value) !== Object.prototype) return false;
+  if (Object.hasOwn(value, 'asymmetricMatch')) return false;
+  return Object.getOwnPropertySymbols(value).length === 0;
+}
+
+function plainProperty(owner: object, key: PropertyKey): PropertyDescriptor | undefined {
+  const property = Object.getOwnPropertyDescriptor(owner, key);
+  return property?.enumerable === true && property.get === undefined && property.set === undefined ? property : undefined;
+}
+
+function isPlainArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value)
+    && Object.getPrototypeOf(value) === Array.prototype
+    && Object.getOwnPropertySymbols(value).length === 0
+    && Object.getOwnPropertyNames(value).length === value.length + 1;
+}
+
+const MAX_FAST_EQUAL_STEPS = 512;
+
+function fastPlainEquals(
+  actual: unknown,
+  expected: unknown,
+  strict: boolean,
+  stackA: unknown[] = [],
+  stackB: unknown[] = [],
+  budget: { remaining: number } = { remaining: MAX_FAST_EQUAL_STEPS },
+): boolean | undefined {
+  if (stackA.length > 32 || --budget.remaining < 0) return undefined;
+  const actualPrim = actual === null || (typeof actual !== 'object' && typeof actual !== 'function');
+  const expectedPrim = expected === null || (typeof expected !== 'object' && typeof expected !== 'function');
+  if (actualPrim && expectedPrim) {
+    if (!strict && actual === 0 && expected === 0 && !Object.is(actual, expected)) return undefined;
+    return Object.is(actual, expected);
+  }
+  if (actualPrim || expectedPrim) {
+    const obj = actualPrim ? expected : actual;
+    if (typeof obj === 'object' && obj !== null && 'asymmetricMatch' in obj) return undefined;
+    return false;
+  }
+  if (typeof actual === 'function' || typeof expected === 'function') return undefined;
+  if (types.isProxy(actual) || types.isProxy(expected)) return undefined;
+  if (stackA.includes(actual) || stackB.includes(expected)) return undefined;
+  if (isPlainArray(actual) && isPlainArray(expected)) {
+    if (actual === expected) return true;
+    if (actual.length !== expected.length) return false;
+    stackA.push(actual);
+    stackB.push(expected);
+    try {
+      for (let i = 0; i < actual.length; i += 1) {
+        const actualItem = plainProperty(actual, i);
+        const expectedItem = plainProperty(expected, i);
+        if (actualItem === undefined || expectedItem === undefined) return undefined;
+        const eq = fastPlainEquals(actualItem.value, expectedItem.value, strict, stackA, stackB, budget);
+        if (eq !== true) return eq;
+      }
+      return true;
+    } finally {
+      stackA.pop();
+      stackB.pop();
+    }
+  }
+  if (isPlainObject(actual) && isPlainObject(expected)) {
+    if (actual === expected) return true;
+    if (strict && (Object.hasOwn(actual, 'constructor') || Object.hasOwn(expected, 'constructor'))) return undefined;
+    const keysA = Object.keys(actual);
+    const keysB = Object.keys(expected);
+    if (keysA.length !== keysB.length) return strict ? false : undefined;
+    stackA.push(actual);
+    stackB.push(expected);
+    try {
+      for (const key of keysA) {
+        const actualProperty = plainProperty(actual, key);
+        const expectedProperty = plainProperty(expected, key);
+        if (actualProperty === undefined || expectedProperty === undefined) return undefined;
+        const eq = fastPlainEquals(actualProperty.value, expectedProperty.value, strict, stackA, stackB, budget);
+        if (eq !== true) return eq;
+      }
+      return true;
+    } finally {
+      stackA.pop();
+      stackB.pop();
+    }
+  }
+  return undefined;
+}
+
 function fail(message: string): never {
   throw new TestError('ASSERTION_FAILED', message);
 }
@@ -108,18 +196,26 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
   }
 
   toEqual(expected: unknown): void {
-    const { equals, iterableEquality } = vitestExpect();
+    const fast = fastPlainEquals(this.actual, expected, false);
+    const passed = fast ?? (() => {
+      const { equals, iterableEquality } = vitestExpect();
+      return equals(this.actual, expected, [collectionEquality, iterableEquality, arrayBufferEquality]);
+    })();
     this.check(
-      equals(this.actual, expected, [collectionEquality, iterableEquality, arrayBufferEquality]),
+      passed,
       () => `expected ${format(this.actual)} to equal ${format(expected)}`,
       () => `expected ${format(this.actual)} not to equal ${format(expected)}`,
     );
   }
 
   toStrictEqual(expected: unknown): void {
-    const { equals, iterableEquality, sparseArrayEquality, typeEquality } = vitestExpect();
+    const fast = fastPlainEquals(this.actual, expected, true);
+    const passed = fast ?? (() => {
+      const { equals, iterableEquality, sparseArrayEquality, typeEquality } = vitestExpect();
+      return equals(this.actual, expected, [collectionEquality, iterableEquality, typeEquality, sparseArrayEquality, arrayBufferEquality], true);
+    })();
     this.check(
-      equals(this.actual, expected, [collectionEquality, iterableEquality, typeEquality, sparseArrayEquality, arrayBufferEquality], true),
+      passed,
       () => `expected ${formatStrict(this.actual)} to strictly equal ${formatStrict(expected)}`,
       () => `expected ${formatStrict(this.actual)} not to strictly equal ${formatStrict(expected)}`,
     );
@@ -128,10 +224,10 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
   toMatchObject(expected: object): void {
     const actual = this.actual as unknown;
     if (typeof actual !== 'object' || actual === null) {
-      fail(`toMatchObject requires an object, got ${format(actual)}`);
+      this.fail(`toMatchObject requires an object, got ${format(actual)}`);
     }
     if (typeof expected !== 'object' || expected === null) {
-      fail(`toMatchObject takes an object to match against, got ${format(expected)}`);
+      this.fail(`toMatchObject takes an object to match against, got ${format(expected)}`);
     }
     const { equals, iterableEquality, subsetEquality } = vitestExpect();
     this.check(
@@ -187,11 +283,11 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
     }
     const actual: unknown = this.actual;
     if (actual === null || (typeof actual !== 'object' && typeof actual !== 'string' && typeof actual !== 'function')) {
-      fail(`toHaveLength requires a value with a numeric length, got ${format(actual)}`);
+      this.fail(`toHaveLength requires a value with a numeric length, got ${format(actual)}`);
     }
     const length = (actual as { length?: unknown }).length;
     if (typeof length !== 'number') {
-      fail(`toHaveLength requires a value with a numeric length, got ${format(actual)}`);
+      this.fail(`toHaveLength requires a value with a numeric length, got ${format(actual)}`);
     }
     this.check(
       length === expected,
@@ -203,7 +299,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
   toHaveProperty(path: PropertyPath, ...expected: [] | [expected: unknown]): void {
     const keys = typeof path === 'string' ? path.split('.') : [...path];
     if (keys.length === 0 || keys.some((key) => key === '')) {
-      fail(`toHaveProperty takes a dotted path or an array of keys, got ${format(path)}`);
+      this.fail(`toHaveProperty takes a dotted path or an array of keys, got ${format(path)}`);
     }
     const label = keys.map(String).join('.');
     const found = lookup(this.actual, keys);
@@ -242,13 +338,13 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
     const collection = typeof actual === 'string' ? undefined : collectionOf(actual);
     if (typeof actual === 'string') {
       if (typeof expected !== 'string') {
-        fail(`toContain on a string requires a string, got ${format(expected)}`);
+        this.fail(`toContain on a string requires a string, got ${format(expected)}`);
       }
       contains = actual.includes(expected);
     } else if (collection !== undefined) {
       contains = hasEqualItem(collection, expected);
     } else {
-      fail(`toContain requires a string or collection, got ${format(actual)}`);
+      this.fail(`toContain requires a string or collection, got ${format(actual)}`);
     }
     this.check(
       contains,
@@ -260,7 +356,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
   toContainEqual(expected: unknown): void {
     const actual = this.actual as unknown;
     const collection = collectionOf(actual);
-    if (collection === undefined) fail(`toContainEqual requires a collection, got ${format(actual)}`);
+    if (collection === undefined) this.fail(`toContainEqual requires a collection, got ${format(actual)}`);
     this.check(
       hasEqualItem(collection, expected),
       () => `expected ${format(actual)} to contain an item equal to ${format(expected)}`,
@@ -289,7 +385,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
     } else if (settledBy === 'resolves') {
       outcome = { returned: actual };
     } else {
-      if (typeof actual !== 'function') fail(`toThrow requires a function, got ${format(actual)}`);
+      if (typeof actual !== 'function') this.fail(`toThrow requires a function, got ${format(actual)}`);
       try {
         outcome = { returned: (actual as () => unknown)() };
       } catch (thrown) {
@@ -318,7 +414,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
   toMatch(expected: string | RegExp): void {
     const actual = this.actual as unknown;
     if (typeof actual !== 'string') {
-      fail(`toMatch requires a string, got ${format(actual)}`);
+      this.fail(`toMatch requires a string, got ${format(actual)}`);
     }
     const pattern = toTextPattern(expected);
     const matches =
@@ -351,8 +447,8 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
   toBeCloseTo(expected: number, digits = 2): void {
     requireNumber('toBeCloseTo', expected);
     const actual = this.actual as unknown;
-    if (typeof actual !== 'number') fail(`toBeCloseTo requires a number, got ${format(actual)}`);
-    if (!validDigits(digits)) fail(`toBeCloseTo digits must be a non-negative integer, got ${format(digits)}`);
+    if (typeof actual !== 'number') this.fail(`toBeCloseTo requires a number, got ${format(actual)}`);
+    if (!validDigits(digits)) this.fail(`toBeCloseTo digits must be a non-negative integer, got ${format(digits)}`);
     this.check(
       isCloseTo(actual, expected, digits),
       () => `expected ${actual} to be close to ${expected} (${digits} digits)`,
@@ -392,7 +488,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
   private compareNumber(name: string, expected: number, holds: (actual: number) => boolean, phrase: string): void {
     if (typeof expected !== 'bigint') requireNumber(name, expected);
     const actual = this.actual as unknown;
-    if (typeof actual !== 'number') fail(`${name} requires a number, got ${format(actual)}`);
+    if (typeof actual !== 'number') this.fail(`${name} requires a number, got ${format(actual)}`);
     this.check(
       holds(actual),
       () => `expected ${actual} to be ${phrase} ${expected}`,

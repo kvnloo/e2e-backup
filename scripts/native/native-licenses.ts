@@ -16,6 +16,7 @@ interface CargoPackage {
   readonly license: string | null;
   readonly repository: string | null;
   readonly manifest_path: string;
+  readonly source: string | null;
   readonly targets: readonly Target[];
 }
 
@@ -81,7 +82,7 @@ function linked(graph: Metadata, manifest: string): CargoPackage[] {
   }
   return [...seen]
     .map((id) => byId.get(id))
-    .filter((cargoPackage): cargoPackage is CargoPackage => cargoPackage !== undefined)
+    .filter((cargoPackage): cargoPackage is CargoPackage => cargoPackage !== undefined && cargoPackage.source !== null)
     .toSorted((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 }
 
@@ -107,5 +108,5 @@ function notices(crates: readonly CargoPackage[]): string {
     for (const body of texts) groups.set(body, [...(groups.get(body) ?? []), label]);
   }
   const sections = [...groups].map(([body, labels]) => `## ${[...new Set(labels)].join('; ')}\n\n\`\`\`text\n${body}\n\`\`\``);
-  return `# Third-party licenses\n\nThe native addon in this package is built from these Rust crates, generated from \`Cargo.lock\` by \`scripts/native/native-licenses.ts\`.\n\n${sections.join('\n\n')}\n`;
+  return `# Third-party licenses\n\nThe native addon in this package is built from these Rust crates, generated from \`Cargo.lock\` by \`scripts/native/native-licenses.ts\`.\n\n${sections.join('\n\n')}\n`.replaceAll(/[ \t]+$/gm, '');
 }

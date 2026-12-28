@@ -80,6 +80,7 @@ const outputs: Record<string, string> = {
   install: String(plan.install),
   crates: String(plan.crates),
   native: String(plan.native),
+  'native-linux': String(plan.nativeLinux),
   'native-windows': String(plan.nativeWindows),
   electron: String(plan.electron),
 };
@@ -102,6 +103,7 @@ const summary = [
   `| install | ${yes(plan.install)} |`,
   `| crates | ${yes(plan.crates)} |`,
   `| native | ${yes(plan.native)} |`,
+  `| native-linux | ${yes(plan.nativeLinux)} |`,
   `| native-windows | ${yes(plan.nativeWindows)} |`,
   `| electron, electron-windows | ${yes(plan.electron)} |`,
   '',

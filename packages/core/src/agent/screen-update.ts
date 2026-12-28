@@ -3,7 +3,6 @@ import type { ExecutorObservation, ExecutorPixels } from './executor.ts';
 import { sha256Hex } from '../internal/ids.ts';
 import { interactiveNodeCount } from './observation.ts';
 import { foldListing } from './screen-fold.ts';
-import type { VisionDegradation } from '../run/steps.ts';
 
 const MAX_DIFF_LINES = 60;
 
@@ -67,6 +66,12 @@ const LOCATION_CHANGED = 'The location changed to ';
 const CURRENT_SCREEN = 'Current screen (';
 const NO_TREE = 'semantic capture unavailable';
 
+const REFS = /\b(?:revision|observation) [\w-]+|#(?=\D)[\w-]+/g;
+
+export function withoutRefs(text: string): string {
+  return text.replace(REFS, '');
+}
+
 export function reportsScreenChange(text: string): boolean {
   const headline = text.split('\n').find((line) => line.trim() !== '' && line.trim() !== 'Observed.') ?? '';
   if ([CHANGED_SUBSTANTIALLY, TAB_OPENED, TABS_CLOSED, TAB_SHOWN, LOCATION_CHANGED].some((lead) => headline.startsWith(lead))) return true;
@@ -78,9 +83,12 @@ export interface ScreenPresenterOptions {
   readonly fold?: { readonly more: string } | undefined;
 }
 
+const MAX_EARLIER_SCREENS = 7;
+
 export class ScreenPresenter {
   private readonly fold: ScreenPresenterOptions['fold'];
   private shown: ShownScreen | undefined;
+  private readonly earlier: ShownScreen[] = [];
   private screenshot: ShownScreenshot | undefined;
   private screenshotDigest: string | undefined;
   private pixelsDenied = false;
@@ -98,6 +106,25 @@ export class ScreenPresenter {
     return this.screenshot;
   }
 
+  listedLine(id: string): string | undefined {
+    const key = id.replace(/^#/, '');
+    const current = this.shown?.byId.get(key);
+    if (current !== undefined) return current;
+    for (let index = this.earlier.length - 1; index >= 0; index -= 1) {
+      const line = this.earlier[index]?.byId.get(key);
+      if (line !== undefined) return line;
+    }
+    return undefined;
+  }
+
+  private setShown(next: ShownScreen | undefined): void {
+    if (this.shown !== undefined) {
+      this.earlier.push(this.shown);
+      if (this.earlier.length > MAX_EARLIER_SCREENS) this.earlier.shift();
+    }
+    this.shown = next;
+  }
+
   private movedSinceSeen(observation: ExecutorObservation): string {
     if (this.seen === undefined) return '';
     const tabs = tabNote(this.seen.tabs, observation.tabs);
@@ -110,7 +137,7 @@ export class ScreenPresenter {
   }
 
   private hold(observation: ExecutorObservation): void {
-    this.shown = observation.treeUnavailable === true ? undefined : indexScreen(observation);
+    this.setShown(observation.treeUnavailable === true ? undefined : indexScreen(observation));
     this.seen = { tabs: observation.tabs, path: observation.path ?? this.seen?.path };
   }
 
@@ -146,11 +173,11 @@ export class ScreenPresenter {
     const next = indexScreen(observation);
     if (previous === undefined) {
       const notes = this.movedSinceSeen(observation);
-      this.shown = next;
+      this.setShown(next);
       this.seen = { tabs: next.tabs, path: next.path ?? this.seen?.path };
       return `${lead}${notes}${this.full(observation)}`;
     }
-    this.shown = next;
+    this.setShown(next);
     const located = this.newLocation(next.path);
     this.seen = { tabs: next.tabs, path: next.path ?? this.seen?.path };
     const closed = options.keyboardNote === false || options.lead === undefined ? '' : keyboardClosedNote(previous, next);
@@ -211,7 +238,7 @@ export class ScreenPresenter {
     const { pixels } = observation;
     if (pixels !== undefined) return { text: `${text}\n\n${screenshotNote(pixels)}`, pixels };
     if (observation.pixelsWithheld === undefined) return text;
-    return `${text}\n\nNo screenshot: ${withheldAdvice(observation.pixelsWithheld)}`;
+    return `${text}\n\nNo screenshot: this engine captures no pixels (UNSUPPORTED_CAPABILITY). Work from the tree and tap listed nodes by id.`;
   }
 }
 
@@ -219,15 +246,6 @@ function screenshotNote(pixels: Pick<ExecutorPixels, 'width' | 'height' | 'scale
   return `Screenshot attached: ${String(pixels.width)} by ${String(pixels.height)} pixels${
     pixels.scale === 1 ? '' : ` (${String(pixels.scale)} per CSS pixel)`
   }. Point coordinates (tap_at and the other _at verbs) are pixels of this image: x from the left edge, y from the top edge.`;
-}
-
-function withheldAdvice(code: VisionDegradation): string {
-  switch (code) {
-    case 'MASKING_UNPROVEN':
-      return 'the engine could not prove every secure field on screen masked (MASKING_UNPROVEN). Work from the tree and tap listed nodes by id.';
-    case 'UNSUPPORTED_CAPABILITY':
-      return 'this engine captures no pixels (UNSUPPORTED_CAPABILITY). Work from the tree and tap listed nodes by id.';
-  }
 }
 
 function describeCounts(diff: readonly string[]): string {

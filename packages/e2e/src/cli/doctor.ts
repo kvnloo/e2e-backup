@@ -5,6 +5,7 @@ import { modelLabel, type ResolvedAgentConfig, type ResolvedModel } from '@e2e-d
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
 import { type ResolvedConfig } from '../config/project.ts';
 import { resolveConfig } from '../config/resolve-run.ts';
+import { preloadBuiltinReportersIfNeeded } from '../report/builtin.ts';
 import type { ResolvedTarget } from '../config/targets.ts';
 import { selectTargets } from '../collect/select.ts';
 import type { EngineDoctorCheck } from '@e2e-dev/core/lib/engine/index';
@@ -16,7 +17,6 @@ import { loginOf } from '../oauth/login-model.ts';
 import type { ProviderId } from '../oauth/providers.ts';
 import { bounded } from '../report/format.ts';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
-import type { RunnerOutput } from '../run/process-output.ts';
 
 const DOCTOR_SCHEMA_VERSION = 'doctor-1';
 
@@ -72,7 +72,6 @@ export interface DoctorOptions {
   readonly headed: boolean;
   readonly checkModel: boolean;
   readonly signal: AbortSignal;
-  readonly output: RunnerOutput;
   readonly notice: (targetName: string, line: string) => void;
   readonly engineTimeoutMs?: number | undefined;
 }
@@ -135,13 +134,10 @@ function nodeCheck(): DoctorCheck {
 }
 
 async function loadConfig(options: DoctorOptions): Promise<ResolvedConfig> {
-  return options.output.withholdDuring(async () => {
-    const discovered = discoverConfig(options.cwd, options.config);
-    if (discovered.configPath === undefined) throw missingConfigError(options.cwd);
-    const raw = await loadConfigModule(discovered.configPath);
-    const config = resolveConfig(raw, { projectRoot: discovered.projectRoot, configPath: discovered.configPath, env: options.env, cli: {} });
-    return config;
-  });
+  const discovered = discoverConfig(options.cwd, options.config);
+  if (discovered.configPath === undefined) throw missingConfigError(options.cwd);
+  const [raw] = await Promise.all([loadConfigModule(discovered.configPath), preloadBuiltinReportersIfNeeded()]);
+  return resolveConfig(raw, { projectRoot: discovered.projectRoot, configPath: discovered.configPath, env: options.env, cli: {} });
 }
 
 async function engineChecks(target: ResolvedTarget, config: ResolvedConfig, options: DoctorOptions): Promise<DoctorCheck[]> {
@@ -218,7 +214,7 @@ async function modelChecks(config: ResolvedConfig, options: DoctorOptions): Prom
     return pending;
   };
   if (options.signal.aborted) return [];
-  return Promise.all(agents.map(([name, agent]) => modelCheck(name, agent, sdk, options.checkModel ? call : undefined)));
+  return Promise.all(agents.map(([name, agent]) => modelCheck(name, agent, sdk, options.env, options.checkModel ? call : undefined)));
 }
 
 function callKey(agent: ResolvedAgentConfig): string | undefined {
@@ -233,6 +229,7 @@ async function modelCheck(
   name: string,
   agent: ResolvedAgentConfig,
   sdkFailure: unknown,
+  env: NodeJS.ProcessEnv,
   call: ((model: ResolvedModel, agent: ResolvedAgentConfig) => Promise<unknown>) | undefined,
 ): Promise<DoctorCheck> {
   const executor = agent.executor === undefined ? {} : { executor: agent.executor.name };
@@ -259,7 +256,7 @@ async function modelCheck(
   if (sdkFailure !== undefined) return result('fail', errorOutcome(sdkFailure));
   const credentials: string[] = [];
   for (const provider of logins) {
-    const credential = await loginCredential(provider);
+    const credential = await loginCredential(provider, env);
     if (!credential.ok) return result('fail', { code: 'MODEL_UNAVAILABLE', message: credential.message });
     credentials.push(credential.message);
   }
@@ -277,7 +274,7 @@ async function modelCheck(
   if (roles.every((entry) => loginOf(entry.model.model) !== undefined)) {
     return result('pass', { message: credentials.join('; ') });
   }
-  const unset = [...new Set(roles.flatMap((entry) => unsetGatewayKey(entry.model) ?? []))];
+  const unset = [...new Set(roles.flatMap((entry) => unsetGatewayKey(entry.model, env) ?? []))];
   if (unset.length > 0) {
     return result('warn', {
       message: `${unset.join('; ')}: agent steps that call the model fail with MODEL_UNAVAILABLE, unless the model signs in another way; --check-model calls it`,
@@ -297,24 +294,24 @@ function doctorModel(model: ResolvedModel): DoctorModel {
   return { provider: redactError(model.provider), modelId: redactError(model.id) };
 }
 
-async function loginCredential(provider: ProviderId): Promise<{ readonly ok: boolean; readonly message: string }> {
+async function loginCredential(provider: ProviderId, env: NodeJS.ProcessEnv): Promise<{ readonly ok: boolean; readonly message: string }> {
   const { apiKeyFor, getProvider, loginHint } = await import('../oauth/providers.ts');
   const variable = getProvider(provider).apiKeyEnv;
-  if (variable !== undefined && apiKeyFor(provider) !== undefined) return { ok: true, message: `${variable} is set` };
+  if (variable !== undefined && apiKeyFor(provider, env) !== undefined) return { ok: true, message: `${variable} is set` };
   try {
     const { defaultCredentialStore } = await import('../oauth/store.ts');
-    if ((await defaultCredentialStore().get(provider)) !== undefined) return { ok: true, message: `the stored ${provider} login is present` };
+    if ((await defaultCredentialStore(env).get(provider)) !== undefined) return { ok: true, message: `the stored ${provider} login is present` };
     return { ok: false, message: `no stored ${provider} login: ${loginHint(provider)}` };
   } catch (cause) {
-    return { ok: false, message: `the ${provider} login could not be read: ${cause instanceof Error ? cause.message : String(cause)}` };
+    return {
+      ok: false,
+      message: `the ${provider} login could not be read: ${cause instanceof Error ? cause.message : String(cause)}; repair or remove the credentials file, then ${loginHint(provider)}`,
+    };
   }
 }
 
 async function callModel(model: ResolvedModel, agent: ResolvedAgentConfig, signal: AbortSignal): Promise<unknown> {
-  const [{ createModelAdapter }, { ModelOutputInvalidError }] = await Promise.all([
-    import('@e2e-dev/core/lib/agent/model/sdk'),
-    import('@e2e-dev/core/lib/agent/model/adapter'),
-  ]);
+  const { createModelAdapter } = await import('@e2e-dev/core/lib/agent/model/sdk');
   try {
     await createModelAdapter(model).generate({
       system: 'You are checking that this model is reachable.',
@@ -331,7 +328,7 @@ async function callModel(model: ResolvedModel, agent: ResolvedAgentConfig, signa
     });
     return undefined;
   } catch (cause) {
-    if (cause instanceof ModelOutputInvalidError || (isAgentError(cause) && cause.code === 'MODEL_REFUSED')) return undefined;
+    if (isAgentError(cause) && cause.code === 'MODEL_REFUSED') return undefined;
     if (isAgentError(cause) && cause.code === 'STEP_TIMEOUT') {
       return new AgentError('MODEL_PROVIDER_FAILED', `the model did not answer within ${budgetText(MODEL_CALL_TIMEOUT_MS)}`, { cause });
     }
@@ -353,7 +350,10 @@ export function formatDoctorReport(report: DoctorReport): string {
   const failures = report.checks.filter((check) => check.status === 'fail').length;
   const warnings = report.checks.filter((check) => check.status === 'warn').length;
   const started = `e2e run can start here${warnings === 0 ? '' : `, with ${String(warnings)} ${warnings === 1 ? 'warning' : 'warnings'}`}`;
-  const verdict = failures === 0 ? picocolors.green(started) : picocolors.red(`${String(failures)} ${failures === 1 ? 'check' : 'checks'} failed`);
+  const verdict =
+    failures === 0
+      ? picocolors.green(started)
+      : picocolors.red(`${String(failures)} ${failures === 1 ? 'check' : 'checks'} failed - fix the ✗ items above and re-run e2e doctor`);
   return `${lines.join('\n')}\n\n${verdict}\n`;
 }
 

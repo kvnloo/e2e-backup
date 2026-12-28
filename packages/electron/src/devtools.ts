@@ -4,12 +4,11 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { EngineError } from '@e2e-dev/core/engine';
 import { decodeJsonTransfer, encodeJsonTransfer, READER_INIT_SCRIPTS, readSemanticsFunction, REGISTRY_KEY, type JsonTransfer, type RawObservedNode, type SemanticMode } from '@e2e-dev/dom';
-import type { Connection, Session } from './cdp/connection.ts';
+import type { Connection, Session } from '@e2e-dev/dom/cdp';
 import { closedWindow, stale } from './errors.ts';
 import { inView } from './in-page/in-view.ts';
 import { activeUnder, nodeOp, queryAll, type NodeOps } from './in-page/node-ops.ts';
 import { thrown, WORLD_NAME, type PageTarget } from './page.ts';
-import { DomSnapshot } from './snapshot.ts';
 
 const CALL = 'function (...args) { return this(...args); }';
 const NODE_OP = nodeOp.toString();
@@ -319,11 +318,5 @@ export class DevTools {
     } finally {
       void session.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => undefined);
     }
-  }
-
-  async snapshot(page: PageTarget): Promise<DomSnapshot | undefined> {
-    const { documents, strings } = await page.session.send('DOMSnapshot.captureSnapshot', { computedStyles: [] });
-    const document = documents[0];
-    return document === undefined ? undefined : new DomSnapshot(document, strings);
   }
 }

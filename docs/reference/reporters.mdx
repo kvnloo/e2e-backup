@@ -223,7 +223,9 @@ reporters: ['list', 'ctrf'],
 - In a [serial group](/reference/test#serial), a test runs again when the
   group retries, so it has `retries` even when it passed every time; a tool
   that reads `retries` as flakiness counts it as flaky, while `flaky` stays
-  unset. A test a retry skipped stands for that skipped attempt: no
+  unset. A retry that fails to launch stays in the group's `report.json`
+  history and does not count as a test retry in CTRF.
+  A test a retry skipped stands for that skipped attempt: no
   timing or attachments, and the attempts it ran are its `retryAttempts`.
   A tool that counts `retries + 1` runs counts the skipped attempt too.
 - `status` is CTRF's `passed`, `failed`, `skipped`, or `other`. `rawStatus`
@@ -784,6 +786,9 @@ interface CollectedTestInfo {
 
 - `tests` has one entry per test, target, and agent, in selection order.
   Tests a filter, `--grep`, or a shard left out are `filtered`.
+- `tags` contains display values with registered static secrets masked.
+  Different tags can look the same after masking. Use the original tags for
+  selection.
 - A `test` that runs does so `repeatEach` times: 1 without `--repeat-each`.
   A `setup` test runs once.
 - `total` counts every test the run collected, and `files` the `run` and
@@ -959,8 +964,8 @@ hello from the test
 - Both streams print where `list` does: stdout, or stderr beside `json`.
   Without an [interactive](#interactive) reporter, output prints on stderr
   as written.
-- Output from the config load prints on stderr before the run header, or a
-  warning replaces it if the load fails.
+- Output from the config load prints on stderr as it's written, before the
+  run header.
 - The runner [redacts](/reference/security#redaction) secret values.
 - The report doesn't include console output, so use `expect` or an artifact
   for anything a later reader needs.

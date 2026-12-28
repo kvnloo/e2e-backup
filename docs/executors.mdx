@@ -145,7 +145,7 @@ export default {
 | Member | What it is |
 | --- | --- |
 | `ctx.step` | The `kind`, instruction, params, and `index` in the attempt's timeline. A configured secret's value in the instruction or a param reads `<secret:name>`. A `secrets.get()` handle arrives as a name-only placeholder that `typeSecret` fills |
-| `ctx.observe({ tree, pixels })` | Redacted screen text, with an optional node tree and masked screenshot |
+| `ctx.observe({ tree, pixels })` | Redacted screen text, with an optional node tree and screenshot |
 | `ctx.actions` | Checked and recorded actions: `tap`, `doubleTap`, `longPress`, `secondaryTap`, `hover`, `type`, `typeSecret`, `press`, `select`, `check`, `drag`, `scrollTo`, `scrollUntil`, `upload`, `scroll`, `navigate`, `back`, `resize`, `switchTab`, `closeTab`, and the point and keyboard actions below |
 | `ctx.target` | The target's `name`, `platform`, and `verbs`, the actions its engine supports. Offer only these to the model. `tapModifiers` is true when `tap`, `doubleTap`, and `secondaryTap` take `{ modifiers }` |
 | `ctx.signal` | Aborts on cancellation, at the step deadline, or on any other hard stop. The deadline can't stop work that ignores it |
@@ -164,7 +164,7 @@ export default {
 For a [fresh input](/reference/agent#unique), pass its JSON Pointer from
 `ctx.step.inputParams` to `ctx.actions.typeParam({ id }, '/owner/name')`.
 This uses the same `type` verb as a literal fill. It returns `'filled'` on
-a direct fill or `'keyboard'` if the live step needed keyboard input.
+a direct fill or `'keyboard'` if the step needed keyboard input.
 Keyboard fallback and copying the string into `actions.type()` both
 prevent replay.
 
@@ -319,7 +319,7 @@ from `e2e/agent` cover the rest:
 
 | Function | Use |
 | --- | --- |
-| `registerProviderKey(name, value)` | A key your agent signs in with that no listed variable holds, such as one it reads from its own login file. Shows as `<secret:name>` from then on. `name` takes letters, digits, `_`, `.`, and `-`; a value shorter than 20 characters, longer than 8,192, or not a string is left alone. |
+| `registerProviderKey(name, value)` | A key your agent signs in with that no listed variable holds, such as one it reads from its own login file. Shows as `<secret:name>` from then on. `name` takes letters, digits, `_`, `.`, and `-`; a value shorter than 20 characters, or not a string, is left alone. |
 | `registerProviderKeys(env)` | The listed variables of an environment you start an agent with, when it isn't the run's own. |
 | `redactSecrets(text)` | Text you cut short or keep before returning it. Redact first: half a key is no longer a match. |
 | `redactProviderKeys(text)` | Text the run already redacted, such as an `answer` question, right before it leaves: only the provider keys known now. |

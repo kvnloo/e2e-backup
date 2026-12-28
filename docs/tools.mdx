@@ -62,10 +62,8 @@ combine an agent's `tools` with a custom `executor`.
 </Note>
 
 Keep secret values out of a tool's definition. The agent reads
-`<secret:name>` in place of a value in the tool's description and in the
-`description`, `title` and `$comment` texts of its input schema. The rest of
-the definition, such as the name, field names, allowed values and examples,
-is sent as written. See
+`<secret:name>` in place of a value in the tool's description. The name and
+the whole input schema are sent as written. See
 [Where redaction stops](/reference/security#where-redaction-stops).
 
 ## Pass a tool to one call
@@ -95,7 +93,7 @@ Read-only tools passed here replay like configured tools in
 
 | Annotation | Meaning |
 | --- | --- |
-| `mutates: true` | Changes state. The call takes a slot of the step's action budget before it runs, failed or not, and runs in order with the other actions. The [replay cache](/cache) can't replay it, so the agent runs that part of the step live. |
+| `mutates: true` | Changes state. The call takes a slot of the step's action budget before it runs, failed or not, and runs in order with the other actions. The [replay cache](/cache) can't replay it, so replay stops there and hands off to the agent. |
 | `mutates: false` | Read-only. Runs without an action slot and may observe the screen. A [cached run](#cached-runs) runs it again. |
 | `platforms: ['ios', 'android']` | Offers the tool only on those platforms. Omit it to offer the tool on every target. |
 
@@ -159,7 +157,8 @@ To keep a read-only tool replayable:
 
 - **Use stable, plain JSON inputs.** Pass values that stay the same across
   runs, such as text from the instruction or a plain param. Steps that mix
-  [fresh inputs](/reference/agent#unique) with project tools run live.
+  [fresh inputs](/reference/agent#unique) with project tools aren't cached and
+  call the model on every run.
   Input must be plain JSON of at most 16 KB, with each string at most 4,096
   characters, no class instances (such as a `Date`), and no values read from
   the screen, a screenshot, or the current date. Otherwise e2e records the
@@ -257,7 +256,7 @@ other service data reaches the model as plain text.
 ## Observe from a tool
 
 A read-only tool can observe the redacted screen through `getToolContext`.
-This example saves a masked screenshot as report evidence when pixels are
+This example saves a screenshot as report evidence when pixels are
 available:
 
 ```ts
@@ -285,7 +284,7 @@ const captureEvidence = defineTool(
 ```
 
 - `observe()` returns a redacted text snapshot. `tree: true` adds the node
-  tree and `pixels: true` a masked screenshot, under the built-in agent's
+  tree and `pixels: true` a screenshot, under the built-in agent's
   rules.
 - In a `mutates: true` tool, `observe()` fails with `POLICY_DENIED`.
   Observe in a separate read-only tool.

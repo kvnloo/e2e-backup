@@ -1,8 +1,8 @@
-import type { ModelMessage } from 'ai';
+import type { JSONSchema7, ModelMessage } from 'ai';
 import { providerFailureMessage, withHint } from '../../internal/errors.ts';
 import { markUnservedModel, unservedModelExplanation } from '../../internal/unserved-model.ts';
 import { missingModelError, modelLabel, type ResolvedModel } from '../../config/agent.ts';
-import { aiSdk, asSdkLanguageModel, loadAiSdk, type SdkLanguageModel } from '../ai-sdk.ts';
+import { aiSdk, asSdkLanguageModel, loadAiSdk, type AiSdk, type SdkLanguageModel } from '../ai-sdk.ts';
 import { MODEL_REQUEST_HEADERS } from '../../internal/client-identity.ts';
 import { packageVersion } from '../../internal/package-version.ts';
 import { AgentError, isAgentError } from '../error.ts';
@@ -13,7 +13,6 @@ import { withStallGuard } from './stall.ts';
 import { isToolChoiceViolation } from './tool-choice.ts';
 import {
   inputUpperBound,
-  ModelOutputInvalidError,
   parseValidated,
   tokenUpperBound,
   type ModelAdapter,
@@ -40,12 +39,11 @@ export function createModelAdapter(model: ResolvedModel | undefined, agentName =
     },
     async generate<Value>(call: ModelCall<Value>): Promise<ModelResult<Value>> {
       const ai = await loadAiSdk();
-      const { generateText, jsonSchema, Output } = ai;
+      const { generateText } = ai;
       requestModel ??= withStallGuard(ai, withMissingCredentialNamed(ai, languageModel));
       const hints = providerHints(languageModel);
       const images = call.images ?? [];
       const inputBound = inputUpperBound(call, call.prompt, images);
-      let issue: string | undefined;
       const schema = call.schema;
       const providerOptions = hints.providerOptions(call.providerOptions, call.system);
       const settings = {
@@ -61,45 +59,45 @@ export function createModelAdapter(model: ResolvedModel | undefined, agentName =
         abortSignal: call.signal,
         timeout: call.timeoutMs,
       } as const;
-      let finished: FinishedCall | undefined;
       try {
-        if (schema === undefined) {
-          const result = await generateText(settings);
-          finished = result;
-          if (result.finishReason === 'error') throw errorFinish(result);
-          return { value: parseValidated(call, result.text), usage: readUsage(result, inputBound), reasoning: result.finalStep.reasoningText };
+        const result =
+          schema === undefined
+            ? await generateText(settings)
+            : await generateText({
+                ...settings,
+                output: structuredTextOutput(ai, schema, call.schemaName),
+              });
+        if (result.finishReason === 'error') throw errorFinish(result);
+        const hasParsedOutput =
+          schema === undefined ||
+          result.finishReason === 'stop' ||
+          (result.finishReason !== 'tool-calls' && result.text !== '');
+        const text = !hasParsedOutput || schema === undefined ? result.text : result.output;
+        const validated = hasParsedOutput
+          ? parseValidated(call, text)
+          : {
+              ok: false as const,
+              issue: `model returned no structured output (finish reason: ${result.rawFinishReason ?? result.finishReason})`,
+            };
+        if (!validated.ok && result.finishReason === 'content-filter') {
+          throw modelRefusalError(model, result.rawFinishReason);
         }
-        const result = await generateText({
-          ...settings,
-          output: Output.object({
-            schema: jsonSchema<Value>(schema, {
-              validate: (value: unknown) => {
-                const validation = call.validate(value);
-                if (validation.ok) return { success: true as const, value: validation.value };
-                issue = validation.issue;
-                return { success: false as const, error: new Error(validation.issue) };
-              },
-            }),
-            name: call.schemaName,
-          }),
-        });
-        finished = result;
-        const finishReason = result.finishReason;
-        const rawText = result.text;
-        const hasParsedOutput = finishReason === 'stop' || (finishReason !== 'tool-calls' && rawText !== '');
-        if (!hasParsedOutput) {
-          if (finishReason === 'error') throw errorFinish(result);
-          throw new ModelOutputInvalidError(
-            `model returned no structured output (finish reason: ${result.rawFinishReason ?? finishReason})`,
-            rawText === '' ? {} : { rawText },
-          );
-        }
-        const output = result.output;
-        return { value: output, usage: readUsage(result, inputBound), reasoning: result.finalStep.reasoningText };
+        const usage = readUsage(result, inputBound);
+        const reasoning = result.finalStep.reasoningText;
+        return validated.ok
+          ? { ok: true, value: validated.value, usage, reasoning }
+          : { ok: false, issue: validated.issue, rawText: text === '' ? undefined : text, usage, reasoning };
       } catch (cause) {
-        throw translateModelError(cause, issue, call.signal, model, finished);
+        throw translateModelError(cause, call.signal, model);
       }
     },
+  };
+}
+
+function structuredTextOutput(ai: AiSdk, schema: JSONSchema7, name: string) {
+  return {
+    ...ai.Output.object({ schema: ai.jsonSchema(schema), name }),
+    parseCompleteOutput: ({ text }: { text: string }) => Promise.resolve(text),
   };
 }
 
@@ -213,14 +211,11 @@ export function modelRefusalError(
 
 function translateModelError(
   rawCause: unknown,
-  issue: string | undefined,
   signal: AbortSignal,
   model: Pick<ResolvedModel, 'provider' | 'id'>,
-  finished: FinishedCall | undefined,
 ): Error {
-  const { APICallError, NoObjectGeneratedError } = aiSdk();
+  const { APICallError } = aiSdk();
   const cause = unwrapRetry(rawCause);
-  if (finished?.finishReason === 'content-filter') return modelRefusalError(model, finished.rawFinishReason, cause);
   if (cause instanceof AgentError) return cause;
   if (signal.aborted) {
     return new AgentError('CANCELLED', 'model call cancelled', { cause });
@@ -233,12 +228,6 @@ function translateModelError(
     );
   }
   if (isModelRefusal(cause)) return modelRefusalError(model, undefined, cause);
-  if (NoObjectGeneratedError.isInstance(cause)) {
-    return new ModelOutputInvalidError(
-      issue ?? 'provider response did not match the closed response grammar',
-      { ...(cause.text !== undefined ? { rawText: cause.text } : {}), cause },
-    );
-  }
   if (isContextOverflow(cause)) {
     return new AgentError(
       'CONTEXT_OVERFLOW',

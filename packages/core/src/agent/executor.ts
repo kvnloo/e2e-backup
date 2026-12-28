@@ -1,6 +1,6 @@
 import type { ReplayCheck } from '../cache/checks.ts';
 import type { ScreenPixels, SemanticNode, ViewportPoint, ViewportSize } from '../engine/surface.ts';
-import type { VisionDegradation, StepTurn } from '../run/steps.ts';
+import type { StepTurn } from '../run/steps.ts';
 import type {
   AgentErrorCode,
   AgentTool,
@@ -84,11 +84,10 @@ export interface ExecutorObserveOptions {
   /** Include the redacted node tree as `tree`. */
   readonly tree?: boolean;
   /**
-   * Include masked viewport pixels as `pixels`. Granted only when the engine
-   * captures pixels and its masking is proven; otherwise `pixelsWithheld`
-   * names the reason. Normally off unless asked. If semantic capture fails,
-   * the observation carries its screenshot when masking is proven, because
-   * no semantic evidence is available.
+   * Include viewport pixels as `pixels`. Granted only when the engine
+   * captures pixels; otherwise `pixelsWithheld` names the reason. Normally
+   * off unless asked. If semantic capture fails, the observation carries its
+   * screenshot, because no semantic evidence is available.
    */
   readonly pixels?: boolean;
 }
@@ -116,10 +115,8 @@ export interface ExecutorNode {
   readonly children?: readonly ExecutorNode[];
 }
 
-/** Masked viewport pixels cleared for model input: the engine's capture plus its proven mask count. */
-export interface ExecutorPixels extends ScreenPixels {
-  readonly maskedRegionCount: number;
-}
+/** Viewport pixels for model input. */
+export type ExecutorPixels = ScreenPixels;
 
 /** Redacted, size-bounded observation an executor may show its model. */
 export interface ExecutorObservation {
@@ -131,10 +128,9 @@ export interface ExecutorObservation {
   readonly truncated: boolean;
   readonly viewport: ViewportSize;
   /**
-   * Whether an on-screen keyboard is showing, as the engine measured it apart
-   * from the tree; `false` when it measured none. Absent only when the engine
-   * did not measure it; the tree's `keyboard` and `key` nodes, or a
-   * screenshot, are then the evidence.
+   * Whether an on-screen keyboard is showing. The engine can infer `true`
+   * from visible keys or dock buttons in the tree. Only a platform reading
+   * can establish `false`. When absent, visibility is unknown.
    */
   readonly keyboardVisible?: boolean;
   /**
@@ -149,10 +145,10 @@ export interface ExecutorObservation {
   readonly tabs?: { readonly count: number; readonly active: number };
   /** The redacted node tree; present when requested with `observe({ tree: true })`. */
   readonly tree?: ExecutorNode;
-  /** Masked pixels; present when requested with `observe({ pixels: true })` and granted. */
+  /** Viewport pixels; present when requested with `observe({ pixels: true })` and granted. */
   readonly pixels?: ExecutorPixels;
   /** Why requested pixels were withheld; the same token the report's `visionDegraded` carries. */
-  readonly pixelsWithheld?: VisionDegradation;
+  readonly pixelsWithheld?: 'UNSUPPORTED_CAPABILITY';
 }
 
 /** A node named by its id from the newest observation, e.g. `{ id: 'n42' }`. */
@@ -591,7 +587,7 @@ export interface ExecutorQuestion {
   readonly system: string;
   /** Untrusted evidence and the instruction, which says what JSON the answer holds. */
   readonly prompt: string;
-  /** The masked screenshots that belong to the prompt, in order; empty unless the call asked for pixels. */
+  /** The screenshots that belong to the prompt, in order; empty unless the call asked for pixels. */
   readonly images: readonly ExecutorImage[];
   /** The attempt the question belongs to, so a session can live across its questions. */
   readonly attempt: ExecutorAttempt;
@@ -632,7 +628,7 @@ export interface StepExecutor {
    * trace for the executor's steps and records none, so every step reaches
    * `runStep` — for a brain whose own history or memory is the source of
    * truth, or one that must see every step run. Under `cache.strict` its
-   * `act` steps fail with `REPLAY_MISSING` instead: strict runs no step live.
+   * `act` steps fail with `REPLAY_MISSING` instead of reaching `runStep`.
    */
   readonly cache?: 'inherit' | 'off';
   /**

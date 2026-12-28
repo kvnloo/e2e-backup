@@ -265,7 +265,7 @@ of Firefox or WebKit, or another compatible browser such as
 web({ connect: { cdpEndpoint: async () => 'ws://127.0.0.1:9222' } });
 ```
 
-For locators and password masking inside [closed shadow roots](#shadow-dom),
+For locators inside [closed shadow roots](#shadow-dom),
 run a compatible WebKit build on the remote endpoint. Installing WebKit
 locally does not update that endpoint.
 
@@ -363,12 +363,14 @@ context instead. `app.open({ restart: true })` remains available.
 
 #### `headers`
 
-Headers declared on `app.headers` and added to every request that starts at
-the app's origin: the scheme, host, and port of `app.url`. A request that
-starts at another port, a subdomain, or any other host gets none, and so does
-a WebSocket handshake, even to the app's origin. A redirect keeps the headers
-its request started with, to any origin. When a redirect changes a POST to
-a GET, the browser may strip body headers such as `Content-Type` even if
+Headers declared on `app.headers` and added to every request to the app's
+origin: the scheme, host, and port of `app.url`. A request to another port, a
+subdomain, or any other host gets none, and so does a WebSocket handshake,
+even to the app's origin. Each redirect is checked again: one that leaves the
+app's origin drops the headers, and one that lands on it gets them. To send
+them to a redirect target on another origin, list it in
+[`app.credentialOrigins`](#credentialorigins). When a redirect changes a POST
+to a GET, the browser may strip body headers such as `Content-Type` even if
 you set them in `app.headers`.
 
 ```ts
@@ -384,6 +386,8 @@ web({
   them.
 - Names are case-insensitive. A configured header replaces a request's own
   header of the same name.
+- Firefox does not send a configured `Sec-GPC`, and WebKit sends neither
+  `Sec-GPC` nor `DNT`.
 - `app.headers` and [`app.basicAuth`](#basicauth) are how a test reaches a
   [protected preview](/web#protected-previews).
 - See [request credentials](/reference/security#request-credentials).
@@ -434,8 +438,8 @@ reference fails with `INVALID_CONFIG` at config load.
 </Note>
 
 <Warning>
-The secret protection is text only. A page that renders the password on
-screen is not masked in screenshots or model pixels
+The secret protection is text only. Screenshots and model pixels show the
+password when a page renders it
 ([Security rules](/reference/security#secrets-in-app-basicauth)).
 </Warning>
 
@@ -443,7 +447,7 @@ screen is not masked in screenshots or model pixels
 
 More origins, declared on `app.credentialOrigins`, that receive
 [`app.headers`](#headers) and [`app.basicAuth`](#basicauth) beyond the app's
-own, such as an API on another host behind the same gate.
+own, such as an API or a redirect target on another host behind the same gate.
 
 ```ts
 web({
@@ -1203,14 +1207,15 @@ unless the configured headers set one. Its `body()` is decoded, while
 - A `continue` URL goes through the same rule as `screen.navigate` and must keep the
   request's scheme. `continue` headers replace every request header, with
   the configured `headers` added on top. A `continue` header set to
-  `undefined` is dropped, also on redirects. When the `continue` URL leaves
-  the allowed origins, a header equal to a configured `headers` value is
-  dropped too; list the origin in [`credentialOrigins`](#credentialorigins)
-  to send it.
+  `undefined` is dropped, also on redirects. When the `continue` URL or a
+  redirect leaves the allowed origins, a header equal to a configured
+  `headers` value is dropped too; list the origin in
+  [`credentialOrigins`](#credentialorigins) to send it.
 - When a redirect turns a POST into a GET, e2e drops unchanged
   `Content-Type`, `Content-Encoding`, `Content-Language`, and `Content-Location`
   headers copied from `route.request.headers`. It keeps new or changed
-  values and reapplies [`app.headers`](#headers) from the starting request.
+  values, and adds [`app.headers`](#headers) if the redirect lands on an
+  allowed origin.
   The browser may still strip these headers.
 - A `fulfill` takes one of `json`, `body`, or `path`, or none for an empty
   body. A `body` is a string or bytes (`Buffer`, `Uint8Array`), sent as is.
@@ -1897,13 +1902,17 @@ e2e-web install [chromium|firefox|webkit ...] [--with-deps] [--only-shell]
 | `--only-shell` | Limits Chromium to the headless shell. By default, installing Chromium gets both the headless shell and full build. |
 
 The command exits with `0` when the browser is installed, `1` when the
-install fails, and `2` for an unknown argument.
+install fails or the system's glibc is too old for the browser, and `2` for
+an unknown argument.
 
 On Linux, `--with-deps` requires `apt-get` when installing system packages.
 For Chromium, it also installs `xvfb` and extra fonts for screenshots.
 If Chromium is installed without its system libraries,
 [`e2e doctor`](/reference/cli#e2e-doctor) fails its `browser` check and
 launching the browser fails. Both errors name the missing libraries.
+If glibc is too old for the browser, `e2e doctor` names the version it needs
+and the one you have, and a run fails with `UNSUPPORTED_CAPABILITY`. Use a
+newer Linux release or container image.
 For an installed WebKit build, `e2e doctor` checks whether `bwrap` can
 create an unprivileged user namespace and mount `/proc`.
 
@@ -2318,13 +2327,11 @@ characters from every name:
 When the semantic reader times out, agent observations can recover with a
 fresh viewport screenshot.
 
-- The screenshot masks secure fields in every reachable frame, open and
-  closed shadow roots included.
 - The observation reports unavailable semantics and clears earlier node
   references.
 - Recovery requires time left in the operation budget. `act` permits it;
   judgments require `vision: true` or `'only'`.
-- Failed masking, cancellation, and hard engine errors still stop the
+- Cancellation and hard engine errors still stop the
   observation.
 
 ## surfaceOf

@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto';
 import type { Protocol } from 'devtools-protocol';
 import { callAborted, EngineError, raceAbort, sleep, TestError, withTimeout } from '@e2e-dev/core/engine';
 import { isolatedReaderScripts, READER_INIT_SCRIPTS, readSemanticsFunction, REGISTRY_KEY, SECURE_FIELD_SELECTOR, unreachableReason } from '@e2e-dev/dom';
+import { ProtocolError, type Connection, type Session } from '@e2e-dev/dom/cdp';
 import type { ClockCall } from '../clock.ts';
 import { drawnRatio, readFrame, type FrameRead } from '../frame-transform.ts';
 import { browserOfProduct, type BrowserName } from '../browser-connection.ts';
 import type { WebMedia } from '../media.ts';
 import { invalidState } from '../support.ts';
-import { ProtocolError, type Connection, type Session } from './cdp/connection.ts';
 import { HeldInput, Keyboard, Mouse, Touchscreen, type DragProbe } from './cdp/input.ts';
 import { downloadCancelSignal } from './downloads.ts';
 import { closedWhileAttaching, isDisconnectedError, isNavigationRaceError, pageCrashed, PageScriptError, PRE_MUTATION_DETACHED, stale } from './errors.ts';
@@ -28,9 +28,10 @@ const NETWORK_IDLE_MS = 500;
 
 const CONTEXT_WAIT_MS = 10_000;
 
-const TITLE_TIMEOUT_MS = 1_000;
+const TITLE_TIMEOUT_MS = 250;
 
 const STALLED = Symbol('stalled');
+const SHOWN = Symbol('shown');
 
 const UNSPECIFIED_FAILURE = 'Navigation failed';
 const CONNECTION_PROBE_MS = 2_000;
@@ -647,6 +648,7 @@ export class CdpPage {
   private readonly openDialogs: { readonly session: Session; open: boolean; decided: boolean }[] = [];
   private closed = false;
   private crashedFlag = false;
+  private titleRead: { readonly read: Promise<string>; readonly startedAt: number } | undefined;
   private crashes = 0;
   private mainFrameNavigating = false;
   private pendingDocument: { readonly key: string; readonly url: string } | undefined;
@@ -664,7 +666,6 @@ export class CdpPage {
   private readonly failedSessions = new WeakSet<Session>();
   private readonly pendingChildren = new Set<Promise<void>>();
   private readonly crashedSessions = new WeakSet<Session>();
-  private frameChangeCount = 0;
 
   private constructor(options: CdpPageOptions, session: Session, { browser, isMac, isolatedEngine }: BrowserPlatformInfo) {
     this.connection = options.connection;
@@ -768,10 +769,6 @@ export class CdpPage {
     return this.documents;
   }
 
-  get frameChanges(): number {
-    return this.frameChangeCount;
-  }
-
   hasOpenDialog(): boolean {
     return this.openDialogs.some((dialog) => dialog.open);
   }
@@ -851,10 +848,10 @@ export class CdpPage {
       for (let tries = 0; tries < 3; tries += 1) {
         const stall = this.waitForStall();
         try {
-          const read = this.evaluateIsolated<string>(this.mainFrameId, 'document.title');
-          const timer = new Promise<string>((resolve) => setTimeout(() => resolve(''), TITLE_TIMEOUT_MS).unref());
+          const { read, startedAt } = this.titleRead ?? this.readTitle();
+          const timer = new Promise<typeof SHOWN>((resolve) => setTimeout(() => resolve(SHOWN), Math.max(0, startedAt + TITLE_TIMEOUT_MS - Date.now())).unref());
           const title = await Promise.race([read, timer, stall.promise.then(() => this.loadingTitle())]);
-          read.catch(() => undefined);
+          if (title === SHOWN) return await this.shownTitle();
           return typeof title === 'string' ? title : '';
         } catch (cause) {
           if (this.crashedFlag) return '';
@@ -888,6 +885,30 @@ export class CdpPage {
       } finally {
         stall.cancel();
       }
+    }
+  }
+
+  private readTitle(): { readonly read: Promise<string>; readonly startedAt: number } {
+    const read = this.evaluateIsolated<string>(this.mainFrameId, 'document.title');
+    const pending = { read, startedAt: Date.now() };
+    this.titleRead = pending;
+    const settled = (): void => {
+      if (this.titleRead === pending) this.titleRead = undefined;
+    };
+    read.then(settled, settled);
+    return pending;
+  }
+
+  private async shownTitle(): Promise<string> {
+    try {
+      const history = await Promise.race([
+        this.session.send('Page.getNavigationHistory'),
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), TITLE_TIMEOUT_MS).unref()),
+      ]);
+      return history === undefined ? '' : (history.entries[history.currentIndex]?.title ?? '');
+    } catch (cause) {
+      if (cause instanceof ProtocolError && cause.code === -32000 && COMMITTING_PAGE.test(cause.message)) return '';
+      throw cause;
     }
   }
 
@@ -2104,10 +2125,8 @@ export class CdpPage {
     if (frame === undefined) {
       frame = { frameId, parentId, session, url: '', name: '', loaderId: '', unreachableUrl: undefined, loadError: undefined, lifecycle: new Set(), loading: false, mainWorldId: undefined, isolatedWorldId: undefined, isolated: undefined, functions: new Map() };
       this.frameStates.set(frameId, frame);
-      this.frameChangeCount += 1;
     } else {
       if (frame.session !== session) {
-        this.frameChangeCount += 1;
         this.dropContexts(frame);
         frame.session = session;
       }
@@ -2130,7 +2149,6 @@ export class CdpPage {
     state.name = frame.name ?? '';
     state.unreachableUrl = frame.unreachableUrl;
     if (newDocument) {
-      this.frameChangeCount += 1;
       state.loaderId = frame.loaderId;
       if (navigated) {
         state.lifecycle = restored ? new Set(['DOMContentLoaded', 'load']) : new Set();
@@ -2163,7 +2181,7 @@ export class CdpPage {
 
   private removeFrame(frameId: string): void {
     for (const child of Array.from(this.frameStates.values())) if (child.parentId === frameId) this.removeFrame(child.frameId);
-    if (this.frameStates.delete(frameId)) this.frameChangeCount += 1;
+    this.frameStates.delete(frameId);
     this.dropInflight((request) => request.frameId === frameId);
   }
 
@@ -2250,7 +2268,6 @@ export class CdpPage {
       session.on('Page.lifecycleEvent', ({ frameId, loaderId, name }) => {
         const frame = this.frameStates.get(frameId) ?? this.upsertFrame(frameId, undefined, session);
         if (name === 'init') {
-          if (frame.loaderId !== loaderId) this.frameChangeCount += 1;
           if (frameId === this.mainFrameId && loaderId !== '') this.seenMainLoaders.add(loaderId);
           frame.loaderId = loaderId;
           frame.lifecycle = new Set();
@@ -2277,7 +2294,6 @@ export class CdpPage {
         const frame = this.frameStates.get(aux.frameId) ?? this.upsertFrame(aux.frameId, undefined, session);
         if (frame.session !== session) return;
         if (aux.isDefault === true) {
-          this.frameChangeCount += 1;
           frame.mainWorldId = context.id;
           frame.functions.clear();
           this.prewarmEngineWorld(frame);
@@ -2292,7 +2308,6 @@ export class CdpPage {
         if (frame === undefined) return;
         for (const [source, { contextId }] of frame.functions) if (contextId === executionContextId) frame.functions.delete(source);
         if (frame.mainWorldId === executionContextId) {
-          this.frameChangeCount += 1;
           frame.mainWorldId = undefined;
           this.changed();
         }
@@ -2308,10 +2323,7 @@ export class CdpPage {
           if (frame.mainWorldId !== undefined) droppedMain = true;
           this.dropContexts(frame);
         }
-        if (droppedMain) {
-          this.frameChangeCount += 1;
-          this.changed();
-        }
+        if (droppedMain) this.changed();
       }),
       session.on('Network.requestWillBeSent', (event) => {
         this.requestStarted(session, event);
@@ -2331,7 +2343,6 @@ export class CdpPage {
       session.on('Inspector.targetCrashed', () => {
         if (session === this.session || this.crashedSessions.has(session)) return;
         this.crashedSessions.add(session);
-        this.frameChangeCount += 1;
         this.changed();
       }),
     ];
@@ -2379,7 +2390,6 @@ export class CdpPage {
     this.upsertFrame(targetInfo.targetId, existing?.parentId, child);
     await this.setUpSession(child, info, false, this.recovering && !waitingForDebugger).catch(() => {
       this.failedSessions.add(child);
-      this.frameChangeCount += 1;
       this.changed();
     });
   }

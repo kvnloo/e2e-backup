@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from 'agent-device';
 import type { EngineCall } from '@e2e-dev/core/engine';
-import { decodePng, encodePng } from '../helpers/png.ts';
+import { encodePng } from '../helpers/png.ts';
 import { SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
 import { cleanup, harness, openHandle, operation, type Harness } from '../helpers/harness.ts';
 import { autoAdvanceTimers, named, observed, sleep, toggling, walk } from '../helpers/engine.ts';
@@ -57,6 +57,7 @@ describe('perform', () => {
       ['interactions.press', { ref: '@e6', settle: true, settleQuietMs: 150 }],
       ['capture.snapshot', { interactiveOnly: false }],
       ['interactions.press', { ref: '@e7', settle: true, settleQuietMs: 150 }],
+      ['command.keyboard', { action: 'status' }],
       ['command.keyboard', { action: 'enter' }],
       ['interactions.press', { ref: '@e7', settle: true, settleQuietMs: 150 }],
       ['interactions.type', { text: 'a' }],
@@ -93,13 +94,14 @@ describe('perform', () => {
     const h = harness();
     h.fake.respond('capture.snapshot', () => ({
       ...SETTINGS_SNAPSHOT,
+      keyboard: { kind: 'visible', frame: { x: 0, y: 550, width: 390, height: 294 } },
       nodes: SETTINGS_NODES.map((node) => (node.label === 'Search' ? { ...node, focused: true } : node)),
     }));
     await openHandle(h);
     const search = await observed(h, 'Search');
     const before = h.fake.calls.length;
     await h.handle.perform!(search.ref, { kind: 'press', key }, operation());
-    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual([key === 'Enter' ? 'command.keyboard' : 'interactions.type']);
+    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['interactions.type']);
   });
 
   it('presses Backspace on a field as the delete key agent-device types for \\b, tapping an unfocused field first', async () => {
@@ -189,7 +191,11 @@ describe('perform', () => {
     const account = await observed(h, 'Account');
     let before = h.fake.calls.length;
     await h.handle.perform!(account.ref, { kind: 'press', key: 'Enter' }, operation());
-    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['interactions.press', 'command.keyboard']);
+    expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
+      ['interactions.press', { ref: '@e2', settle: true, settleQuietMs: 150 }],
+      ['command.keyboard', { action: 'status' }],
+      ['command.keyboard', { action: 'enter' }],
+    ]);
     before = h.fake.calls.length;
     await expect(h.handle.perform!(account.ref, { kind: 'press', key: 'Backspace' }, operation())).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
@@ -199,7 +205,7 @@ describe('perform', () => {
   });
 
   it('presses Enter on a picker combobox where focus already is, without tapping it open', async () => {
-    const h = harness();
+    const h = harness({ platform: 'android' });
     h.fake.respond('capture.snapshot', () => ({
       nodes: [
         { ref: 'e1', index: 0, depth: 0, type: 'Application' },
@@ -240,6 +246,7 @@ describe('perform', () => {
   it('sends Enter on a disabled button to the focused field, as before, since it is no field', async () => {
     const h = harness();
     h.fake.respond('capture.snapshot', () => ({
+      keyboard: { kind: 'visible', frame: { x: 0, y: 550, width: 390, height: 294 } },
       nodes: [
         { ref: 'e1', index: 0, depth: 0, type: 'Application' },
         { ref: 'e2', index: 1, parentIndex: 0, depth: 1, type: 'TextField', label: 'Search', value: 'abc', focused: true },
@@ -250,11 +257,11 @@ describe('perform', () => {
     const done = await observed(h, 'Done');
     const before = h.fake.calls.length;
     await h.handle.perform!(done.ref, { kind: 'press', key: 'Enter' }, operation());
-    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['command.keyboard']);
+    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['interactions.type']);
   });
 
   it('taps a read-only Android field before Enter, since the tap may focus it', async () => {
-    const h = harness();
+    const h = harness({ platform: 'android' });
     h.fake.respond('capture.snapshot', () => ({
       nodes: [
         { ref: 'e1', index: 0, depth: 0, type: 'Application' },
@@ -271,6 +278,7 @@ describe('perform', () => {
   it('sends Enter to a disabled field that already holds focus, as before', async () => {
     const h = harness();
     h.fake.respond('capture.snapshot', () => ({
+      keyboard: { kind: 'visible', frame: { x: 0, y: 550, width: 390, height: 294 } },
       nodes: [
         { ref: 'e1', index: 0, depth: 0, type: 'Application' },
         { ref: 'e2', index: 1, parentIndex: 0, depth: 1, type: 'TextField', label: 'Code', value: '42', enabled: false, focused: true },
@@ -280,20 +288,20 @@ describe('perform', () => {
     const code = await observed(h, 'Code');
     const before = h.fake.calls.length;
     await h.handle.perform!(code.ref, { kind: 'press', key: 'Enter' }, operation());
-    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['command.keyboard']);
+    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['interactions.type']);
   });
 
   it.each([
-    ['Enter', 'command.keyboard', { action: 'enter' }],
-    ['Backspace', 'interactions.type', { text: '\b' }],
-    ['Space', 'interactions.type', { text: ' ' }],
-    ['a', 'interactions.type', { text: 'a' }],
-  ] as const)('presses %s on the focused field through %s', async (key, method, args) => {
+    ['Enter', [['command.keyboard', { action: 'status' }], ['command.keyboard', { action: 'enter' }]]],
+    ['Backspace', [['interactions.type', { text: '\b' }]]],
+    ['Space', [['interactions.type', { text: ' ' }]]],
+    ['a', [['interactions.type', { text: 'a' }]]],
+  ] as const)('presses %s on the focused field', async (key, expected) => {
     const h = harness();
     await openHandle(h);
     const before = h.fake.calls.length;
     await h.handle.keyboard!.press({ key: key }, operation());
-    expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([[method, args]]);
+    expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual(expected);
   });
 
   it('refuses keys without a soft-keyboard equivalent on the focused field before any device call', async () => {
@@ -337,6 +345,32 @@ describe('perform', () => {
       { ref: '@e5', settle: true, settleQuietMs: 150 },
       { ref: '@e4', settle: true, settleQuietMs: 150 },
     ]);
+  });
+
+  it.each([
+    { nested: 'an unnamed button', inner: {}, names: ['Sort', 'Export', undefined], pressed: '@e6' },
+    { nested: 'a named button', inner: { label: 'Clear' }, names: ['Sort', 'Export', 'Clear', undefined], pressed: '@e4' },
+    { nested: 'a button with an identifier', inner: { identifier: 'clear' }, names: ['Sort', 'Export', undefined, undefined], pressed: '@e4' },
+    { nested: 'an unnamed button without a ref', inner: { ref: '' }, names: ['Sort', 'Export', undefined], pressed: '@e4' },
+  ])('taps the second SwiftUI menu on a screen, with $nested inside', async ({ inner, names, pressed }) => {
+    const h = harness();
+    h.fake.respond('capture.snapshot', () => ({
+      nodes: [
+        { ref: 'e1', index: 0, depth: 0, type: 'Application' },
+        { ref: 'e2', index: 1, parentIndex: 0, depth: 1, type: 'PopUpButton', label: 'Sort', rect: { x: 16, y: 45, width: 370, height: 52 } },
+        { ref: 'e3', index: 2, parentIndex: 1, depth: 2, type: 'Button', rect: { x: 32, y: 61, width: 32, height: 20 } },
+        { ref: 'e4', index: 3, parentIndex: 0, depth: 1, type: 'PopUpButton', label: 'Export', rect: { x: 16, y: 97, width: 370, height: 52 } },
+        { ref: 'e5', index: 4, parentIndex: 3, depth: 2, type: 'Image', rect: { x: 340, y: 113, width: 20, height: 20 } },
+        { ref: 'e6', index: 5, parentIndex: 3, depth: 2, type: 'Button', rect: { x: 32, y: 113, width: 47, height: 20 }, ...inner },
+        { ref: 'e7', index: 6, parentIndex: 0, depth: 1, type: 'Button', rect: { x: 16, y: 200, width: 40, height: 40 } },
+      ],
+    }));
+    await openHandle(h);
+    const button = { kind: 'role', value: { kind: 'string', value: 'button', exact: true } } as const;
+    const buttons = await h.handle.locate!({ kind: 'query', query: button }, operation());
+    expect(buttons.map((node) => node.name)).toEqual(names);
+    await h.handle.perform!(buttons[1]!.ref, { kind: 'tap' }, operation());
+    expect(h.fake.calls.filter((call) => call.method === 'interactions.press').map((call) => call.args)).toMatchObject([{ ref: pressed }]);
   });
 
   it('refuses to uncheck a checked radio without pressing it, and checks it as any toggle', async () => {
@@ -1059,7 +1093,7 @@ describe('session hooks, viewport swipe, location, artifacts', () => {
     expect(await location(cold)).toBeUndefined();
   });
 
-  it('returns screenshots as PNG bytes, masks secure fields in them, refuses a full page or a clip, and refuses an unmaskable one', async () => {
+  it('returns screenshots as the PNG bytes the device drew, and refuses a full page or a clip', async () => {
     const h = harness();
     const image = { width: 130, height: 282, channels: 3 as const, pixels: new Uint8Array(130 * 282 * 3).fill(200) };
     const temporaryFiles: string[] = [];
@@ -1072,19 +1106,11 @@ describe('session hooks, viewport swipe, location, artifacts', () => {
     await openHandle(h);
     const shot = await h.handle.artifacts!.screenshot({}, operation());
     expect(shot.type).toBe('image/png');
-    const written = decodePng(new Uint8Array(await shot.arrayBuffer()));
-    const at = (x: number, y: number) => [...written.pixels.subarray((y * written.width + x) * written.channels, (y * written.width + x) * written.channels + 3)];
-    expect(at(33, 96)).toEqual([0, 0, 0]);
-    expect(at(33, 80)).toEqual([200, 200, 200]);
+    expect(Buffer.compare(new Uint8Array(await shot.arrayBuffer()), encodePng(image))).toBe(0);
     const captures = temporaryFiles.length;
     await expect(h.handle.artifacts!.screenshot({ fullPage: true }, operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     await expect(h.handle.artifacts!.screenshot({ clip: { x: 0, y: 0, width: 10, height: 10 } }, operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     expect(temporaryFiles).toHaveLength(captures);
-
-    h.fake.respond('capture.snapshot', () => ({
-      nodes: [{ ref: 'e1', type: 'SecureTextField', label: 'PIN', value: '1234' }],
-    }));
-    await expect(h.handle.artifacts!.screenshot({}, operation())).rejects.toMatchObject({ category: 'configuration', code: 'POLICY_DENIED' });
     expect(new Set(temporaryFiles).size).toBe(temporaryFiles.length);
     for (const file of temporaryFiles) {
       expect(existsSync(file)).toBe(false);

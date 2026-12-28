@@ -54,6 +54,8 @@ web-crosscheck:
   - 'packages/web/tests/helpers/harness.ts'
   - 'packages/web/tests/integration/crosscheck.test.ts'
 
+# `packages/mobile-experimental` is not here: no suite in mobile.yml runs it, and
+# spec.yml's native jobs build and load its driver.
 mobile:
   - '.github/scripts/prepare-android-emulator.mjs'
   - 'packages/mobile/**'

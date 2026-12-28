@@ -25,6 +25,11 @@ export interface ExpectConfig {
   timeout?: number;
   /** Default timeout and pauses for `expect(fn).toPass()`. */
   toPass?: PassOptions;
+  /** Defaults for `expect.poll`. Its default deadline is `timeout`. */
+  poll?: {
+    /** Pauses between reads in milliseconds. Default [100, 250, 500, 1000]. The last pause is repeated. */
+    intervals?: readonly number[];
+  };
   /**
    * Default tolerance and scale of every `toHaveScreenshot` call. A call's
    * `threshold` and `scale` replace the config's, and a call that sets
@@ -235,11 +240,11 @@ export interface ProjectConfig<Services = Readonly<Record<string, unknown>>> {
    */
   credentials?: Readonly<Record<string, CredentialConfig | undefined>>;
   /**
-   * Named values the model must never see: API keys, tokens, anything sourced
-   * from the environment. `secrets.get(name)` hands a test the opaque handle;
-   * the value is filled by the runner, masked in every observation, and
-   * redacted from logs and the report. An `undefined` entry takes its value
-   * from `E2E_SECRET_<NAME>`.
+   * Named secrets: API keys, tokens, anything sourced from the environment.
+   * `secrets.get(name)` hands a test an opaque handle; the runner resolves it
+   * on fill, masks it in text observations, and redacts it from logs and the
+   * report. Values the app renders in plain text can still appear in
+   * screenshots. An `undefined` entry takes its value from `E2E_SECRET_<NAME>`.
    */
   secrets?: SecretsConfig;
 }

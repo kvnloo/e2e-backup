@@ -80,7 +80,7 @@ test('a control under the keyboard reads hidden and refuses a tap until the keyb
   await screen.getByTestId('email-input').fill('jane@example.com');
   const continueButton = screen.getByTestId('continue-button');
   await expect(continueButton).toBeHidden();
-  const error = await continueButton.tap().catch((e: unknown) => e);
+  const error = await continueButton.tap({ timeout: 3_000 }).catch((e: unknown) => e);
   expect(error).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('keyboard') });
   await expect(screen.getByTestId('email-input')).toHaveValue('jane@example.com');
   await expect(screen.getByTestId('onboarding-step-email')).toBeVisible();

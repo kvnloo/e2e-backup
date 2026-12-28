@@ -41,6 +41,7 @@ import {
   type ViewportSize,
 } from '@e2e-dev/core/engine';
 import type { AppOpenOptions } from '@e2e-dev/core';
+import type { Session } from '@e2e-dev/dom/cdp';
 import type { BrowserMembers } from '../browser.ts';
 import { BROWSER_TITLES, type BrowserName } from '../browser-connection.ts';
 import type { ClockCall } from '../clock.ts';
@@ -68,7 +69,6 @@ import { RequestTrackerHub } from '../request-tracker.ts';
 import { createChromiumBrowser } from './browser.ts';
 import { captureScreenshot } from './capture.ts';
 import { HeldInput } from './cdp/input.ts';
-import type { Session } from './cdp/connection.ts';
 import { CdpDownloadManager, downloadCancelSignal } from './downloads.ts';
 import { isDisconnectedError, isNavigationRaceError, isTabClosedError, translateCdpError, translateReadError } from './errors.ts';
 import type { LaunchedChromium } from './launch.ts';
@@ -84,6 +84,7 @@ import { releaseTarget, TargetRouter } from './targets.ts';
 import { UploadStaging } from './uploads.ts';
 import { VideoRecorder } from './video.ts';
 import { ChromiumConnection } from './shared-browser.ts';
+import { WEB_SURFACE, WEB_SURFACE_INSTANCE } from './surface-symbol.ts';
 import type { ChromiumPersistentBinding, ChromiumWorker } from './worker.ts';
 
 const OPEN_CLEANUP_MS = 30_000;
@@ -185,8 +186,6 @@ interface AttemptRecording {
   abandon(signal: AbortSignal): Promise<void>;
 }
 
-export const WEB_SURFACE = Symbol('e2e.web.surface');
-
 function providerRecording(video: ProviderVideo): AttemptRecording {
   return {
     arm: (_session, signal) => video.arm(signal),
@@ -277,6 +276,7 @@ export class ChromiumTabTarget {
 }
 
 export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
+  readonly [WEB_SURFACE_INSTANCE] = true;
   readonly actions = WEB_ACTIONS;
   readonly pointerActions = WEB_POINTER_ACTIONS;
   readonly domClasses = true;
@@ -1743,27 +1743,12 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       const { page } = target;
       const check = target.checkpoint(current.signal, 'screenshot');
       const deadline = new Deadline(current.timeoutMs);
-      let lastWithheld: string | undefined;
-      const waitSettled = async (work: () => Promise<void>): Promise<void> => {
-        try {
-          await work();
-        } catch (cause) {
-          if (lastWithheld !== undefined && cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT') {
-            throw new EngineError('OPERATION_TIMEOUT', `screenshot timed out while the page navigated: ${lastWithheld}`, { retryable: false });
-          }
-          throw cause;
-        }
-      };
       for (;;) {
         check();
-        if (deadline.expired()) {
-          const detail = lastWithheld === undefined ? '' : `: ${lastWithheld}`;
-          throw new EngineError('OPERATION_TIMEOUT', `screenshot timed out while the page navigated${detail}`, { retryable: false });
-        }
-        await waitSettled(() => page.waitForFrameWorlds(deadline.remaining(), current.signal));
+        if (deadline.expired()) throw new EngineError('OPERATION_TIMEOUT', 'screenshot timed out while the page navigated', { retryable: false });
+        await page.waitForFrameWorlds(deadline.remaining(), current.signal);
         check();
         const generation = page.generation;
-        const frameChanges = page.frameChanges;
         try {
           const loader = page.frame(page.mainFrame)?.loaderId;
           if (!loader || this.painted.get(page.session) !== loader) {
@@ -1775,22 +1760,10 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
           check();
           if (generation === page.generation) return image;
         } catch (cause) {
-          const mainChanged = page.generation !== generation;
-          const frameChanged = page.frameChanges !== frameChanges;
-          const isWithheld = cause instanceof ConfigurationError && cause.code === 'POLICY_DENIED';
-          const isNavError = isNavigationRaceError(cause) || (cause instanceof EngineError && cause.code === 'NODE_STALE');
-          if (!isNavError && !(isWithheld && (mainChanged || frameChanged))) {
-            if (lastWithheld !== undefined && cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT') {
-              throw new EngineError('OPERATION_TIMEOUT', `screenshot timed out while the page navigated: ${lastWithheld}`, { retryable: false });
-            }
-            throw cause;
-          }
-          if (isWithheld) lastWithheld = cause.message;
+          if (!isNavigationRaceError(cause) && !(cause instanceof EngineError && cause.code === 'NODE_STALE')) throw cause;
         }
-        await waitSettled(() => page.waitForFrameWorlds(deadline.remaining(), current.signal));
-        if (page.generation !== generation) {
-          await waitSettled(() => page.waitForLoadState('domcontentloaded', deadline.remaining(), current.signal));
-        }
+        await page.waitForFrameWorlds(deadline.remaining(), current.signal);
+        if (page.generation !== generation) await page.waitForLoadState('domcontentloaded', deadline.remaining(), current.signal);
       }
     }));
   }

@@ -3,7 +3,7 @@ import type { JsonValue } from '../types.ts';
 import { isLiteral } from '../agent/derived.ts';
 import type { RecordedAction } from './trace.ts';
 import { priorScopeLabel, resultScopeLabel, scopeBeforeTap } from '../agent/container-label.ts';
-import { redactNode, type NodeRedaction, type RedactedNode } from '../agent/observation.ts';
+import { INTERACTIVE_ROLES, type RedactedNode } from '../agent/observation.ts';
 import { shownText } from '../engine/resolve.ts';
 import { isPlainObject } from '../internal/options.ts';
 import { CLOCK_TIME, DAY_MONTH_DATE, ISO_DATE, MONTH_DAY_DATE } from '../internal/dates.ts';
@@ -45,12 +45,17 @@ function numericSlot(pattern: string): { prefix: string; suffix: string; positiv
   return { prefix, suffix, positive: slot === 'positive' };
 }
 
+const GROUPED = String.raw`\d{1,3}([,.' ])\d{3}(?:\1\d{3})*`;
+const LAKHS = String.raw`\d{1,2}(?:,\d{2})+,\d{3}`;
+const INTEGER = new RegExp(String.raw`^(?:\d+|${GROUPED}|${LAKHS})$`, 'u');
+const DECIMAL = new RegExp(String.raw`^(?:\d+(?:[.,]\d+)?|${GROUPED}(?:(?!\1)[.,]\d+)?|${LAKHS}(?:\.\d+)?)$`, 'u');
+
 export function matchesPattern(expected: string, text: string): boolean {
   const slot = numericSlot(expected);
   const actual = normalizeText(text);
   if (!slot || !actual.startsWith(slot.prefix) || !actual.endsWith(slot.suffix)) return false;
   const number = actual.slice(slot.prefix.length, actual.length - slot.suffix.length);
-  return slot.positive ? /^(?:\d+(?:[.,]\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?)$/u.test(number) && /[1-9]/u.test(number) : /^\d+$/u.test(number);
+  return slot.positive ? DECIMAL.test(number) && /[1-9]/u.test(number) : INTEGER.test(number);
 }
 
 const RECORD_ID = /^[A-Z]?[a-z]+(?:-[a-z]+)*(?:-\d+)+$/u;
@@ -146,7 +151,6 @@ export interface RowTap {
 export function bindRowChecks(
   checks: readonly ReplayCheck[],
   taps: ReadonlyMap<string, RowTap>,
-  redaction: NodeRedaction,
   path: string | undefined,
   after: readonly RedactedNode[],
 ): readonly ReplayCheck[] | undefined {
@@ -155,7 +159,7 @@ export function bindRowChecks(
     const tap = check.withinTestId && taps.get(check.withinTestId);
     const single = check.check !== 'hidden' && check.check !== 'count';
     if (tap && tap.path === path && single && check.withinLabel) {
-      const row = redactNode(tap.row, redaction);
+      const { row } = tap;
       const next = after.find((node) => node.testId === check.withinTestId && !node.states?.hidden);
       const result = candidates(check, after)?.[0];
       if (next && result && !candidates(check, [row])) {
@@ -219,7 +223,7 @@ function incompleteText(node: RedactedNode): boolean {
 
 function evaluate(check: ReplayCheck, nodes: readonly RedactedNode[], supporting = false, phase: 'before' | 'after' = 'after'): boolean | undefined {
   const matches = candidates(check, nodes, phase === 'before');
-  if (!matches || matches.some((node) => node.states?.secure || (node.inputPurpose && node.inputPurpose !== 'none'))) return undefined;
+  if (!matches || matches.some((node) => node.states?.secure)) return undefined;
   if (check.check === 'hidden') return matches.length === 0;
   if (check.check === 'count') return matches.length === Number(check.expected);
   if (matches.length > 1) return undefined;
@@ -229,7 +233,7 @@ function evaluate(check: ReplayCheck, nodes: readonly RedactedNode[], supporting
   switch (check.check) {
     case 'visible':
       if (check.testId) return supporting || !(resultText(node) || node.value);
-      if (!check.name) return true;
+      if (!check.name || node.role === 'dialog' || INTERACTIVE_ROLES.has(node.role ?? '')) return true;
       if (node.text?.trim()) return normalizeText(node.text) === normalizeText(check.name);
       return normalizeText(check.name).includes(normalizeText(resultText(node)));
     case 'checked':
@@ -314,7 +318,7 @@ const VOLATILE_SPANS: readonly RegExp[] = [
   new RegExp(String.raw`${CLOCK_TIME.source}(?:\s*[ap]\.?m\b\.?)?`, 'gi'),
 ];
 
-function maskVolatile(text: string): string {
+export function maskVolatile(text: string): string {
   return VOLATILE_SPANS.reduce((masked, span) => masked.replace(span, '#'), text);
 }
 

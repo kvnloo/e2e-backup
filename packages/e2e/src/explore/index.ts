@@ -6,13 +6,14 @@ import { discoverConfig, loadConfigModule, missingConfigError } from '../config/
 import { type ResolvedConfig, type ResolvedCredential, type ResolvedTarget } from '../config/project.ts';
 import { resolveConfig } from '../config/resolve-run.ts';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
+import { preloadBuiltinReportersIfNeeded } from '../report/builtin.ts';
 import { builtinId } from '../report/builtin-id.ts';
 import type { ReportExplore } from '../report/build.ts';
 import { validateChangedSince } from '../run/changes.ts';
 import type { RunEventSink } from '../run/events.ts';
 import type { RunnerOutput } from '../run/process-output.ts';
 import { run, type RunOutcome } from '../run/runner.ts';
-import { staticOutputLedger, staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
+import { processSecrets, staticOutputLedger, staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
 import type { RecordingMode } from '../types/project.ts';
 import type { BuiltinReporter, E2EConfig } from '../run-types.ts';
 import { createExploreBody } from './body.ts';
@@ -77,6 +78,7 @@ export async function explore(options: ExploreOptions = {}): Promise<ExploreOutc
 
   if (options.quiet !== true) options.processOutput?.leaveStdout();
   const loadConfig = async (): Promise<{ raw: E2EConfig; projectRoot: string; configPath: string | undefined; resolved: ResolvedConfig }> => {
+    await preloadBuiltinReportersIfNeeded();
     const { raw, projectRoot, configPath } = await loadRawConfig(options, cwd);
     const resolved = resolveConfig(raw, {
       projectRoot,
@@ -90,9 +92,7 @@ export async function explore(options: ExploreOptions = {}): Promise<ExploreOutc
     if (resolved.reporters.some((reporter) => builtinId(reporter) === 'json')) options.processOutput?.leaveStdout();
     return { raw, projectRoot, configPath, resolved };
   };
-  const { raw, projectRoot, configPath, resolved } = await (options.processOutput === undefined
-    ? loadConfig()
-    : options.processOutput.withholdDuring(loadConfig));
+  const { raw, projectRoot, configPath, resolved } = await (options.processOutput?.whileLoadingConfig(loadConfig) ?? loadConfig());
   const target = pickTarget(resolved.targets, options.target, notice);
   const change = await exploreChange(options.changedSince, projectRoot, env, resolved.allSecrets, options.interruptSignal, notice);
   const goal = givenGoal ?? (change === undefined ? DEFAULT_GOAL : DEFAULT_CHANGE_GOAL);
@@ -100,7 +100,7 @@ export async function explore(options: ExploreOptions = {}): Promise<ExploreOutc
   const agentName = resolved.agentNames[0]!;
   if (agentName !== 'default') notice(`exploring with agent "${agentName}"`);
 
-  const state = new ExploreState(redactGoal(goal, resolved.allSecrets), budgets, { change: change?.report });
+  const state = new ExploreState(redactGoal(goal, resolved.allSecrets), budgets, { change: change?.report, redact: processSecrets.redact });
   const explorer = resolveExplorer({ state, agentName, entry: raw.agents?.[agentName], resolved: resolved.agent, notice });
   const explorerAgents = new Map(resolved.agents).set(agentName, explorer);
   const { maxDuration: _maxDuration, ...runConfig } = raw;
@@ -156,10 +156,10 @@ async function exploreChange(
   notice: (message: string) => void,
 ): Promise<ExploreChange | undefined> {
   if (changedSince === undefined) return undefined;
-  const { redactFragments } = staticOutputLedger(secrets);
+  const { redact } = staticOutputLedger(secrets);
   const interrupt = signal ?? new AbortController().signal;
   const pullRequest = await readPullRequest(env, interrupt);
-  const change = await readExploreChange({ cwd: projectRoot, changedSince, signal: interrupt, redact: redactFragments, pullRequest });
+  const change = await readExploreChange({ cwd: projectRoot, changedSince, signal: interrupt, redact, pullRequest });
   if (change.report.files === 0) notice(`no files changed since ${changedSince}`);
   return change;
 }

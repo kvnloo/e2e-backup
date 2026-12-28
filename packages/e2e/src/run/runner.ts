@@ -39,8 +39,8 @@ import type { ExploreProgress } from '../explore/progress.ts';
 import { statusOf, buildReport, projectSource, type Report1Document, type ReportChanges, type ReportExplore, type ReportFilter, type ReportSystemLoad } from '../report/build.ts';
 import { agentStepTable } from '../report/debug-steps.ts';
 import { writeTracePages, type TracePages } from '../report/traces.ts';
-import { builtinReporter } from '../report/builtin.ts';
-import { builtinId } from '../report/builtin-id.ts';
+import { builtinReporter, preloadBuiltinReportersIfNeeded } from '../report/builtin.ts';
+import { builtinId, builtinMark } from '../report/builtin-id.ts';
 import { failureLine, noticeLine } from '../report/format.ts';
 import { foldLastRun } from '../report/fold.ts';
 import { writeJsonReport, writeTextReport } from '../report/write.ts';
@@ -380,7 +380,7 @@ export interface ListedPair {
   readonly title: string;
   readonly titlePath: readonly string[];
   readonly kind: 'test' | 'setup';
-  /** The tags the test declares; `[]` when none. */
+  /** Declared tags with registered secrets masked, or `[]` when none. */
   readonly tags: readonly string[];
   /** The declaration, project-relative. `undefined` when the test recorded none. */
   readonly source: { readonly file: string; readonly line: number; readonly column: number } | undefined;
@@ -415,17 +415,13 @@ export async function list(options: ListOptions = {}): Promise<ListResult> {
   return listSelection(options, () => undefined);
 }
 
-export async function listSelection(options: ListOptions, notice: (message: string) => void, processOutput?: RunnerOutput): Promise<ListResult> {
+export async function listSelection(options: ListOptions, notice: (message: string) => void): Promise<ListResult> {
   const cwd = options.cwd ?? process.cwd();
   const env = options.env ?? process.env;
   registerProviderKeys(env);
   const runOptions = toSelectionRunOptions(options);
-  const loadConfig = async (): Promise<ResolvedRunConfig> => {
-    const cli = runOptions.output === undefined ? {} : { output: runOptions.output };
-    const loaded = await loadRunConfig(runOptions, cwd, { env, cli, outputMode: 'inspect' });
-    return loaded;
-  };
-  const config = await (processOutput === undefined ? loadConfig() : processOutput.withholdDuring(loadConfig));
+  const cli = runOptions.output === undefined ? {} : { output: runOptions.output };
+  const config = await loadRunConfig(runOptions, cwd, { env, cli, outputMode: 'inspect' });
   const collection = await collect(config, runOptions.files, undefined, runOptions.selection);
   const inputs = await selectionInputs(runOptions, config);
   const first = select(collection, config, inputs.filters, runOptions.passWithNoTests !== undefined ? { passWithNoTests: runOptions.passWithNoTests } : {});
@@ -506,12 +502,13 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     return config;
   };
   const loaded = await debug
-    .time('config.load', () => (processOutput === undefined ? loadConfig() : processOutput.withholdDuring(loadConfig)))
+    .time('config.load', () => processOutput?.whileLoadingConfig(loadConfig) ?? loadConfig())
     .then(
       (config) => ({ config, error: undefined }),
       (cause: unknown) => ({ config: undefined, error: classifyError(cause) }),
     );
 
+  await preloadBuiltinReportersIfNeeded();
   const fallbackIds = [...new Set(options.reporters ?? ['list' as const])];
   const configured =
     loaded.config?.reporters ??
@@ -1032,8 +1029,20 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
       const allocation = allocations.get(target);
       return { reservedResources: engines.reservedResources(engine), count: allocation?.workers ?? 0, limit: allocation?.limit };
     });
+    const NON_STEP_REPORTERS = new Set<BuiltinReporter>(['dot', 'line', 'json', 'junit', 'markdown', 'ctrf']);
+    const streamProgress =
+      options.onEvent !== undefined ||
+      options.hold?.steps === true ||
+      options.tests?.explore !== undefined ||
+      activeReporters.some((reporter) => {
+        const onEvent: unknown = Reflect.get(reporter, 'onEvent');
+        if (onEvent === undefined) return false;
+        const mark = builtinMark(reporter);
+        return mark === undefined || mark.onEvent !== onEvent || !NON_STEP_REPORTERS.has(mark.id);
+      });
     const workerOptions = {
       runId, rerunDir, headed: options.headed ?? false, holdSteps: options.hold?.steps === true,
+      streamProgress,
       reserveHost: reservations.reserve,
       targetViews,
       resourceFor: (target: string, slot: number) => allocations.get(target)?.resources?.[slot],
@@ -1335,6 +1344,7 @@ async function loadRunConfig(
   overrides: { env: NodeJS.ProcessEnv; cli: RunCliOverrides; outputMode?: 'inspect' },
   graph?: string,
 ): Promise<ResolvedRunConfig> {
+  await preloadBuiltinReportersIfNeeded();
   validateRunOptions(options);
   if (options.rawConfig !== undefined) {
     return resolveConfig(options.rawConfig, {
@@ -1405,8 +1415,8 @@ function verdictExitCodes(results: readonly ResultRecord[], serialGroups: readon
 
 function redactStaticSecrets(secrets: ResolvedRunConfig['allSecrets'] | undefined): (text: string) => string {
   if (secrets === undefined) return (text: unknown) => redactProviderKeys(String(text));
-  const { redactFragments } = staticOutputLedger(secrets);
-  return (text: unknown) => redactFragments(String(text));
+  const { redact } = staticOutputLedger(secrets);
+  return (text: unknown) => redact(String(text));
 }
 
 function collectedTests(projectRoot: string, selection: Selection): CollectedTestInfo[] {

@@ -343,7 +343,6 @@ await expect(screen.locator('.card')).toHaveClass(/active/);
 - It polls for the node: a locator that matches nothing yet keeps polling,
   negated or not, until the assertion timeout runs out.
 - An ambiguous locator fails at once with `LOCATOR_AMBIGUOUS`.
-- Reading a secure field is denied with `POLICY_DENIED`, negated or not.
 - It reads the `class` attribute, so `''` matches `class=""` and not an
   element with no `class` attribute at all. Playwright's `toHaveClass('')`
   accepts both.
@@ -440,7 +439,6 @@ a side in Electron).
 | `INVALID_ARGUMENT` | Before the screen is read: a name with a path separator, an option the matcher does not take (Playwright's `animations`, `caret`), `fullPage` or `clip` on a locator, or a value out of range. After the first read: a `clip` with nothing of the viewport inside it |
 | `UNSUPPORTED_CAPABILITY` | `fullPage` on an engine that can't capture beyond the viewport, such as mobile and desktop |
 | `ASSERTION_FAILED` | A missing, different, or same-run stored screenshot, as in the table above |
-| `POLICY_DENIED` | The engine can't prove every secure field on screen is masked |
 
 #### Screenshot options
 
@@ -503,9 +501,8 @@ The options type is `ScreenshotOptions`.
   is scrolled into view, so where it falls inside the match depends on the
   viewport's size and the content above the match. A `mask` locator stays on
   its node wherever it sits.
-- The engine masks secure fields before any `clip`, `mask`, or `maskRegions`
-  applies. A region over a secure field doesn't replace that: when the engine
-  can't prove every secure field is masked, the call is still `POLICY_DENIED`.
+- Only `mask` and `maskRegions` are painted over. A password field is stored
+  as the app draws it.
 
 </Fold>
 
@@ -1030,7 +1027,7 @@ await expect.poll(() => readStatus(), { message: 'the batch never finished' }).n
 | --- | --- | --- |
 | `timeout` | `number` | `config.expect.timeout` during an attempt or hook, 5000 ms outside both |
 | `interval` (deprecated) | `number` | - |
-| `intervals` | `readonly number[]` | `[100, 250, 500, 1000]` |
+| `intervals` | `readonly number[]` | [`config.expect.poll.intervals`](/reference/config#expect-poll) during an attempt or hook, `[100, 250, 500, 1000]` outside both |
 | `message` | `string` | - |
 
 - `timeout` is the deadline in milliseconds, a finite number 0 or more. It is
@@ -1224,14 +1221,14 @@ timeout.
 
 ### Secure fields
 
-A secure field, such as a password input, is never judged: the engine
-withholds its value and text.
+The value and text of a secure field, such as a password input, are never
+judged.
 
 | Matcher | On a secure field |
 | --- | --- |
 | `toHaveValue`, `toHaveText`, `toContainText`, `toBeEmpty` | `POLICY_DENIED`, like `inputValue()` and `textContent()`, negated or in list form too |
-| `toHaveAttribute` | `POLICY_DENIED`, like `getAttribute()`, for every attribute name and negated too |
-| `toHaveAccessibleName`, `toHaveRole`, and the state matchers | Answer as usual |
+| `toHaveAttribute` | `POLICY_DENIED` for `value`, like `getAttribute('value')`, negated too. Any other attribute, such as `type`, answers as usual |
+| `toHaveClass`, `toHaveAccessibleName`, `toHaveRole`, and the state matchers | Answer as usual |
 
 Assert the outcome of the fill, not the field.
 

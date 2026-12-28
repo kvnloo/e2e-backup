@@ -13,7 +13,7 @@ name: mobile
 # otherwise refreshes the cached build's JS bundle, so only a native change
 # rebuilds.
 #
-# One job per platform and suite, with two shards for Android deterministic.
+# One job per platform and suite, with three shards for Android deterministic.
 # Each runs `e2e run` on its own booted device and reruns failures with
 # `--last-failed` before the job goes red (agent-device's runtime has episodes
 # of its own on a shared machine, #502). The agentic suite replays the
@@ -35,7 +35,7 @@ name: mobile
 # Each job posts its run to the pull request as one comment through
 # @e2e-dev/github (hence pull-requests: write); on runs without a pull request,
 # the reporter writes the job summary instead. Named `ios`, `ios agent`,
-# `android 1/2`, `android 2/2`, `android agent`, or `android agent live` by
+# `android 1/3`, `android 2/3`, `android 3/3`, `android agent`, or `android agent live` by
 # E2E_MOBILE_BENCHMARK_COMMENT, the way benchmark.yml names the web ones. The
 # second pass over the failed tests updates the same comment: the reporter
 # folds the rerun into the first pass, so a test the rerun recovered reads as
@@ -146,13 +146,14 @@ jobs:
               fi
             fi
             if [ "$PLATFORM" = all ] || [ "$PLATFORM" = android ]; then
-              android_first='{"name":"deterministic 1/2","suite":"deterministic","shard":"1/2","comment":"android 1/2","artifact":"deterministic-1-of-2"}'
-              android_second='{"name":"deterministic 2/2","suite":"deterministic","shard":"2/2","comment":"android 2/2","artifact":"deterministic-2-of-2"}'
+              android_1='{"name":"deterministic 1/3","suite":"deterministic","shard":"1/3","comment":"android 1/3","artifact":"deterministic-1-of-3"}'
+              android_2='{"name":"deterministic 2/3","suite":"deterministic","shard":"2/3","comment":"android 2/3","artifact":"deterministic-2-of-3"}'
+              android_3='{"name":"deterministic 3/3","suite":"deterministic","shard":"3/3","comment":"android 3/3","artifact":"deterministic-3-of-3"}'
               if [ "$AGENTIC" = true ]; then
                 android_agentic='{"name":"agentic","suite":"agentic","shard":"","comment":"android agent","artifact":"agentic"}'
-                android_suites="[$android_first,$android_second,$android_agentic]"
+                android_suites="[$android_1,$android_2,$android_3,$android_agentic]"
               else
-                android_suites="[$android_first,$android_second]"
+                android_suites="[$android_1,$android_2,$android_3]"
               fi
             fi
           fi
@@ -193,7 +194,7 @@ jobs:
           agent-device-version: ${{ inputs.agent-device-version }}
       - uses: ./.github/actions/turbo-cache
       - name: Build
-        run: pnpm run build
+        run: pnpm exec turbo run build --filter=@e2e-dev/mobile-benchmark^...
         working-directory: .
       - name: Toolchain
         run: |
@@ -343,7 +344,7 @@ jobs:
           agent-device-version: ${{ inputs.agent-device-version }}
       - uses: ./.github/actions/turbo-cache
       - name: Build
-        run: pnpm run build
+        run: pnpm exec turbo run build --filter=@e2e-dev/mobile-benchmark^...
       - name: Expo app
         id: app
         uses: ./.github/actions/expo-app

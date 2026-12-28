@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { InvalidArgumentError, InvalidResponseDataError, LoadAPIKeyError } from 'ai';
 import { AgentError } from 'e2e/agent';
+import { EngineError } from 'e2e/engine';
 import type { ExecutorNode } from 'e2e';
 import { decisionExecutor } from '../src/index.ts';
 import { BUTTONS, FIELD, context, inTurn, invalidConfig, scriptedDecision, scriptedOutputs, scriptedText } from './helpers.ts';
@@ -113,14 +114,44 @@ describe('keyboard', () => {
     expect(Object.keys(requests[0]?.questions.operation?.criteria ?? {})).toContain('dismiss_keyboard');
     expect(fixture.turns[0]?.calls).toEqual(['dismiss the keyboard']);
   });
-  it('offers dismiss_keyboard for a keyboard the engine measured and the tree does not list', async () => {
-    const { model, requests } = scriptedDecision((id, keys) => ({ choice: id === 'operation' ? 'blocked' : (keys[0] ?? '') }));
+  it('keeps offering dismissal for a measured keyboard after the device refuses the gesture', async () => {
+    const { model, requests } = scriptedDecision(choose(inTurn(['dismiss_keyboard'], 'blocked')));
     const fixture = context({
       tree: { id: 'root', children: [{ id: 'reps', role: 'textbox', name: 'Reps', value: '8' }] },
       observation: { keyboardVisible: true },
     });
+    fixture.actions.dismissKeyboard.mockRejectedValueOnce(new EngineError('UNSUPPORTED_CAPABILITY', 'No safe drag start', { retryable: false }));
     await decisionExecutor({ model }).runStep(fixture.ctx);
-    expect(Object.keys(requests[0]?.questions.operation?.criteria ?? {})).toContain('dismiss_keyboard');
+    expect(requests[0]?.questions.operation?.criteria).toHaveProperty('dismiss_keyboard');
+    expect(fixture.actions.dismissKeyboard).toHaveBeenCalledTimes(1);
+    expect(requests[1]?.questions.operation?.criteria).toHaveProperty('dismiss_keyboard');
+  });
+  it.each(['replay', 'live'])('withholds another dismissal after an uncertain %s gesture until the keyboard closes', async (source) => {
+    const live = source === 'live';
+    const summary = 'dismiss the keyboard';
+    const recovery = ['scroll_down', 'scroll_up'];
+    const { model, requests } = scriptedDecision(choose(inTurn(live ? ['dismiss_keyboard', ...recovery] : recovery, 'blocked')));
+    const fixture = context({
+      tree: BUTTONS,
+      replayedPrefix: live ? undefined : {
+        replayedActions: [], totalActions: 1, stopReason: 'action-uncertain', uncertainAction: summary,
+      },
+    });
+    const visibility = live ? [true, true, false, true] : [true, false, true];
+    let look = 0;
+    fixture.observe.mockImplementation(async () => ({
+      revision: String(look), text: 'Form', truncated: false, viewport: { width: 800, height: 600 }, tree: BUTTONS,
+      keyboardVisible: visibility[look++]!,
+    }));
+    fixture.actions.dismissKeyboard.mockRejectedValueOnce(new EngineError('ENGINE_FAILURE', 'Capture failed', {
+      retryable: false, cause: new EngineError('ACTION_MAY_HAVE_COMMITTED', 'Swipe sent', { retryable: false }),
+    }));
+    await decisionExecutor({ model }).runStep(fixture.ctx);
+    const retry = requests[live ? 1 : 0];
+    expect(retry?.questions.operation?.criteria).not.toHaveProperty('dismiss_keyboard');
+    expect(retry?.state).toMatchObject({ recentActions: [{ action: summary, uncertain: true }] });
+    expect(requests.at(-1)?.questions.operation?.criteria).toHaveProperty('dismiss_keyboard');
+    expect(fixture.actions.dismissKeyboard).toHaveBeenCalledTimes(live ? 1 : 0);
   });
 });
 

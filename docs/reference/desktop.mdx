@@ -111,7 +111,7 @@ desktop({ physicalInput: true }); // default: false
 
 Turns on the real pointer and keyboard. A launch brings the app forward (a copy it [attaches](#attach) to stays where it is), keys and
 typing go through the real keyboard, and the engine also offers `doubleTap`,
-`hover`, and taps at a point. [Input](#input) lists what each
+`hover`, taps at a point, and [`screen.mouse`](#screen-mouse). [Input](#input) lists what each
 mode sends and what it refuses.
 
 #### `settle`
@@ -302,7 +302,7 @@ flag also get `-E2EDesktopLaunch=<token>` as their last launch argument.
 | `screens` | Each window is a [screen of the test's `context`](/reference/context): `context.screens()` and `context.waitForScreen()`, and on each screen `title`, `isClosed`, `isActive`, `activate`, and `close`. Desktop has no `newScreen` and runs one app per test. To [launch another client](/reference/context#launch), specify a different target. |
 | `locate` | Every `screen` query except `getByPlaceholder`. |
 | `openApp`, `closeApp` | `app.open()` launches or foregrounds the app. `app.open({ restart: true })` relaunches it. `app.close()` quits it. `screen.navigate()` and `screen.back()` reject with `UNSUPPORTED_CAPABILITY`. |
-| `artifacts` | Screenshots, with password fields painted black. No video: a `video` mode set on the target or a test fails the attempt with `UNSUPPORTED_CAPABILITY`. |
+| `artifacts` | Screenshots. No video: a `video` mode set on the target or a test fails the attempt with `UNSUPPORTED_CAPABILITY`. |
 | `storage` | Not declared. A `test.setup` session is refused when tests are collected, since the engine saves no state. |
 | Workers | One worker per desktop target. |
 
@@ -333,9 +333,10 @@ test('quits and reopens', async ({ app, screen }) => {
 | [`platform`](#platform) | `'macos' \| 'windows'` |
 | `metadata` | `DesktopMetadata`: `{ driverVersion }` |
 | [`screen.keyboard`](#screen-keyboard) | `{ press, type }` |
+| [`screen.mouse`](#screen-mouse) | `DesktopMouse`: `{ move, down, up }` |
 | [`app.close`](#close) | `Promise<void>` |
 
-`screen.keyboard` is on each screen. Every async member is a recorded step,
+`screen.keyboard` and `screen.mouse` are on each screen. Every async member is a recorded step,
 bounded by [`actionTimeout`](/reference/config#actiontimeout).
 
 | Throws | When |
@@ -388,6 +389,45 @@ await screen.keyboard.type('hello');
 | `ACTION_FAILED` | `press`: the app runs but has no window, or, without `physicalInput`, the active window is not the app's key window or (on macOS) the shortcut's menu item is disabled while the app is in the background, or (on Windows) a dialog keeps the window disabled past the timeout. On macOS, also a [Copy, Cut, or Paste in the background](#keys) with no text selected, nothing copied, or a password field, or a background edit whose focused field moved to another window of the app. Nothing was sent. |
 | `INVALID_ARGUMENT` | `type`: `text` is not a string. |
 | `ACTION_FAILED` | `type`: the app runs with no window, the window is not the app's key window (without `physicalInput`), the focused control is disabled or belongs to a status item, the text holds a NUL character, or (for the agent's untargeted `type` with `replace: true`) no editable text field has keyboard focus. Nothing was sent when refused before the first key; if focus or the key window changes mid-typing, earlier characters may already have reached the app. |
+
+<a id="mouse" />
+
+#### `screen.mouse`
+
+```ts
+readonly mouse: DesktopMouse;
+```
+
+```ts
+const box = await screen.getByTestId('timeline').boundingBox();
+const y = box!.y + box!.height / 2;
+await screen.mouse.move(box!.x + box!.width * 0.25, y);
+await screen.mouse.down();
+await screen.mouse.move(box!.x + box!.width * 0.5, y);
+await expect(screen.getByTestId('preview')).toHaveText('50%');
+await screen.mouse.up();
+await expect(screen.getByTestId('committed')).toHaveText('50%');
+```
+
+| Method | Returns |
+| --- | --- |
+| `move(x, y, options?)` | `Promise<void>` |
+| `down(options?)` | `Promise<void>` |
+| `up(options?)` | `Promise<void>` |
+
+- Requires [`desktop({ physicalInput: true })`](#physicalinput). Coordinates are in window points from the screen's top-left corner, the same coordinate space as `locator.boundingBox()`.
+- `move(x, y, { steps?, timeout? })` moves the real pointer inside the screen's window. While a button is held down, it sends drag events and interpolates intermediate points along the path by default so AppKit and SwiftUI drag handlers update while the button stays down. Pass `steps` (a whole number from `1` to `1000`) to choose the event count when moving from a previous `move()` position in the same window; the first `move()` in a session, a non-drag `move()` onto a different window, or a `move()` after another physical pointer action jumps directly to `(x, y)` in one event.
+- `down({ button?, timeout? })` presses `'left'` (default), `'right'`, or `'middle'` at the pointer's current position in that window without releasing it. Call `move(x, y)` on that screen first (and again after `tapAt`, `doubleTap`, or `hover`).
+- `up({ button?, timeout? })` releases a button held on this screen (the screen that pressed it or last dragged it). Calling `up()` for a button not held on this screen does nothing.
+- Any button still held when a test ends, fails, closes the app, or restarts the app is released automatically so the host mouse button does not stay stuck down.
+- While a button is held down, other physical pointer actions (`tapAt`, `doubleTap`, `secondaryTap`, `hover`) fail with `ACTION_FAILED` until you call `up()`.
+
+| Throws | When |
+| --- | --- |
+| `UNSUPPORTED_CAPABILITY` | `physicalInput` is `false`. |
+| `INVALID_ARGUMENT` | `x` or `y` is not a finite number, `steps` is not a whole number from `1` to `1000`, `button` is not `'left'`, `'right'`, or `'middle'`, or an unknown option is passed. |
+| `APP_NOT_OPEN` | The app is not running. |
+| `ACTION_FAILED` | `(x, y)` is outside the window, `down()` is called before `move()` on that window or for a button that is already held down, the screen closed, or another app covers the point. |
 
 <a id="closeapp" />
 
@@ -503,7 +543,7 @@ background, like document-based apps, need `--headed` or
 
 ### Physical input
 
-`doubleTap`, `hover`, and coordinate taps require
+`doubleTap`, `hover`, coordinate taps, and [`screen.mouse`](#screen-mouse) require
 `desktop({ physicalInput: true })`, which brings the app forward and uses the
 real pointer. Keys and typing then use the real keyboard.
 
@@ -626,17 +666,22 @@ for other controls, whether the shortcut copies is up to the app: see
   it, then fails with `ACTION_FAILED` naming the option, and the menu closes.
 - Of two options with one title, the select chooses an enabled one from the
   menu. A pop-up that already shows the title is left as it is.
-- Choosing a missing option in a pop-up button closes its menu again. If the
-  menu stays open, the error says so.
-- For an editable combo box, use `fill()` instead. A combo box that takes no
-  typed value is refused, so tap it and then the option.
+- Choosing a missing option in a pop-up button, combo box, or list closes any
+  menu or dropdown it opened (and on macOS, any open pop-up menu or combo
+  dropdown, reporting if it stays open) and includes up to 20 available option
+  names when the control exposes them.
+- On a combo box (editable or not) on macOS and Windows, `selectOption`
+  selects a matching preset option without writing free text. When no preset
+  matches or no dropdown list exists, it fails with `ACTION_FAILED` (and on
+  macOS suggests `fill()` for editable combo boxes).
 
 ## Reading a window
 
 A read is one snapshot of one window: the first for `screen`, its own for
 another screen, the active one for the agent. Sheets and open context or
-pop-up menus are included, so `getByRole('menuitem', 'Copy')` finds a menu's
-items. Window chrome (Close, Minimize, Zoom) is left out.
+pop-up menus (including toolbar menu buttons opened with `tap()`) are
+included, so `getByRole('menuitem', 'Copy')` finds a menu's items. Window
+chrome (Close, Minimize, Zoom) is left out.
 
 - Only an app with no open windows, and on macOS no
   [status item](#status-items), reads as empty. A window that can't be
@@ -805,11 +850,8 @@ fail with a message that says so.
 
 ## Security and cleanup
 
-- Password fields never expose their value and are painted black in
-  screenshots.
-- If a screenshot can't cover a password field, or the window is deeper than
-  `maxDepth` or larger than a read takes, it fails with `POLICY_DENIED`
-  instead of saving.
+- Password fields never expose their value in the tree. Screenshots show them
+  as the app draws them.
 - Temporary state is cleaned up when the run exits. If an app or worker gets
   killed mid-run, the next desktop run cleans up the leftover app process
   automatically.

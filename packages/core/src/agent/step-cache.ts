@@ -7,7 +7,7 @@ import { recordedProvenance, TraceRecorder, type CompletedToolCall } from '../ca
 import { expandTrace, templateParams, templateText, templateTrace, type ParamTemplate } from '../cache/template.ts';
 import { holdsSecret } from '../cache/tool-call.ts';
 import { type ActionTrace, type DerivedReason, type RecordedAction, type RecordedModel, type TraceEntry, type TraceTargetDescriptor } from '../cache/trace.ts';
-import { lockNotice, readRecording } from '../cache/store.ts';
+import { readRecording } from '../cache/store.ts';
 import type { StepCacheInfo } from '../run/steps.ts';
 import type { JsonValue } from '../types.ts';
 import { enclosingRow } from './container-label.ts';
@@ -26,7 +26,7 @@ import {
   type ReplayOutcome,
   type SemanticScreen,
 } from './replay.ts';
-import { redactNodesAgain, type NodeRedaction, type RedactedNode } from './observation.ts';
+import type { RedactedNode } from './observation.ts';
 import { boundToolOutput } from './tool-output.ts';
 import type { SettleMode } from './settle-policy.ts';
 import { bound } from '../internal/text.ts';
@@ -45,7 +45,6 @@ export interface StepCacheOptions {
   readonly executor: { readonly name: string; readonly version?: string };
   readonly agent: CacheAgentIdentity;
   readonly redact: (text: string) => string;
-  readonly redactCut: (text: string) => string;
   readonly maxActions: number;
   readonly step: Readonly<TraceStep>;
 }
@@ -109,7 +108,6 @@ export class StepTraceSession {
   private readonly recorder: TraceRecorder | undefined;
   private readonly options: StepCacheOptions;
   private readonly prompt: () => string;
-  private readonly redaction: NodeRedaction;
   private info: StepCacheInfo | undefined;
   private recordedBy: RecordedModel | undefined;
   private prefix: ReplayedPrefix | undefined;
@@ -135,7 +133,6 @@ export class StepTraceSession {
   private seenInLastAction: SemanticScreen[] = [];
   private navigated = false;
   private edited = false;
-  private locked = false;
 
   private correctingVerdict = false;
 
@@ -148,13 +145,12 @@ export class StepTraceSession {
     this.options = options;
     const { instruction, redact } = options;
     this.prompt = () => redact(instruction);
-    this.redaction = { redact: options.redact, redactCut: options.redactCut };
     this.cache = options.cache;
     this.claim = options.cache.claimKey('act', options.instruction, templateParams(options.params, options.templates), options.agent);
     this.keyHash = this.claim.keyHash;
     if (options.cache.mode === 'read-write') {
       this.recorder = new TraceRecorder({
-        ...this.redaction,
+        redact: options.redact,
         maxActions: options.maxActions,
       });
     }
@@ -167,7 +163,6 @@ export class StepTraceSession {
     const notices = [
       edited && 'Edited recording preserved.',
       edited && !info.detail && 'Review the YAML checks.',
-      this.locked && lockNotice(this.keyHash),
       !this.host.traceEligible && 'Replay needs a complete accessibility tree. The engine truncated it or returned no tree.',
     ].filter(Boolean).join(' ').replace(/\.$/u, '');
     const reason = info.detail && notices ? asSentence(bound(info.detail, MAX_CACHE_DETAIL_CHARS - notices.length - 2)) : info.detail;
@@ -268,7 +263,7 @@ export class StepTraceSession {
     const screen = this.host.latest?.();
     if (screen?.kind !== 'semantic' || !this.startNodes || !this.host.traceEligible) return 'No complete screen is available';
     if (!Array.isArray(proposal)) return 'Invalid verify list';
-    const nodes = redactNodesAgain(screen.nodes, this.redaction);
+    const { nodes } = screen;
     const parents = parentsOf(nodes);
     const problems: string[] = [];
     const rejected = (index: number, reason: string): undefined => {
@@ -282,7 +277,7 @@ export class StepTraceSession {
       if (check === 'count' || check === 'hidden') return rejected(index, 'names a node, but hidden and count need a locator: testId, role or text');
       const node = nodes.get(id.replace(/^#/u, ''));
       if (!node || node.states?.hidden) return rejected(index, 'names a node that is not on the current screen');
-      if (node.states?.secure || (node.inputPurpose && node.inputPurpose !== 'none')) return rejected(index, 'names a password or autofill field, which a recording cannot check');
+      if (node.states?.secure) return rejected(index, 'names a secure field, which a recording cannot check');
       const locator = locateResult(node, check, nodes, parents);
       return typeof locator === 'string' ? rejected(index, locator) : { ...locator, check, ...(expected === undefined ? {} : { expected }) };
     }), { exempt: this.exempt, invalid: (problem) => { problems.push(problem); } });
@@ -295,21 +290,21 @@ export class StepTraceSession {
 
   private baseline(path: string | undefined): ObservedNodes {
     const start = this.beforeAction?.path === path ? this.beforeAction?.nodes : undefined;
-    return redactNodesAgain(start ?? this.startNodes!, this.redaction);
+    return start ?? this.startNodes!;
   }
 
   private beforeActionNodes(fallback: ObservedNodes): RedactedNode[] {
-    return [...redactNodesAgain(this.beforeAction?.nodes ?? fallback, this.redaction).values()];
+    return [...(this.beforeAction?.nodes ?? fallback).values()];
   }
 
   private resultChecks(verify: readonly ReplayCheck[], path: string | undefined, after: ObservedNodes): readonly ReplayCheck[] | string {
     const before = this.baseline(path);
     const nodes = [...after.values()];
     if (unrelatedHeading(verify, this.options.instruction, this.options.params, nodes)) return 'a heading alone does not establish this result';
-    const checks = readChecks(bindRowChecks(verify, this.rowTaps, this.redaction, path, nodes), { exempt: this.exempt });
+    const checks = readChecks(bindRowChecks(verify, this.rowTaps, path, nodes), { exempt: this.exempt });
     if (!checks) return 'ambiguous-baseline';
     if (this.startNodes) {
-      const opening = [...redactNodesAgain(this.startNodes, this.redaction).values()];
+      const opening = [...this.startNodes.values()];
       if (unexpectedAlert(checks, opening, nodes)) return 'unexpected-alert';
       const destination: Destination = {
         startPath: this.startPath,
@@ -318,8 +313,7 @@ export class StepTraceSession {
         stayOn: staysOnStart(this.startPath, path, this.navigated) ? path : undefined,
       };
       const alreadyShowed = [{ path: this.startPath, nodes: this.startNodes }, ...this.earlierScreens].some((screen) => {
-        const shown = redactNodesAgain(screen.nodes, this.redaction);
-        return destinationMatches(destination, screen.path, shown) && checksHold(checks, [...shown.values()]);
+        return destinationMatches(destination, screen.path, screen.nodes) && checksHold(checks, [...screen.nodes.values()]);
       });
       if (alreadyShowed) return 'already-showing';
     }
@@ -386,7 +380,7 @@ export class StepTraceSession {
         ? { what: TOOL_STOPS[toolStop.kind].what(JSON.stringify(toolStop.tool)), fix: TOOL_STOPS[toolStop.kind].fix }
         : UNCOVERED[reason];
     if (uncovered !== undefined) {
-      const hint = reason === 'no-entry' ? '. If a live run saved nothing, check its cache detail for an incomplete accessibility tree or missing checks' : '';
+      const hint = reason === 'no-entry' ? '. If a read-write run saved nothing, check its cache detail for an incomplete accessibility tree or missing checks' : '';
       throw new AgentError('REPLAY_MISSING', `${uncovered.what}, and ${STRICT_HANDS_OFF_NOTHING}; ${uncovered.fix ?? strict.recordAdvice}${hint}`);
     }
     throw new AgentError(
@@ -412,7 +406,7 @@ export class StepTraceSession {
     if (outcome === 'passed') {
       const settled = this.settledScreen ?? this.host.latest?.();
       this.cache.settledAlerts = settled?.kind === 'semantic'
-        ? [...redactNodesAgain(settled.nodes, this.redaction).values()].filter((node) => !node.states?.hidden && (node.role === 'alert' || node.role === 'alertdialog'))
+        ? [...settled.nodes.values()].filter((node) => !node.states?.hidden && (node.role === 'alert' || node.role === 'alertdialog'))
         : undefined;
     } else {
       this.cache.settledAlerts = undefined;
@@ -456,7 +450,6 @@ export class StepTraceSession {
   private async readEntry(): Promise<EntryRead> {
     const read = await readRecording(this.cache.store, this.keyHash);
     if (!read) return { status: 'miss', reason: 'invalid-entry', unavailable: true };
-    this.locked = read.locked === true;
     if (read.status === 'miss') return { status: 'miss', reason: 'no-entry' };
     this.edited = read.edited === true;
     if (read.status === 'invalid') return { status: 'miss', reason: 'invalid-entry', detail: this.reportable(read.reason) };
@@ -517,7 +510,7 @@ export class StepTraceSession {
     const newAlert = (screen: SemanticScreen, targeted?: RedactedNode) => {
       const after = [...screen.nodes.values()];
       return [start, this.beforeAction].some((prior) => prior?.kind === 'semantic' &&
-        unexpectedAlert(trace.verify, [...redactNodesAgain(prior.nodes, this.redaction).values()], after, targeted));
+        unexpectedAlert(trace.verify, [...prior.nodes.values()], after, targeted));
     };
     let recordedAlerts: string | undefined;
     let nextAction: RecordedAction | undefined;
@@ -596,10 +589,10 @@ export class StepTraceSession {
 
   private async endStateMatches(trace: Destination, start: SemanticScreen, last: SemanticScreen): Promise<EndStateCheck> {
     if (!this.host.traceEligible) return { matches: false };
-    const prior = [...redactNodesAgain(last.nodes, this.redaction).values()];
-    const opening = [...redactNodesAgain(start.nodes, this.redaction).values()];
+    const prior = [...last.nodes.values()];
+    const opening = [...start.nodes.values()];
     const shown = this.takeShownToHook();
-    if (shown && [opening, prior].some((before) => unexpectedAlert(trace.verify, before, [...shown.nodes.values()]))) {
+    if (shown && unexpectedAlert(trace.verify, prior, [...shown.nodes.values()])) {
       return { matches: false, failure: 'unexpected-alert' };
     }
     let mismatch: string | undefined;
@@ -607,15 +600,14 @@ export class StepTraceSession {
       const after = [...screen.nodes.values()];
       if (unexpectedAlert(trace.verify, opening, after)) {
         mismatch = 'unexpected-alert';
-        return 'reject' as const;
+        return unexpectedAlert(trace.verify, prior, after) ? 'reject' as const : false;
       }
       if (!destinationMatches(trace, screen.path)) {
-        if (!unexpectedAlert(trace.verify, prior, after)) return false;
-        mismatch = 'unexpected-alert';
-        return 'reject' as const;
+        mismatch = unexpectedAlert(trace.verify, prior, after) ? 'unexpected-alert' : undefined;
+        return mismatch === undefined ? false : 'reject' as const;
       }
       const before = last.path === screen.path ? prior : opening;
-      const checks = bindRowChecks(trace.verify, this.rowTaps, this.redaction, screen.path, after);
+      const checks = bindRowChecks(trace.verify, this.rowTaps, screen.path, after);
       mismatch = checks ? checkFailure(checks, before, after, prior) : 'ambiguous-baseline';
       if (!checks || mismatch === 'unexpected-alert') return 'reject' as const;
       if (checksHold(trace.verify, before)) {
@@ -685,7 +677,7 @@ export class StepTraceSession {
     const observation = await probeScreen(this.host, 'held-still');
     if (!this.host.traceEligible || observation?.kind !== 'semantic') return 'skipped';
     const { nodes: endNodes, path: endPath } = observation;
-    if (latest?.kind === 'semantic' && unexpectedAlert(verify, this.beforeActionNodes(this.startNodes), [...redactNodesAgain(latest.nodes, this.redaction).values()])) {
+    if (latest?.kind === 'semantic' && unexpectedAlert(verify, this.beforeActionNodes(this.startNodes), [...latest.nodes.values()])) {
       return noChange('unexpected-alert on the last observation before settlement');
     }
     const checks = this.resultChecks(verify, endPath, endNodes);
@@ -703,7 +695,7 @@ export class StepTraceSession {
     });
     if (trace === undefined) return noChange('the checks cannot verify the final action');
     if (trace.startPath === undefined && !opensWithNavigate(trace)) return 'skipped';
-    const { trace: templated, detail } = templateTrace(trace, this.options, redactNodesAgain(this.startNodes, this.redaction));
+    const { trace: templated, detail } = templateTrace(trace, this.options, this.startNodes);
     if (templated === undefined) return this.skipBinding(detail);
     this.cache.staged.push({ kind: 'write', keyHash: this.keyHash, trace: templated, step: this.options.step, prompt: this.prompt, redact: this.options.redact });
     return 'staged';

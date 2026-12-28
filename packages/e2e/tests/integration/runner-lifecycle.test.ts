@@ -949,7 +949,7 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
         ['failed', 'skipped'],
       ]);
       const step2 = resultByTitle(outcome, 'step 2 breaks first');
-      expect(step2).toMatchObject({ status: 'skipped', skip: { cause: 'serial-predecessor-failed' } });
+      expect(step2).toMatchObject({ status: 'skipped', skip: { cause: 'serial-predecessor-failed', reason: '"step 1 breaks on the retry" failed in this group attempt' } });
       expect(outcome.report.run.summary).toMatchObject({ selected: 2, executed: 2, failed: 1, skipped: 1 });
       project.cleanup();
     },
@@ -1837,6 +1837,29 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
     },
     120_000,
   );
+
+  it.each(['nested', 'group'])('stops serial retries when the member and its %s afterAll fail together', async (scope) => {
+    const file = `import { test } from 'e2e';
+const reset = () => { throw new Error('reset failed'); };
+test.describe('checkout', { serial: true, retries: 1 }, () => {
+  ${scope === 'group' ? 'test.afterAll(reset);' : ''}
+  test.describe('cart', () => {
+    ${scope === 'nested' ? 'test.afterAll(reset);' : ''}
+    test('add item', () => { throw new Error('cart failed'); });
+  });
+  test('confirm', () => {});
+});`;
+    const { outcome, project } = await runProject({ 'tests/checkout.e2e.ts': file }, {});
+    try {
+      expect(outcome.report.run.serialGroups[0]?.attempts.map((attempt) => attempt.error?.message)).toEqual(['cart failed']);
+      expect(outcome.report.run.serialGroups[0]?.attempts[0]?.secondaryErrors).toMatchObject([{ code: 'HOOK_FAILED', phase: 'afterAll' }]);
+      expect(resultByTitle(outcome, 'confirm').skip?.cause).toBe('serial-predecessor-failed');
+      expect(outcome.report.run.errors).toMatchObject([{ code: 'HOOK_FAILED', phase: 'afterAll', message: 'afterAll failed: reset failed' }]);
+      expect(outcome.exitCode).toBe(1);
+    } finally {
+      project.cleanup();
+    }
+  }, 120_000);
 
   it(
     'runs member hooks for every serial member and closes nested scopes as members finish',

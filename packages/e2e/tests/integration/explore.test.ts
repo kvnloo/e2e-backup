@@ -523,6 +523,59 @@ describe('e2e explore', () => {
     ).rejects.toThrow('the goal must be at most 2000 characters with its secret values redacted, got 2009');
   }, 120_000);
 
+  it('redacts a registered secret value the planner and finding tool echo into the exploration record', async () => {
+    const value = 'echoed-Secret-73Kq9W';
+    let plans = 0;
+    const model = installExploreModel({
+      plan: () => {
+        plans += 1;
+        return plans === 1
+          ? { decision: 'step', title: `Found ${value}`, instruction: `Check that ${value} is hidden` }
+          : { decision: 'finish', summary: `Done with ${value}.` };
+      },
+      loop: (call) =>
+        call.turn === 1
+          ? [{
+              toolName: FINDING_TOOL_NAME,
+              input: {
+                ...COUNTER_FINDING,
+                title: `Counter shows ${value}`,
+                expected: `No ${value}`,
+                actual: `Output ${value}`,
+                reproduction: [`Open ${value}`],
+              },
+            }]
+          : [{ toolName: 'complete_step', input: { status: 'passed', summary: `Saw ${value}` } }],
+    });
+    const outcome = await explore({
+      cwd: project.dir,
+      rawConfig: {
+        targets: [{ name: 'web', engine: web({ app: { url: app.url } }) }] as never,
+        agents: { default: { model } },
+        secrets: { probe: value },
+      },
+      goal: 'Explore the home page',
+      maxSteps: 1,
+      timeoutMs: 180_000,
+    });
+    const record = outcome.report.run.explore!;
+    expect(record.steps[0]).toMatchObject({
+      title: 'Found <secret:probe>',
+      instruction: 'Check that <secret:probe> is hidden',
+      summary: 'Saw <secret:probe>',
+    });
+    expect(record.findings[0]).toMatchObject({
+      title: 'Counter shows <secret:probe>',
+      expected: 'No <secret:probe>',
+      actual: 'Output <secret:probe>',
+      reproduction: ['Open <secret:probe>'],
+    });
+    expect(record.summary).toBe('Done with <secret:probe>.');
+    expect(loopCalls[0]!.prompt).toContain('Check that <secret:probe> is hidden');
+    expect(JSON.stringify([outcome.report, loopCalls])).not.toContain(value);
+    expect(readFileSync(path.join(project.dir, '.e2e', 'report.json'), 'utf8')).not.toContain(value);
+  }, 120_000);
+
   it('says to pass --video on when a retry mode would record nothing, explore running once', async () => {
     const model = installExploreModel({
       plan: () => ({ decision: 'finish', summary: 'Nothing here.' }),
@@ -1137,7 +1190,6 @@ describe('explore from e2e/runner', () => {
   }, 120_000);
 
   describe('what a config file prints while it loads', () => {
-    const TOKEN = 'explore-output-token-42';
     const DRIVER = `import { explore } from 'e2e/runner';
 try {
   await explore({ config: 'e2e.config.ts', target: 'missing' });
@@ -1161,33 +1213,26 @@ try {
       return child;
     }
 
-    it.each([
-      { reporter: 'list', shown: 'stdout', quiet: 'stderr' },
-      { reporter: 'json', shown: 'stderr', quiet: 'stdout' },
-    ] as const)('is redacted with the secrets the config declares ($reporter)', ({ reporter, shown, quiet }) => {
+    it('goes to stderr, so stdout stays free for a report', () => {
       const child = runDriver(`import { defineEngine } from 'e2e/engine';
-const token = '${TOKEN}';
-console.log(\`config console.log: \${token}\`);
+console.log('config console.log: printed');
 export default {
   targets: [{ name: 'headless', engine: defineEngine({ name: 'noop', version: '1', platform: 'test', appIdentity: () => 'noop', start: async () => ({ launch: async () => ({ dispose: async () => {} }), dispose: async () => {} }) }) }],
-  secrets: { apiToken: token },
-  reporters: ['${reporter}'],
+  reporters: ['json'],
 };
 `);
-      expect(child[shown]).toContain('config console.log: <secret:apiToken>');
-      expect(child[quiet]).not.toContain('config console.log:');
+      expect(child.stderr).toContain('config console.log: printed');
+      expect(child.stdout).not.toContain('config console.log:');
       expect(child.stderr).toContain('explore rejected: UNKNOWN_TARGET');
-      expect(`${child.stdout}\n${child.stderr}`).not.toContain(TOKEN);
     });
 
-    it('is withheld when the config fails to load', () => {
-      const child = runDriver(`console.log('broken config: ${TOKEN}');
+    it('is shown when the config fails to load', () => {
+      const child = runDriver(`console.log('broken config: printed');
 throw new Error('config refuses to load');
 `);
       const output = `${child.stdout}\n${child.stderr}`;
       expect(output).toContain('config refuses to load');
-      expect(output).toContain('withheld');
-      expect(output).not.toContain(TOKEN);
+      expect(output).toContain('broken config: printed');
     });
   });
 });

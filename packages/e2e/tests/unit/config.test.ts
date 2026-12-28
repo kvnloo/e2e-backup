@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { discoverConfig } from '../../src/config/load.ts';
+import { discoverConfig, missingConfigError } from '../../src/config/load.ts';
+import { sessionHints } from '../../src/session-tools/surface.ts';
 import { digestTargets } from '../../src/config/targets.ts';
 import { isCiMode, resolveProjectConfig, type CliOverrides } from '../../src/config/project.ts';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
@@ -81,6 +82,7 @@ describe('resolveConfig', () => {
       actionTimeout: 30_000,
       assertionTimeout: 5_000,
       toPass: { timeout: 0, intervals: [100, 250, 500, 1000] },
+      pollIntervals: [100, 250, 500, 1000],
       toHaveScreenshot: { threshold: 0.2, maxDiffPixels: undefined, maxDiffPixelRatio: undefined, scale: 'css' },
       cleanupTimeout: 30_000,
       maxDuration: undefined,
@@ -197,6 +199,16 @@ describe('resolveConfig', () => {
     ).toBe(900);
   });
 
+  it('takes the expect.poll intervals from expect.poll alone, and digests them', () => {
+    const polled = resolve({ expect: { poll: { intervals: [100] } } });
+    expect(polled.pollIntervals).toEqual([100]);
+    expect(polled.toPass.intervals).toEqual([100, 250, 500, 1000]);
+    expect(resolve({ expect: { toPass: { intervals: [5] } } }).pollIntervals).toEqual([100, 250, 500, 1000]);
+    expect(resolve({ expect: { poll: {} } }).pollIntervals).toEqual([100, 250, 500, 1000]);
+    expect(polled.configDigest).not.toBe(resolve({}).configDigest);
+    expect(polled.configDigest).not.toBe(resolve({ expect: { poll: { intervals: [200] } } }).configDigest);
+  });
+
   it.each([
     { raw: { toPass: null }, message: 'toPass must be an object, got null' },
     { raw: { toPass: { tiemout: 200 } }, message: 'toPass has unknown key "tiemout"; did you mean "timeout"?' },
@@ -209,6 +221,10 @@ describe('resolveConfig', () => {
     { raw: { expect: { timeout: 250 }, assertionTimeout: 250 }, message: 'assertionTimeout and expect.timeout are both set; keep expect.timeout' },
     { raw: { expect: { toPass: {} }, toPass: {} }, message: 'toPass and expect.toPass are both set; keep expect.toPass' },
     { raw: { expect: { timeout: '5s' } }, message: 'expect.timeout must be a positive safe integer of milliseconds, got "5s"' },
+    { raw: { expect: { poll: 100 } }, message: 'expect.poll must be an object, got 100' },
+    { raw: { expect: { poll: { interval: 100 } } }, message: 'expect.poll has unknown key "interval"; did you mean "intervals"?' },
+    { raw: { expect: { poll: { intervals: [] } } }, message: 'expect.poll.intervals must be a non-empty array of milliseconds' },
+    { raw: { expect: { poll: { intervals: [10, 0] } } }, message: 'expect.poll.intervals[1] must be a positive safe integer of milliseconds, got 0' },
     { raw: { expect: { toHaveScreenshot: null } }, message: 'expect.toHaveScreenshot must be an object, got null' },
     { raw: { expect: { toHaveScreenshot: { treshold: 0.1 } } }, message: 'expect.toHaveScreenshot has unknown key "treshold"; did you mean "threshold"?' },
     { raw: { expect: { toHaveScreenshot: { threshold: 1.5 } } }, message: 'expect.toHaveScreenshot.threshold must be a number from 0 to 1, got 1.5' },
@@ -334,8 +350,11 @@ describe('resolveConfig', () => {
   });
 
   it('requires explicit targets and rejects unknown, removed, or foreign top-level keys with guidance', () => {
-    expect(() => resolveConfig({} as E2EConfig, { projectRoot: ROOT, env: BASE_ENV })).toThrow(/targets is required/);
-    expect(() => resolve({ targets: {} as never })).toThrow(/targets must be a non-empty array/);
+    expect(() => resolveConfig({} as E2EConfig, { projectRoot: ROOT, env: BASE_ENV })).toThrow(/targets is required.*web\(\{ app: \{ url:/);
+    expect(() => resolve({ targets: {} as never })).toThrow(/targets must be a non-empty array, not an object/);
+    expect(() => resolve({ model: 'openai/gpt-5' } as never)).toThrow(/agents: \{ default: \{ model:/);
+    expect(() => resolve({ browser: 'chromium' } as never)).toThrow(/browser is an engine option/);
+    expect(() => resolve({ headless: false } as never)).toThrow(/pass --headed on the CLI/);
     expect(() => resolve({ app: { url: 'http://127.0.0.1:4000' } } as never)).toThrow(
       'unknown config key "app"; the engine takes the app under test: targets: [{ engine: web({ app: { url } }) }] for a browser',
     );
@@ -344,7 +363,7 @@ describe('resolveConfig', () => {
     );
     for (const key of ['command', 'readyUrl']) {
       expect(() => resolve({ targets: [{ ...WEB, [key]: 'x' } as never] })).toThrow(
-        expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining(`target "web" sets ${key}, which targets no longer accept. Declare the process in services with server(`) }),
+        expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining(`target "web" sets ${key}, which targets no longer accept. Define const frontend = server(`) }),
       );
     }
     expect(() => resolve({ target: [] } as never)).toThrow('unknown config key "target"; did you mean "targets"?');
@@ -401,6 +420,10 @@ describe('resolveConfig', () => {
     expect(() => resolve({ targets: [{ name: 'api' }] } as never)).toThrow('target "api" needs an engine');
     expect(() => resolve({ targets: [{ ...WEB, engine: 'playwright' }] } as never)).toThrow(
       'target "web" engine must be an engine, got the string "playwright"; call the engine\'s factory',
+    );
+    const web = () => ({});
+    expect(() => resolve({ targets: [{ ...WEB, engine: web }] } as never)).toThrow(
+      'target "web" engine must be an engine, got the function web; call the engine\'s factory',
     );
     expect(() => resolve({ targets: [{ ...WEB, engine: { name: 'x', version: '1' } }] } as never)).toThrow(
       'target "web" engine "x": platform must be a non-empty string',
@@ -1229,6 +1252,37 @@ describe('discoverConfig', () => {
       expect(() => discoverConfig(root, path.join(root, 'missing.config.ts'))).toThrow(
         expect.objectContaining({ code: 'CONFIG_NOT_FOUND', message: `config file not found: ${path.join(root, 'missing.config.ts')}` }),
       );
+    });
+    inTree(['.git/', 'e2e.config.json'], (root) => {
+      expect(missingConfigError(root)).toMatchObject({
+        code: 'CONFIG_NOT_FOUND',
+        message: expect.stringContaining('found e2e.config.json, but only e2e.config.ts, e2e.config.mts, e2e.config.js, or e2e.config.mjs is loaded: replace it with e2e.config.ts'),
+      });
+    });
+    inTree(['.git/', 'apps/web/e2e.config.ts'], (root) => {
+      expect(missingConfigError(root)).toMatchObject({
+        code: 'CONFIG_NOT_FOUND',
+        message: expect.stringContaining('found apps/web/e2e.config.ts: run from apps/web, or pass --config apps/web/e2e.config.ts'),
+      });
+      const mcp = sessionHints('mcp');
+      expect(missingConfigError(root, mcp.missingConfigHint, mcp.nestedConfigHint)).toMatchObject({
+        code: 'CONFIG_NOT_FOUND',
+        message: expect.stringContaining('found apps/web/e2e.config.ts: pass config: "apps/web/e2e.config.ts" to open_session'),
+      });
+      const cliSession = sessionHints('cli');
+      expect(missingConfigError(root, cliSession.missingConfigHint, cliSession.nestedConfigHint)).toMatchObject({
+        code: 'CONFIG_NOT_FOUND',
+        message: expect.stringContaining('found apps/web/e2e.config.ts: run from apps/web, or pass --config apps/web/e2e.config.ts to e2e session open'),
+      });
+    });
+    inTree(['.git/', 'apps/client(web)/e2e.config.ts'], (root) => {
+      const quoted = (value: string) => (os.platform() === 'win32' ? `"${value}"` : `'${value}'`);
+      expect(missingConfigError(root)).toMatchObject({
+        code: 'CONFIG_NOT_FOUND',
+        message: expect.stringContaining(
+          `found apps/client(web)/e2e.config.ts: run from ${quoted('apps/client(web)')}, or pass --config ${quoted('apps/client(web)/e2e.config.ts')}`,
+        ),
+      });
     });
   });
 });

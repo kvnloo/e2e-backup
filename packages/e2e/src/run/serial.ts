@@ -85,7 +85,7 @@ export async function runSerialUnit(
       if (attempt.error?.code === 'HOOK_FAILED') return undefined;
       return attempt;
     },
-    () => !host.engine.startupFailed,
+    (attempt) => !host.engine.startupFailed && !suiteHookFailed(attempt),
   );
 
   if (group.attempts.length === 0) {
@@ -199,7 +199,7 @@ export class SerialGroupProgress {
     const wasRunning = this.running !== undefined && this.running === members[next]?.test.id;
     const record = this.attemptInFlight(wasRunning ? status : 'failed', error);
     const skip: SkipInfo = wasRunning
-      ? predecessorFailed(next)
+      ? predecessorFailed(members[next])
       : { cause: 'infrastructure-unavailable', reason: 'worker process exited during this group attempt' };
     for (const [memberIndex, member] of members.entries()) {
       if (memberIndex < next) continue;
@@ -253,8 +253,12 @@ export class SerialGroupProgress {
   }
 }
 
+function suiteHookFailed(record: SerialAttemptRecord): boolean {
+  return record.error?.code === 'HOOK_FAILED' || record.secondaryErrors.some((error) => error.code === 'HOOK_FAILED');
+}
+
 function retryFollows(record: SerialAttemptRecord, attempts: number, members: readonly TestTargetPair[]): boolean {
-  return attempts < members[0]!.options.retries + 1 && isRetryEligible(record) && record.error?.code !== 'HOOK_FAILED';
+  return attempts < members[0]!.options.retries + 1 && isRetryEligible(record) && !suiteHookFailed(record);
 }
 
 const NEVER_INTERRUPTED = new AbortController().signal;
@@ -355,7 +359,7 @@ async function runSerialAttempt(
         ),
         secondaryErrors: [],
       });
-      skipRemaining = predecessorFailed(memberIndex);
+      skipRemaining = predecessorFailed(member);
       continue;
     }
     hookFailure = await host.realms.enterScopes(realm, registered);
@@ -390,14 +394,15 @@ async function runSerialAttempt(
     });
     record.artifacts.push(...memberAttempt.artifacts);
     if (memberAttempt.environment !== undefined) record.environment = memberAttempt.environment;
-    if (isFailedStatus(memberAttempt.status)) skipRemaining = predecessorFailed(memberIndex);
+    if (isFailedStatus(memberAttempt.status)) skipRemaining = predecessorFailed(member);
     const teardownFailure = await host.realms.leaveFinished(realm, members.slice(memberIndex + 1));
-    if (teardownFailure !== undefined && skipRemaining === undefined) {
+    if (teardownFailure !== undefined) {
       hookFailure = teardownFailure;
-      skipRemaining = { cause: 'hook-failed', reason: teardownFailure.message };
+      skipRemaining ??= { cause: 'hook-failed', reason: teardownFailure.message };
     }
   }
-  await host.realms.leave(realm);
+  const finalFailure = await host.realms.leave(realm);
+  hookFailure ??= finalFailure;
   const failedMember = memberRecords.find(isFailedMember);
   if (host.interruptSignal.aborted) {
     record.status = 'interrupted';
@@ -409,6 +414,7 @@ async function runSerialAttempt(
   } else {
     record.status = failedMember.status;
     if (failedMember.error !== undefined) record.error = failedMember.error;
+    if (hookFailure !== undefined) record.secondaryErrors.push(hookFailure);
   }
   await host.engine.closeSession(shared.session, { video: videoDisposition(recordings.video, record.status) }, artifacts.sink, (cause) => {
     record.cleanup = 'failed';
@@ -437,7 +443,7 @@ function endBeforeMembers(
     record.members.push(
       memberIndex === 0
         ? memberFailedWith(record, 0, member.test.id, error, 'failed')
-        : skippedMember(record.id, memberIndex, member.test.id, predecessorFailed(0)),
+        : skippedMember(record.id, memberIndex, member.test.id, predecessorFailed(members[0])),
     );
   });
 }
@@ -473,10 +479,10 @@ function interruptedMemberSkip(interruptSignal: AbortSignal): SkipInfo {
   });
 }
 
-function predecessorFailed(memberIndex: number): SkipInfo {
+function predecessorFailed(member: TestTargetPair | undefined): SkipInfo {
   return {
     cause: 'serial-predecessor-failed',
-    reason: `member ${memberIndex} failed in this group attempt`,
+    reason: member === undefined ? 'a member failed in this group attempt' : `"${member.test.title}" failed in this group attempt`,
   };
 }
 

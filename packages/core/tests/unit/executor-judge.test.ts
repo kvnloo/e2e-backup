@@ -42,8 +42,11 @@ describe('the judge an executor answers for', () => {
     });
     const image = { data: new Uint8Array(4), mediaType: 'image/png', width: 10, height: 10 };
     const result = await adapter.generate(call({ schema: { type: 'object' }, images: [image, image] }));
-    expect(result.value).toEqual({ met: true });
-    expect(result.usage).toMatchObject({ inputTokens: 7, outputTokens: 3, accounting: 'provider' });
+    expect(result).toMatchObject({
+      ok: true,
+      value: { met: true },
+      usage: { inputTokens: 7, outputTokens: 3, accounting: 'provider' },
+    });
     expect(asked[0]!.prompt).toContain('Response schema (JSON Schema):\n{"type":"object"}');
     expect(asked[0]!.images).toHaveLength(2);
     expect(asked[0]!.attempt).toBe(attempt);
@@ -57,9 +60,32 @@ describe('the judge an executor answers for', () => {
     await expect(adapter.generate(call())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', category: 'configuration' });
   });
 
-  it('reports any other failure as the provider failing, and an answer that is not the JSON asked for as invalid', async () => {
+  it('reports any other failure as the provider failing, and returns an invalid answer with its billed usage', async () => {
     await expect(judge(async () => Promise.reject(new Error('overloaded'))).generate(call())).rejects.toMatchObject({ code: 'MODEL_PROVIDER_FAILED', message: expect.stringContaining('overloaded') });
-    await expect(judge(async () => ({ text: 'It is met.' })).generate(call())).rejects.toMatchObject({ code: 'MODEL_OUTPUT_INVALID', rawText: 'It is met.' });
+    await expect(
+      judge(async () => ({
+        text: 'It is met.',
+        provider: 'house',
+        modelId: 'house-1',
+        inputTokens: 42,
+        outputTokens: 9,
+        cacheReadTokens: 12,
+        estimatedCostUsd: 0.003,
+        reasoning: 'thought about it',
+      })).generate(call()),
+    ).resolves.toMatchObject({
+      ok: false,
+      issue: 'response text is not a single JSON value',
+      rawText: 'It is met.',
+      reasoning: 'thought about it',
+      usage: {
+        inputTokens: 42,
+        outputTokens: 9,
+        cacheReadTokens: 12,
+        accounting: 'provider',
+        estimatedCostUsd: 0.003,
+      },
+    });
   });
 
   it('times out an executor that ignores the signal, and cancels with the attempt', async () => {

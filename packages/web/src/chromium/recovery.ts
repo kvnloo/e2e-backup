@@ -1,9 +1,9 @@
 import { callAborted, EngineError, sleep } from '@e2e-dev/core/engine';
 import { CLOSED_SHADOW_ROOTS_KEY, REGISTRY_KEY } from '@e2e-dev/dom';
 import type { Protocol } from 'devtools-protocol';
+import type { Connection, Session } from '@e2e-dev/dom/cdp';
 import type { CdpEndpointResolver } from '../browser-connection.ts';
 import { withConnectionBudget, type ConnectionBudget } from '../operation-budget.ts';
-import type { Connection, Session } from './cdp/connection.ts';
 import { closedWhileAttaching, isDisconnectedError, isNavigationRaceError } from './errors.ts';
 import { connectChromium, type LaunchedChromium } from './launch.ts';
 import { withOwnBuiltins } from './own-builtins.ts';
@@ -35,7 +35,7 @@ export function recoveryFailed(detail: string): EngineError {
 }
 
 function trackingLost(): EngineError {
-  return recoveryFailed('closed shadow root tracking is unavailable after a document changed while disconnected; locators and secure-field masks need it');
+  return recoveryFailed('closed shadow root tracking is unavailable after a document changed while disconnected; locators need it');
 }
 
 function recoverDocument(shadowKey: string, registryKey: string): boolean {

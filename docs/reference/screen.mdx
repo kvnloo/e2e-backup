@@ -522,7 +522,7 @@ await screen.back({ timeout: 10_000 }); // default: actionTimeout (30 seconds)
 
 #### `screen.screenshot`
 
-Captures a redacted evidence screenshot and returns its absolute path: the
+Captures an evidence screenshot and returns its absolute path: the
 viewport, the whole page, or a part of either.
 
 ```ts
@@ -558,13 +558,12 @@ const header = await screen.screenshot({ clip: { x: 0, y: 0, width: 1280, height
 | --- | --- |
 | `INVALID_ARGUMENT` | An unknown option, a `clip` that is not a rectangle with a positive size, or a `clip` with nothing inside the viewport or page. |
 | `UNSUPPORTED_CAPABILITY` | The engine takes no screenshots, `fullPage` on an engine that can't capture beyond the viewport, `clip` on an engine without `observe` or whose screenshot is not a PNG, or on Electron a full page more than 16384 image pixels on a side (clip it). |
-| `ACTION_FAILED` | In Chromium, the page stayed too busy to mask, such as in a long script or a third-party widget that never answers, until the action timeout. |
-| `POLICY_DENIED` | On iOS and Android, a secure field on screen has no bounds to mask. In Chromium, a frame on the page can't be masked, or the page changed while the screenshot was taken. The whole screenshot is withheld. |
+| `ACTION_FAILED` | In Chromium, the page stayed too busy to capture, such as in a long script or a third-party widget that never answers, until the action timeout. |
+| `POLICY_DENIED` | On Electron, the window loaded another document while the screenshot was taken, or shows a local file outside the app's directory. |
 | `ENGINE_FAILURE` | The capture failed. |
 
 <Note>
-The screenshot masks secure fields only, after a `Secret` fill too. A secret
-the app shows anywhere else is in the image. See
+The screenshot isn't masked. A secret the app shows is in the image. See
 [screenshots after a secret fill](/reference/security#screenshots-after-a-secret-fill).
 </Note>
 
@@ -656,10 +655,11 @@ await screen.tapAt({ x: '50%', y: '50%' });
   same unit as [`boundingBox()`](#boundingbox), or a percentage of the
   viewport from `'0%'` through `'100%'`, rounded to a whole unit (`'100%'`
   is the last one). They may mix: `{ x: '50%', y: 120 }`.
-- Nothing is resolved; the page decides what the tap lands on. On a mobile
-  target a point given as numbers, with no read of the screen since the last
-  action, first waits out the remaining `transition` budget
-  ([mobile reference](/reference/mobile)), within `actionTimeout`.
+- The tap targets the point directly. On mobile, if both coordinates are
+  numbers and the screen hasn't been read since the last action, the tap
+  waits out the remaining [`transition` budget](/reference/mobile).
+- On iOS, the engine then checks whether the
+  [soft keyboard](/reference/mobile#visibility) covers the point.
 - Uses `config.actionTimeout`.
 - Prefer a locator when the tree lists the control, since a point moves with
   the layout. For a point inside a node, `tap({ position })` reads the node's
@@ -672,6 +672,8 @@ With touchscreen emulation on in the [web](/reference/web#touchscreen) or
 | --- | --- |
 | `INVALID_ARGUMENT` | A negative or non-finite coordinate, or a string that is not a percentage from `'0%'` through `'100%'`. |
 | `UNSUPPORTED_CAPABILITY` | The engine does not list `tap` in its pointer actions. |
+| `ACTION_FAILED` | The iOS keyboard covers the point, was moving, or cannot be located on screen. The tap also fails if an incomplete capture cannot rule out keyboard coverage. |
+| `ENGINE_FAILURE` | The iOS runner cannot produce the [required snapshot](/reference/mobile#visibility). No tap is sent. |
 
 <Note>
 Only `screen` has `tapAt` and `doubleTapAt`. A locator and a frame don't:
@@ -700,6 +702,8 @@ await screen.doubleTapAt({ x: 120, y: 240 }, { timeout: 1_000 });
 | --- | --- |
 | `INVALID_ARGUMENT` | A negative or non-finite coordinate, a string that is not a percentage from `'0%'` through `'100%'`, or an unknown option. |
 | `UNSUPPORTED_CAPABILITY` | The engine does not list `doubleTap` in its pointer actions. |
+| `ACTION_FAILED` | The iOS keyboard covers the point, was moving, or cannot be located on screen. The tap also fails if an incomplete capture cannot rule out keyboard coverage. |
+| `ENGINE_FAILURE` | The iOS runner cannot produce the [required snapshot](/reference/mobile#visibility). No tap is sent. |
 
 <Note>
 `doubleTapAt` is not scoped: on a locator it still double-taps a viewport point.
@@ -1160,8 +1164,8 @@ click in a browser and a tap on a device. The options are `TapOptions`:
 - `position`: an offset from the node's top-left corner, inside its border,
   in the same unit as [`boundingBox()`](#boundingbox). Without it the platform picks the point, usually the node's
   center. The engine scrolls the node into view when it lists
-  `scrollIntoView`. The platform's other actionability checks (enabled, not
-  covered) do not run.
+  `scrollIntoView`. The tap skips the node's other actionability checks.
+  On iOS, the engine still checks whether the keyboard covers the point.
 
 | Throws | When |
 | --- | --- |
@@ -1169,7 +1173,8 @@ click in a browser and a tap on a device. The options are `TapOptions`:
 | `UNSUPPORTED_CAPABILITY` | `modifiers` on an engine whose `actions` do not declare `modifiers`, the mobile engine among them; thrown before it acts. |
 | `UNSUPPORTED_CAPABILITY` | A `count` of 3 or more on an engine without the `multiTap` action, or above the engine's limit (200 on the mobile engine); thrown before it acts. |
 | `UNSUPPORTED_CAPABILITY` | `position` on an engine without the `tap` pointer action. |
-| `ACTION_FAILED` | `position` on a node the browser engine cannot bring into view; its scroll waits for visibility. Other engines fail as they report it. |
+| `ACTION_FAILED` | The iOS keyboard still covers the tap point after the timeout, or iOS reports a keyboard but cannot locate it. With `position`, the tap also fails if iOS cannot rule out keyboard coverage or the browser engine cannot bring the node into view. |
+| `ENGINE_FAILURE` | With `position`, the iOS runner cannot produce the [required snapshot](/reference/mobile#visibility). No tap is sent. |
 | `LOCATOR_NOT_FOUND` | `position` on a node that resolves but never shows a visible box within the timeout. |
 
 #### `doubleTap`
@@ -1498,11 +1503,12 @@ list itself, not a row. The rest is as [`screen.scrollTo`](#screen-scrollto) des
 Reads follow the [Match rules](#match-rules). `count`, `all`, and
 `allTextContents` take a snapshot and do not wait.
 
-On a secure field, `textContent`, `inputValue`, `getAttribute`, and
-`allTextContents` throw `POLICY_DENIED`, as the matching
-[`expect` matchers](/reference/expect#secure-fields) do. `isEnabled`,
+On a secure field, `textContent`, `inputValue`, `allTextContents`, and
+`getAttribute('value')` throw `POLICY_DENIED`, as the matching
+[`expect` matchers](/reference/expect#secure-fields) do. Other attributes read
+as usual. `isEnabled`,
 `isDisabled`, `isChecked`, and `boundingBox` are allowed there, and
-`screenshot` masks the field.
+`screenshot` shows the field as the app draws it.
 
 On the web, `inputValue`, `isEnabled`, `isDisabled`, and `isChecked`, and the
 matching `expect` matchers, read a `<label>` as the control it labels and an
@@ -1546,6 +1552,8 @@ const message = await screen.getByRole('alert').textContent();
   a `<br>` reads as a space.
 - A node that is not rendered itself, such as a `display: none` one, reads
   its DOM text, as `innerText` does.
+- An `<input>` of type `submit`, `button`, or `reset` reads its `value`, the
+  caption it shows, as `getByText` and Playwright's `toHaveText` read it.
 - Text an open shadow root renders is included, after the host's own
   children, as Playwright's `toHaveText` reads it. A closed root's text is
   not.
@@ -1614,9 +1622,7 @@ reads it), `identifier`
 (the developer's accessibility identifier, also its test id), `description`
 (left out when it is the accessible name, which `label` reads, as an AppKit
 field's description often is), `placeholder`, and `hint` (its help text), each
-when the app reports it. On a
-password field, `getAttribute` throws `POLICY_DENIED`, as it does on every
-engine.
+when the app reports it.
 
 #### `isVisible`
 
@@ -1731,7 +1737,7 @@ const card = await screen.getByTestId('order-summary').screenshot('summary');
 
 - The file is what [`screen.screenshot`](#screen-screenshot) saves, cut
   to the match's box: an attempt artifact under `screenshots/`, with the
-  same masking and the same pixel density.
+  same pixel density.
 - `label` joins the step's name and the file name.
 - It returns the file's absolute path.
 - The match is scrolled into view first. One larger than the viewport keeps
@@ -1747,7 +1753,7 @@ const card = await screen.getByTestId('order-summary').screenshot('summary');
 | `LOCATOR_AMBIGUOUS` | More than one match. |
 | `ACTION_FAILED`, `ENGINE_FAILURE` | The scroll or the capture failed or timed out, as on a web match that never stops animating. |
 | `UNSUPPORTED_CAPABILITY` | The engine takes no screenshots, or writes one that is not a PNG. |
-| `POLICY_DENIED` | On iOS and Android, a secure field on screen has no bounds to mask. In Chromium, a frame on the page can't be masked, or the page changed while the screenshot was taken. The whole screenshot is withheld. |
+| `POLICY_DENIED` | On Electron, the window loaded another document while the screenshot was taken, or shows a local file outside the app's directory. |
 
 #### `count`
 

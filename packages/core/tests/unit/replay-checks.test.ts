@@ -6,7 +6,7 @@ import { bindRowChecks, checkFailure, checksHold, readChecks } from '../../src/c
 import type { SemanticNode } from '../../src/engine/contract.ts';
 
 function node(id: string, fields: Omit<SemanticNode, 'ref'>): RedactedNode {
-  return redactNode({ ref: { id, revision: 'r' }, ...fields }, { redact: (text) => text, redactCut: (text) => text });
+  return redactNode({ ref: { id, revision: 'r' }, ...fields }, (text) => text);
 }
 
 const saved = { testId: 'result', check: 'exact', expected: 'Saved' } as const;
@@ -58,8 +58,7 @@ describe('replay checks', () => {
     const nodes = new Map(after.map((item) => [item.ref.id, item]));
     const checks = [{ ...resultLocator(after[2], 'visible', nodes, parentsOf(nodes)), check: 'visible' }] as const;
     const taps = new Map([['post', { row: before[0], id: 'act', path: '/' }]]);
-    const plain = { redact: (text: string) => text, redactCut: (text: string) => text };
-    const bound = bindRowChecks(checks, taps, plain, '/', after)!;
+    const bound = bindRowChecks(checks, taps, '/', after)!;
     expect(checkFailure(bound, before, after)).toBeUndefined();
     expect(checkFailure(bound, before, card('Restore', 'Like 13', 'Archived', 'Forecast'))).toBe('check 1 (visible) failed');
   });
@@ -119,6 +118,10 @@ describe('replay checks', () => {
     expect(checkFailure(checks, [], reading('Download 16.03 Mbps'))).toBeUndefined();
     expect(checksHold(checks, reading('Download 1,234.56 Mbps'))).toBe(true);
     expect(checksHold(checks, reading('Download 1,23.4 Mbps'))).toBe(false);
+    for (const text of ['Download 1 234,56 Mbps', 'Download 1.234,56 Mbps', 'Download 1,23,456.00 Mbps']) expect(checksHold(checks, reading(text)), text).toBe(true);
+    const order = [{ testId: 'download', check: 'pattern', expected: 'Order #{integer} placed' }] as const;
+    expect(checksHold(order, reading('Order #1,012 placed'))).toBe(true);
+    expect(checksHold(order, reading('Order #1,012.50 placed'))).toBe(false);
     expect(checksHold(checks, reading('Download 0.00 Mbps'))).toBe(false);
     expect(checksHold(checks, reading('Download unavailable, 0 Mbps'))).toBe(false);
     expect(readChecks([{ ...checks[0], expected: 'Download {anything} Mbps' }])).toBeUndefined();
@@ -144,6 +147,20 @@ describe('replay checks', () => {
       expect(checkFailure([{ role: 'status', name: 'Saved', check: 'visible' }], [], [message])).toBe('check 1 (visible) failed');
     }
     expect(checkFailure([{ testId: 'result', check: 'contains', expected: 'Saved' }], [], [denied])).toBe('missing-positive-result');
+  });
+
+  it('takes the name of a dialog or a control as what it is, whatever text it holds', () => {
+    const dialog = node('settings', { role: 'dialog', name: 'Settings', children: [node('theme', { text: 'Choose your theme' }), node('close', { role: 'button', name: 'Close' })] });
+    const remove = node('remove', { role: 'button', name: 'Remove item', text: 'x' });
+    expect(checkFailure([{ role: 'dialog', name: 'Settings', check: 'visible' }], [], [dialog])).toBeUndefined();
+    expect(checkFailure([{ role: 'button', name: 'Remove item', check: 'visible' }], [], [remove])).toBeUndefined();
+  });
+
+  it('checks a username field and never a secure one', () => {
+    const username = (value: string) => node('username', { role: 'textbox', name: 'Username', inputPurpose: 'username', value });
+    const password = node('password', { role: 'textbox', name: 'Password', inputPurpose: 'password', states: { secure: true } });
+    expect(checkFailure([saved, { role: 'textbox', name: 'Username', check: 'value', expected: 'ada' }], [username('')], [username('ada'), result])).toBeUndefined();
+    expect(checkFailure([saved, { role: 'textbox', name: 'Password', check: 'visible' }], [], [password, result])).toBe('check 2 (visible) failed');
   });
 
   it('does not credit typing when the saved message already showed', () => {

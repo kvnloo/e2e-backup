@@ -1,6 +1,5 @@
 import { executorRedactors, redactToolResult } from './redaction.ts';
 import { redactStepText } from './provider-keys.ts';
-import { maskToolDescriptions } from './tool-definitions.ts';
 import { RECORDED_BY_HARNESS } from './action-names.ts';
 import { toolGaps } from './step-execution.ts';
 import { processSecrets, redactProviderKeys } from '../run/secrecy.ts';
@@ -41,6 +40,8 @@ import {
   DEFAULT_LOOP_GUARD_THRESHOLDS,
   extractGuardCalls,
   extractToolResults,
+  type GuardSeenResult,
+  type LoopGuardVerdict,
   waitingToolNames,
   isFailedResult,
 } from './loop-guards.ts';
@@ -209,7 +210,7 @@ class LoopRun {
   private guardStop: string | undefined;
   private noticedGuardReason: string | undefined;
   private readonly noticedWaits = new Set<string>();
-  private readonly looks = new Map<string, boolean>();
+  private readonly looks = new Map<string, GuardSeenResult>();
   private noticedLowClock = false;
   private noticedWindDown = false;
   private offeredTools: 'full' | 'verify' | 'forced' = 'full';
@@ -229,6 +230,7 @@ class LoopRun {
   private readonly requestModel: SdkLanguageModel;
   private sentCalls: readonly SentCall[] = [];
   private readonly ranCalls = new Map<string, Promise<string | undefined>>();
+  private repeated = { call: '', times: 0 };
   private executorTools: ToolSet = {};
   private readonly recordsChecks: boolean;
 
@@ -258,7 +260,7 @@ class LoopRun {
         },
         transformParams: async ({ params }) => ({
           ...params,
-          ...(params.tools === undefined ? {} : { tools: maskToolDescriptions(params.tools, (text) => redactStepText(context, text)) }),
+          ...(params.tools === undefined ? {} : { tools: params.tools.map((tool) => (tool.type === 'function' && tool.description !== undefined ? { ...tool, description: redactStepText(context, tool.description) } : tool)) }),
           prompt: params.prompt.map((message) => {
             if (message.role === 'assistant') return redactAssistantText(message, executorRedactors.get(context));
             if (message.role !== 'tool') return message;
@@ -386,6 +388,8 @@ class LoopRun {
 
   private inTurnOrder(tools: ToolSet): ToolSet {
     const recorded: Record<string, ToolSet[string]> = {};
+    const waiting = waitingToolNames(tools);
+    const limit = DEFAULT_LOOP_GUARD_THRESHOLDS.variedStop;
     for (const [name, tool] of Object.entries(tools)) {
       if (tool.execute === undefined) {
         recorded[name] = tool;
@@ -395,7 +399,12 @@ class LoopRun {
         ...tool,
         execute: (input: never, options: ToolExecutionOptions<unknown>) => {
           if (this.callsBefore(options.toolCallId).some((call) => call.toolName === 'complete_step')) {
-            return Promise.resolve(`${name} did not run: complete_step came before it in this turn, and nothing after a verdict runs.`);
+            throw new Error(`${name} did not run: complete_step came before it in this turn, and nothing after a verdict runs.`);
+          }
+          const call = `${name} ${JSON.stringify(input)}`;
+          this.repeated = { call, times: call === this.repeated.call ? this.repeated.times + 1 : 1 };
+          if (this.repeated.times > limit && !waiting.has(name)) {
+            throw new Error(`${name} did not run: the same call already ran ${String(limit)} times in a row. Call complete_step with your best verdict.`);
           }
           if ((tool as { readonly [RECORDED_BY_HARNESS]?: unknown })[RECORDED_BY_HARNESS] !== tool.execute) toolGaps.get(this.context.budgets)?.(name);
           let result: unknown;
@@ -655,14 +664,7 @@ class LoopRun {
         if (guard.key === undefined) this.noticedGuardReason = guard.reason;
         else this.noticedWaits.add(guard.key);
         this.note(`loop guard warned before turn ${String(stepNumber + 1)}: ${guard.reason}`);
-        prepared = appendNotice(
-          prepared,
-          guard.waiting === true
-            ? `[SYSTEM NOTICE] ${guard.reason}. Observe again only while the screen still shows the work in progress; ` +
-                'once it is done, do what the step still asks for, then call complete_step with your verdict.'
-            : `[SYSTEM NOTICE] You appear to be going in circles: ${guard.reason}. ` +
-                'Change approach, or call complete_step with your best verdict.',
-        );
+        prepared = appendNotice(prepared, guardNotice(guard));
       }
     }
     if (this.guardStop === undefined) {
@@ -867,6 +869,18 @@ function callProblem(name: string, output: unknown): string | undefined {
 
 function appendNotice(messages: ModelMessage[], content: string): ModelMessage[] {
   return [...messages, { role: 'user', content }];
+}
+
+function guardNotice(guard: Exclude<LoopGuardVerdict, { kind: 'clear' }>): string {
+  if (guard.waiting === true) {
+    return `[SYSTEM NOTICE] ${guard.reason}. Observe again only while the screen still shows the work in progress; ` +
+      'once it is done, do what the step still asks for, then call complete_step with your verdict.';
+  }
+  if (guard.varied === true) {
+    return `[SYSTEM NOTICE] ${guard.reason}. Carry on only if the step asks for this repetition and each call did its part; ` +
+      'otherwise change approach, or call complete_step with your best verdict.';
+  }
+  return `[SYSTEM NOTICE] You appear to be going in circles: ${guard.reason}. Change approach, or call complete_step with your best verdict.`;
 }
 
 const OVERFLOW_TEXT_CLIP_CHARS = 16_384;

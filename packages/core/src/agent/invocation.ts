@@ -32,7 +32,6 @@ import {
   type PhaseSpec,
 } from './phases.ts';
 import {
-  ModelOutputInvalidError,
   tokenUpperBound,
   type ModelAdapter,
   type ModelImage,
@@ -40,7 +39,6 @@ import {
 import { observationDetail, pixelsForModel, prepareObservation, type AgentObservation } from './observation.ts';
 import { observationByteBudget } from './observation-budget.ts';
 import type { ProtocolValidation } from './protocol.ts';
-import { maskSchemaDescriptions } from './tool-definitions.ts';
 import { POLICY_VERSION, buildPrompt, buildSystem, type PromptInput } from './prompts.ts';
 
 export interface AgentSelection {
@@ -55,7 +53,7 @@ export interface AgentSelection {
 
 export function requireLiveModel(agent: AgentSelection, api: string): void {
   if (agent.customExecutor || agent.config.model !== undefined) return;
-  const error = missingModelError(agent.name, `${api} requires a live model`);
+  const error = missingModelError(agent.name, `${api} requires a model`);
   throw markUnservedModel(error, error.message);
 }
 
@@ -70,7 +68,6 @@ export interface AgentContext {
   readonly priorSteps: () => readonly StepRecord[];
   readonly secrets: SecretResolver;
   readonly redact: (text: string) => string;
-  readonly redactCut: (text: string) => string;
   readonly artifacts: ArtifactSink;
   readonly cache?: AgentCacheContext;
   readonly debug?: DebugTrace;
@@ -154,22 +151,14 @@ export class Invocation {
     const observation = await this.instrument(
       { kind: 'observation', phase: 'agent.observe' },
       async () => {
-        const { fileApp } = this.session;
-        if (fileApp && this.options.vision === 'only') {
-          throw new AgentError(
-            'POLICY_DENIED',
-            `${this.options.api} was called with vision: 'only', but no screenshot of an app opened from a file is sent to a model`,
-          );
-        }
-        const pixelsAllowed = this.options.vision !== false && !fileApp;
+        const pixelsAllowed = this.options.vision !== false;
         const raw = await retryingObserve({
-          capture: () => this.session.observe(this.operation(), { automated: true, pixels: this.pixelTier && !fileApp, pixelFallback: pixelsAllowed }),
+          capture: () => this.session.observe(this.operation(), { pixels: this.pixelTier, pixelFallback: pixelsAllowed }),
           guard: (cause) => this.checkDeadline(cause),
           signal: this.runtime.engine.signal,
         });
         const prepared = prepareObservation(raw, {
           redact: this.runtime.redact,
-          redactCut: this.runtime.redactCut,
           maxBytes: this.observationByteBudget(),
           pixelsAllowed,
           appOrigin: this.runtime.engine.session.baseUrl?.origin,
@@ -237,9 +226,6 @@ export class Invocation {
     this.metrics.contextBytes = tokenUpperBound(this.agent.agentContext ?? '');
     for (;;) {
       this.checkDeadline();
-      const schema = request.schema === undefined
-        ? undefined
-        : maskSchemaDescriptions(request.schema, this.runtime.redact, 'the response schema');
       this.consumeModelCall();
       const prompt = this.runtime.redact(
         buildPrompt({
@@ -253,43 +239,39 @@ export class Invocation {
         }),
       );
       const images = imagesFor(request.prompt.observation);
-      try {
-        const result = await this.instrument(
-          { kind: 'model', phase: 'agent.model', name: request.schemaName },
-          () =>
-            this.adapter.generate({
-              system: this.system,
-              prompt,
-              ...(images === undefined ? {} : { images }),
-              schemaName: request.schemaName,
-              schema,
-              validate: request.validate,
-              maxOutputTokens: MAX_OUTPUT_TOKENS,
-              maxInputTokens: this.agent.config.maxInputTokens,
-              providerOptions: this.agent.config.providerOptions,
-              signal: this.runtime.engine.signal,
-              timeoutMs: Math.max(1, this.deadline.remaining()),
-            }),
-          (generated) => ({
-            count: this.usage.record(generated.usage),
-            ...tokenFields(generated.usage),
-            ...reasoningField(generated.reasoning, this.runtime.redact),
+      const result = await this.instrument(
+        { kind: 'model', phase: 'agent.model', name: request.schemaName },
+        () =>
+          this.adapter.generate({
+            system: this.system,
+            prompt,
+            ...(images === undefined ? {} : { images }),
+            schemaName: request.schemaName,
+            schema: request.schema,
+            validate: request.validate,
+            maxOutputTokens: MAX_OUTPUT_TOKENS,
+            maxInputTokens: this.agent.config.maxInputTokens,
+            providerOptions: this.agent.config.providerOptions,
+            signal: this.runtime.engine.signal,
+            timeoutMs: Math.max(1, this.deadline.remaining()),
           }),
-        );
-        return result.value;
-      } catch (cause) {
-        if (!(cause instanceof ModelOutputInvalidError)) throw cause;
-        this.recordSchemaRejection(request.schemaName);
-        if (this.canAsk()) {
-          repair = {
-            issue: cause.explanation,
-            rawText: cause.rawText,
-          };
-          continue;
-        }
-        this.note({ explanation: cause.explanation });
-        throw cause;
+        (generated) => ({
+          count: this.usage.record(generated.usage),
+          ...tokenFields(generated.usage),
+          ...reasoningField(generated.reasoning, this.runtime.redact),
+        }),
+      );
+      if (result.ok) return result.value;
+      this.recordSchemaRejection(request.schemaName);
+      if (this.canAsk()) {
+        repair = {
+          issue: result.issue,
+          rawText: result.rawText,
+        };
+        continue;
       }
+      this.note({ explanation: result.issue });
+      throw new AgentError('MODEL_OUTPUT_INVALID', result.issue);
     }
   }
 

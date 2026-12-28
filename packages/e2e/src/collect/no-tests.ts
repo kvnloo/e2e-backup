@@ -1,8 +1,12 @@
 
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { suggestionNote } from '@e2e-dev/core/lib/internal/suggest';
+import { staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
 import type { ResolvedConfig, ResolvedTarget } from '../config/project.ts';
 import { sameTests } from '../config/targets.ts';
 import { excludingEntry, targetGlobLists, type Collection, type CollectedTest } from './collect.ts';
+import { redactTag } from './registry.ts';
 import type { Selection, SelectionFilters, Shard, TagMode, TestTargetPair } from './select.ts';
 
 export const FILTERED_REASON = {
@@ -25,6 +29,18 @@ export function nameFiles(files: readonly string[]): string {
   const shown = files.slice(0, MAX_NAMED_FILES).join(', ');
   const rest = files.length - MAX_NAMED_FILES;
   return rest > 0 ? `${shown} and ${rest} more` : shown;
+}
+
+function suggestedGlob(files: readonly string[], suffix: string): string {
+  const dirs = new Set(files.map((file) => (file.includes('/') ? file.slice(0, file.indexOf('/')) : '')));
+  const [only] = dirs;
+  return dirs.size === 1 && only !== undefined && only !== '' ? `${only}/**/*${suffix}` : `**/*${suffix}`;
+}
+
+function existingOutsideGlobNote(projectRoot: string, positional: string, globsLabel: string, globs: string): string {
+  const candidate = positional.replace(/:[1-9]\d*$/u, '');
+  if (candidate === '' || !existsSync(path.resolve(projectRoot, candidate))) return '';
+  return ` (exists, but does not match ${globsLabel}: ${globs})`;
 }
 
 function testsSetting(own: readonly string[], targetCount: number): string {
@@ -74,7 +90,12 @@ export function describeNoTests(
     const setting = testsSetting(own, config.targets.length);
     const javascript = ['.e2e.js', '.e2e.mjs'].find((suffix) => nearMisses.length > 0 && nearMisses.every((file) => file.endsWith(suffix)));
     if (javascript !== undefined) {
-      const glob = own.length === 0 ? `a glob such as "tests/**/*${javascript}"` : 'a glob that matches';
+      const glob = own.length === 0 ? `a glob such as "${suggestedGlob(nearMisses, javascript)}"` : 'a glob that matches';
+      return `${where}; found ${nameFiles(nearMisses)}, which the pattern does not match: set ${setting} to ${glob}`;
+    }
+    const typescript = ['.e2e.ts', '.e2e.mts', '.e2e.tsx'].find((suffix) => nearMisses.length > 0 && nearMisses.every((file) => file.endsWith(suffix)));
+    if (typescript !== undefined) {
+      const glob = own.length === 0 ? `"${suggestedGlob(nearMisses, typescript)}"` : 'a glob that matches';
       return `${where}; found ${nameFiles(nearMisses)}, which the pattern does not match: set ${setting} to ${glob}`;
     }
     if (nearMisses.length > 0) {
@@ -83,9 +104,13 @@ export function describeNoTests(
     return `${where}; create a test file such as tests/example.e2e.ts, or set ${setting}`;
   }
   if (!files.some((file) => file.selected) && unmatchedPositionals.length > 0) {
+    const globs = [...new Set(lists.flatMap((list) => list.tests))].map((glob) => `"${glob}"`).join(', ');
     const baseNames = discovered.map((file) => file.slice(file.lastIndexOf('/') + 1));
     const named = unmatchedPositionals
-      .map((positional) => `${positional}${excludedNote(positional) || suggestionNote(positional, discovered) || suggestionNote(positional, baseNames)}`)
+      .map(
+        (positional) =>
+          `${positional}${excludedNote(positional) || existingOutsideGlobNote(config.projectRoot, positional, globsLabel, globs) || suggestionNote(positional, discovered) || suggestionNote(positional, baseNames)}`,
+      )
       .join(', ');
     return `no test file matched ${named}; ${globsLabel} discovered ${nameFiles(discovered)}`;
   }
@@ -99,18 +124,25 @@ export function describeNoTests(
     ids.add(test.id);
     reasons.set(reason, ids);
   };
-  const declaredTags = [...new Set(pairs.flatMap((pair) => pair.test.tags))];
+  const secrets = staticSecretLedger(config.allSecrets);
+  const declaredTags = [...new Set(pairs.flatMap(({ test }) => test.tags.filter((tag) => test.matchesOriginalTag?.(tag) ?? true)))];
+  const nameTag = (tag: string): string => {
+    const label = redactTag(tag, secrets);
+    if (declaredTags.includes(tag) || pairs.some(({ test }) => test.matchesOriginalTag?.(tag))) return label;
+    const suggestion = label === tag ? suggestionNote(tag, declaredTags) : '';
+    return label + (suggestion || ' (no test declares it)');
+  };
   const tagFilter =
     filters.tags === undefined || filters.tags.length === 0
       ? undefined
-      : describeTagFilter(filters.tags, filters.tagMode ?? 'any', declaredTags);
+      : describeTagFilter(filters.tags.map(nameTag).join(', '), filters.tagMode ?? 'any');
   const grep = filters.grep !== undefined && filters.grep.length > 0 ? filters.grep : undefined;
   const grepInvert = filters.grepInvert !== undefined && filters.grepInvert.length > 0 ? filters.grepInvert : undefined;
   const which = `target${targets.length === 1 ? '' : 's'} ${targets.map((target) => `"${target.name}"`).join(', ')}`;
   const filterNames = new Map<string, string | undefined>([
     [FILTERED_REASON.line, describeLines(collection)],
     [FILTERED_REASON.tags, tagFilter],
-    [FILTERED_REASON.excludedTag, filters.excludeTags === undefined ? undefined : `carry one of the excluded tags ${nameTags(filters.excludeTags, declaredTags)}`],
+    [FILTERED_REASON.excludedTag, filters.excludeTags === undefined ? undefined : `carry one of the excluded tags ${filters.excludeTags.map(nameTag).join(', ')}`],
     [FILTERED_REASON.grep, grep === undefined ? undefined : `have titles matching none of ${grep.join(', ')}`],
     [FILTERED_REASON.grepInvert, grepInvert === undefined ? undefined : `have titles matching ${grepInvert.join(', ')}`],
     [FILTERED_REASON.targetGrep, `left out by the grep or grepInvert of ${which}`],
@@ -174,13 +206,6 @@ function describeLines(collection: Collection): string | undefined {
   return missed.length === 0 ? undefined : `${FILTERED_REASON.line}: ${missed.join('; ')}`;
 }
 
-function describeTagFilter(tags: readonly string[], tagMode: TagMode, declared: readonly string[]): string {
-  const named = nameTags(tags, declared);
+function describeTagFilter(named: string, tagMode: TagMode): string {
   return tagMode === 'all' ? `do not carry all of the tags ${named}` : `carry none of the tags ${named}`;
-}
-
-function nameTags(tags: readonly string[], declared: readonly string[]): string {
-  return tags
-    .map((tag) => (declared.includes(tag) ? tag : `${tag}${suggestionNote(tag, declared) || ' (no test declares it)'}`))
-    .join(', ');
 }

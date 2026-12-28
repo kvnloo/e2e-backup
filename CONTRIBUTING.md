@@ -12,44 +12,52 @@ Apache-2.0 terms as the project (inbound = outbound). Only submit work you
 have the right to license that way.
 
 Please read the [code of conduct](./CODE_OF_CONDUCT.md) before you post.
-Security issues go through [`SECURITY.md`](./SECURITY.md), not the issue
-tracker.
+Security issues go through [`SECURITY.md`](./SECURITY.md), not public issues
+or pull requests.
 
 ## Issues
 
+- **Do not open an issue just to accompany a pull request.** If you already
+  have a bug fix, docs fix, test, refactor, or performance improvement ready,
+  open a pull request directly instead. Issues opened just to link to your own
+  PR will be closed as duplicates.
 - Questions and help requests go to [Discord](https://tester.army/discord),
   not issues. Question issues are closed.
-- Bug reports need a link to a public repository or sandbox that reproduces
-  the bug, and the steps to run it. Reports without them are closed.
+- Bug reports need a link to a public repository or sandbox that reproduces a
+  real problem users hit in practice, plus the steps to run it. Reports
+  without a reproduction, or contrived edge cases from synthetic inputs that
+  do not occur in real test suites, are closed.
 - Feature requests need the proposed API, its upsides, and its downsides.
 
 ## Pull requests
 
 The changes most likely to be accepted:
 
-- Bug fixes
+- Bug fixes for real user-facing problems (not contrived edge cases that do
+  not occur in real test suites)
 - Docs fixes
 - Engine and platform fixes (a browser, device, or OS that misbehaves)
-- Performance improvements
+- Performance improvements backed by measurements (`pnpm bench:ab` or a
+  reproducible benchmark)
 - Community examples: a link to your own example repository on
   [e2e.com/examples](https://e2e.com/examples), added to
   [`examples/examples.json`](./examples/examples.json) as
   [`examples/CONTRIBUTING.md`](./examples/CONTRIBUTING.md) describes
 
+For the changes above, open a pull request directly. Do not open an issue
+first just to link to your PR. If your PR solves an issue that is already
+open, link it with `Fixes #123` under `## Issue` and comment on the issue
+first if you plan to pick it up so nobody duplicates the work.
+
 New features, and changes to the public contract below, need agreement before
 any code. Open a feature request with the problem and the API you have in
-mind, and wait for a maintainer to agree before opening a PR. A feature PR
-nobody agreed to will likely be closed.
-
-If you want to work on an existing issue, comment on it first so nobody else
-picks it up.
+mind, and wait for a maintainer to agree before opening a PR. Do not open a
+feature request and its PR at the same time; an unagreed feature PR will
+likely be closed.
 
 A bot checks every community PR:
 
 - The title is a [conventional commit](#commit-message-convention).
-- `fix`, `chore`, `test`, `perf`, `ci`, `build`, and `revert` PRs link an
-  existing issue: `Fixes #123` under `## Issue`. `feat`, `docs`, and
-  `refactor` PRs are exempt.
 - The description is filled in, and `## Verified` from the
   [PR template](./.github/PULL_REQUEST_TEMPLATE.md) says how you checked it.
 
@@ -146,9 +154,9 @@ places, and a change to any of them is a contract change:
   session, agent judgment, agent tool), each with a valid and an invalid
   fixture. A wire change edits the producer, the schema, and both fixtures in
   one review.
-- Security invariants are the list in [`SECURITY.md`](./SECURITY.md) and
-  [`AGENTS.md`](./AGENTS.md), enforced by
-  `tests/integration/agent-policy.test.ts` and the secret-ledger unit tests.
+- Security boundaries are the list under "What e2e enforces" in
+  [`SECURITY.md`](./SECURITY.md). [`AGENTS.md`](./AGENTS.md) names the tests
+  that cover them. Redaction is best effort, not a boundary.
 
 Where the docs and the code disagree, the code wins and the docs are a bug.
 Fix the prose when you find it stale.
@@ -162,6 +170,7 @@ This project is a pnpm monorepo. `packages/` holds what publishes to npm,
 - `packages/e2e`: the published `e2e` package (SDK, runner, CLI), built on `@e2e-dev/core`
 - `packages/web`: the published `@e2e-dev/web` browser engine
 - `packages/mobile`: the published `@e2e-dev/mobile` mobile engine
+- `packages/mobile-experimental`: `@e2e-dev/mobile-experimental`, the mobile engine on a native Rust driver from `crates/`
 - `packages/decision`: the decision-model executor and test filter on the public `StepExecutor` and `TestFilter` contracts
 - `packages/acp`: the `@e2e-dev/acp` executor that runs agent steps on a coding agent over ACP
 - `apps/testbed`: private dogfood suite that consumes the built packages
@@ -393,12 +402,14 @@ git checkout -- packages .changeset
 ```
 
 The first script writes a changeset that bumps every public package, versions
-them as `<next version>-canary-<datetime>`, and builds, the desktop engine's
-native driver for both Mac architectures included: run it on a Mac with
-[rustup](https://rustup.rs) installed. A Mac cannot build the Windows driver:
-build it on Windows and copy it into `packages/desktop/npm/win32-x64` with its
-`.build.json`, or the second script stops before it publishes anything. The
-second publishes with `--tag canary`; it is a separate step because npm's two-factor prompt
+them as `<next version>-canary-<datetime>`, and builds, the native drivers of
+the desktop and experimental mobile engines for both Mac architectures
+included: run it on a Mac with [rustup](https://rustup.rs) installed. A Mac
+cannot build the Windows and Linux drivers: build them there and copy each,
+with its `.build.json`, into `packages/desktop/npm/win32-x64`,
+`packages/mobile-experimental/npm/win32-x64`, and
+`packages/mobile-experimental/npm/linux-x64-gnu`, or the second script stops
+before it publishes anything. The second publishes with `--tag canary`; it is a separate step because npm's two-factor prompt
 (a hardware key, for instance) has to be answered at the terminal. Bumping all
 of them together is what keeps the engines installable: their peer ranges are
 rewritten to the runner's exact canary version, and `init` pins the engine

@@ -7,9 +7,9 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { EngineError, TestError, withTimeout, type EngineCall, type EngineEvent } from '@e2e-dev/core/engine';
 import { CLOSED_SHADOW_ROOTS_KEY, REGISTRY_KEY } from '@e2e-dev/dom';
+import type { Connection, Session } from '@e2e-dev/dom/cdp';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CdpPageLogTracker, installCdpAppLog } from '../../src/chromium/app-log.ts';
-import type { Connection, Session } from '../../src/chromium/cdp/connection.ts';
 import { clearCookies, getCookies, setCookies } from '../../src/chromium/cookies.ts';
 import { CdpDownloadManager, downloadCancelSignal } from '../../src/chromium/downloads.ts';
 import { isNavigationRaceError } from '../../src/chromium/errors.ts';
@@ -29,7 +29,6 @@ import { parseStorageState, serializeStorageState } from '../../src/storage-stat
 import { BackgroundHandlers } from '../../src/support.ts';
 import { chromiumOf, driverOf, fakeChromium, openHandle, startWorker, testPage } from '../helpers/harness.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
-import { blobBytes, decodePng } from '../helpers/png.ts';
 
 async function listen() {
   const hits: string[] = [];
@@ -111,6 +110,9 @@ async function listen() {
     } else if (req.url === '/cross') {
       const dest = req.headers.host === new URL(app.origin).host ? other : app;
       res.writeHead(302, { Location: dest.origin + '/echo' });
+      res.end();
+    } else if (req.url === '/cross-cors') {
+      res.writeHead(302, { Location: other.origin + '/cors-dynamic' });
       res.end();
     } else if (req.url === '/pending') {
       res.writeHead(200, { 'Content-Disposition': 'attachment; filename="pending.txt"' });
@@ -252,7 +254,7 @@ describe('direct Chromium services', () => {
   it('probes the headless build that failed to launch', async () => {
     const cause = new EngineError('ENGINE_FAILURE', 'Chromium exited before it answered', { retryable: false });
     using start = vi.spyOn(launch, 'launchChromium').mockRejectedValueOnce(cause);
-    using probe = vi.spyOn(install, 'missingBrowserLibraries').mockResolvedValueOnce(['libnss3.so']);
+    using probe = vi.spyOn(install, 'browserLibraryGaps').mockResolvedValueOnce({ missing: ['libnss3.so'], outdated: [] });
     await expect(startWorker()).rejects.toMatchObject({
       cause, code: 'ENGINE_FAILURE',
       message: expect.stringMatching(/libnss3\.so.*npx @e2e-dev\/web install chromium --with-deps.*\nlaunch error: Chromium exited/),
@@ -336,89 +338,6 @@ describe('direct Chromium services', () => {
       await worker.dispose({ signal: AbortSignal.timeout(10_000) });
       await prepared.dispose?.({ signal: AbortSignal.timeout(10_000) });
       await closeRemoteChrome(ownChrome);
-    }
-  });
-
-  it('retries screenshot capture with fresh masks when a child iframe navigates inside the capture window, without retrying invalid clips', async () => {
-    const { worker } = await startWorker({ app: { url: app.origin } });
-    try {
-      const opened = await openHandle(worker);
-      const surface = chromiumOf(opened.handle);
-      const tab = await testPage(surface);
-      await tab.setContent('<style>body{margin:0;background:white}</style><iframe id="sub" style="display:block;width:300px;height:120px;border:0" srcdoc="<p>v1</p>"></iframe>');
-      const cdpPage = surface.target(undefined).page;
-      await vi.waitFor(() => expect(cdpPage.frames().filter((frame) => frame.mainWorldId !== undefined).length).toBe(2));
-      const childBefore = cdpPage.frames().find((frame) => frame.frameId !== cdpPage.mainFrame)!;
-      const beforeWorldId = childBefore.mainWorldId;
-      const origSend = cdpPage.session.send.bind(cdpPage.session) as (method: string, params?: unknown) => Promise<unknown>;
-      let captureCount = 0;
-      using sendSpy = vi.spyOn(cdpPage.session, 'send').mockImplementation((async (method: string, params?: unknown) => {
-        if (method === 'Page.captureScreenshot') {
-          captureCount += 1;
-          if (captureCount === 1) {
-            await tab.evaluate(
-              `document.getElementById('sub').srcdoc = '<body style="margin:0;background:white"><input type="password" value="topsecret" style="position:fixed;inset:0;width:100vw;height:100vh;border:0;margin:0;background:white"></body>'`,
-            );
-            await vi.waitFor(() => {
-              const world = cdpPage.frame(childBefore.frameId)?.mainWorldId;
-              if (world === undefined || world === beforeWorldId) throw new Error('the child frame has not entered a new main world');
-            });
-          }
-        }
-        return origSend(method, params);
-      }) as typeof cdpPage.session.send);
-      const image = await opened.handle.artifacts!.screenshot!({}, call());
-      expect(captureCount).toBe(2);
-      const png = decodePng(await blobBytes(image));
-      const [r, g, b] = png.pixelAt(150, 60);
-      expect([r, g, b]).toEqual([0, 0, 0]);
-      sendSpy.mockRestore();
-
-      let layoutMetricsCount = 0;
-      const worldBeforeClip = cdpPage.frame(childBefore.frameId)?.mainWorldId;
-      using clipSpy = vi.spyOn(cdpPage.session, 'send').mockImplementation((async (method: string, params?: unknown) => {
-        if (method === 'Page.getLayoutMetrics') {
-          layoutMetricsCount += 1;
-          if (layoutMetricsCount === 1) {
-            await tab.evaluate(`document.getElementById('sub').srcdoc = '<p>clip-nav</p>'`);
-            await vi.waitFor(() => {
-              const world = cdpPage.frame(childBefore.frameId)?.mainWorldId;
-              if (world === undefined || world === worldBeforeClip) throw new Error('the child frame has not entered a new main world');
-            });
-          }
-        }
-        return origSend(method, params);
-      }) as typeof cdpPage.session.send);
-      await expect(
-        opened.handle.artifacts!.screenshot!({ clip: { x: 99_999, y: 99_999, width: 10, height: 10 } }, call(2_000)),
-      ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-      expect(layoutMetricsCount).toBe(1);
-      clipSpy.mockRestore();
-
-      let timeoutAttempts = 0;
-      const worldBeforeTimeout = cdpPage.frame(childBefore.frameId)?.mainWorldId;
-      using timeoutSpy = vi.spyOn(cdpPage.session, 'send').mockImplementation((async (method: string, params?: unknown) => {
-        if (method === 'Page.captureScreenshot') {
-          timeoutAttempts += 1;
-          if (timeoutAttempts === 1) {
-            await tab.evaluate(`document.getElementById('sub').srcdoc = '<p>nav-before-timeout</p>'`);
-            await vi.waitFor(() => {
-              const world = cdpPage.frame(childBefore.frameId)?.mainWorldId;
-              if (world === undefined || world === worldBeforeTimeout) throw new Error('the child frame has not entered a new main world');
-            });
-          } else {
-            return new Promise(() => {});
-          }
-        }
-        return origSend(method, params);
-      }) as typeof cdpPage.session.send);
-      await expect(
-        opened.handle.artifacts!.screenshot!({}, call(2_000)),
-      ).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', message: expect.stringContaining('withheld') });
-      expect(timeoutAttempts).toBe(2);
-      timeoutSpy.mockRestore();
-    } finally {
-      await worker.dispose({ signal: AbortSignal.timeout(10_000) });
     }
   });
 
@@ -746,7 +665,7 @@ describe('direct Chromium services', () => {
     expect(errors).toEqual([]);
   });
 
-  it('retains configured request headers across redirects and routes only the first hop', async () => {
+  it('scopes configured request headers to each redirect hop and routes only the first', async () => {
     const { manager, errors } = network(true);
     await manager.attachSession(session);
     await navigate(session);
@@ -757,9 +676,28 @@ describe('direct Chromium services', () => {
     });
     await manager.addRoute('**/echo', (route) => route.fulfill({ json: { intercepted: true } }), call());
     await navigate(session, app.origin + '/cross');
-    expect(await evaluate('JSON.parse(document.body.innerText).headers["x-gate"]')).toBe('open');
-    await navigate(session, other.origin + '/cross');
     expect(await evaluate('JSON.parse(document.body.innerText).headers["x-gate"]')).toBeUndefined();
+    await navigate(session, other.origin + '/cross');
+    expect(await evaluate('JSON.parse(document.body.innerText).headers["x-gate"]')).toBe('open');
+    expect(errors).toEqual([]);
+  });
+
+  it('leaves the headers of the page and of a route on a redirect that drops the configured ones', async () => {
+    const { manager, errors } = network(true, { 'User-Agent': 'gatekeeper' });
+    await manager.attachSession(session);
+    await navigate(session);
+    const agent = await evaluate('navigator.userAgent');
+    const echoed = `fetch('/cross-cors', {headers:{'X-Gate':'page'}}).then(r=>r.json()).then(r=>r.headers)`;
+    const seen = manager.waitForRequest(other.origin + '/cors-dynamic', undefined, call());
+    expect(await evaluate(echoed)).toMatchObject({ 'x-gate': 'page', 'user-agent': agent });
+    expect((await seen).headers).toMatchObject({ 'x-gate': 'page', 'user-agent': agent });
+
+    await manager.addRoute('/cross-cors', (route) => route.continue({ headers: { ...route.request.headers, 'X-Added': 'yes' } }), call());
+    const copied = await evaluate(echoed) as Record<string, string>;
+    expect([copied['x-added'], copied['x-gate'], copied['user-agent']]).toEqual(['yes', undefined, agent]);
+    await manager.clearRoutes();
+    await manager.addRoute('/cross-cors', (route) => route.continue({ headers: { ...route.request.headers, 'X-Gate': 'route' } }), call());
+    expect(await evaluate(echoed)).toMatchObject({ 'x-gate': 'route' });
     expect(errors).toEqual([]);
   });
 
@@ -792,7 +730,8 @@ describe('direct Chromium services', () => {
     }, call());
     using send = vi.spyOn(connection, 'send').mockResolvedValue({});
     const first = { url: resolveUrl('/cross'), method: 'POST', headers: { 'content-type': 'text/plain' } };
-    const second = { url: other.origin + '/echo', method: 'GET', headers: {} };
+    const second = { url: other.origin + '/cross', method: 'GET', headers: { 'x-gate': 'open' } };
+    const third = { url: resolveUrl('/echo'), method: 'GET', headers: {} };
     const requestId = 'worker-request';
     const initiator = { type: 'script' };
     worker.emit('Network.requestWillBeSent', { requestId, request: first, initiator });
@@ -801,22 +740,55 @@ describe('direct Chromium services', () => {
       requestId, request: second, initiator, redirectResponse: { url: first.url, status: 302, headers: {} },
     });
     session.emit('Fetch.requestPaused', { requestId: 'second', networkId: requestId, request: second });
+    worker.emit('Network.requestWillBeSent', {
+      requestId, request: third, initiator, redirectResponse: { url: second.url, status: 302, headers: {} },
+    });
+    session.emit('Fetch.requestPaused', { requestId: 'third', networkId: requestId, request: third });
     worker.emit('Network.loadingFinished', { requestId });
     expect(routed).toEqual([first.url]);
+    expect(send, 'The redirected GET must drop the copied Content-Type and the configured headers').toHaveBeenCalledWith('Fetch.continueRequest', {
+      requestId: 'second', headers: [{ name: 'content-language', value: 'fr' }],
+    }, session.sessionId);
     expect(send).toHaveBeenCalledWith('Fetch.continueRequest', {
-      requestId: 'second',
-      headers: expect.arrayContaining([
+      requestId: 'third',
+      headers: [
+        { name: 'content-language', value: 'fr' },
         { name: 'x-gate', value: 'open' },
         { name: 'content-location', value: '/orders' },
-        { name: 'content-language', value: 'fr' },
-      ]),
+      ],
     }, session.sessionId);
-    expect(send, 'The redirected GET must drop the copied Content-Type').not.toHaveBeenCalledWith('Fetch.continueRequest', expect.objectContaining({
-      requestId: 'second',
-      headers: expect.arrayContaining([expect.objectContaining({ name: 'content-type' })]),
-    }), session.sessionId);
     expect(manager['sessions'].get(session)?.redirects.size).toBe(0);
     connection.detachSession(worker.sessionId);
+  });
+
+  it('strips the configured headers a browser carries onto a cross-origin redirect hop', async () => {
+    const { manager } = network(true, { 'User-Agent': 'gatekeeper', Authorization: 'Basic gate' });
+    await manager.attachSession(session);
+    using send = vi.spyOn(connection, 'send').mockResolvedValue({});
+    const first = { url: resolveUrl('/sign-in'), method: 'GET', headers: { 'User-Agent': 'browser', Authorization: 'Bearer page' } };
+    const second = {
+      url: other.origin + '/authorize', method: 'GET',
+      headers: { Accept: '*/*', 'X-Gate': 'open', 'User-Agent': 'gatekeeper', Authorization: 'Basic gate' },
+    };
+    const requestId = 'carried-redirect';
+    session.emit('Network.requestWillBeSent', { requestId, request: first, initiator: { type: 'script' } });
+    session.emit('Fetch.requestPaused', { requestId: 'first', networkId: requestId, request: first });
+    session.emit('Fetch.requestPaused', { requestId: 'second', networkId: requestId, redirectedRequestId: 'first', request: second });
+    session.emit('Fetch.requestPaused', { requestId: 'third', networkId: requestId, redirectedRequestId: 'second', request: second });
+    session.emit('Network.loadingFinished', { requestId });
+    session.emit('Fetch.requestPaused', {
+      requestId: 'preflight', networkId: 'preflight',
+      request: { ...second, method: 'OPTIONS', headers: { Accept: '*/*', 'Access-Control-Request-Method': 'GET', 'User-Agent': 'gatekeeper' } },
+    });
+    for (const id of ['second', 'third']) {
+      expect(send).toHaveBeenCalledWith('Fetch.continueRequest', {
+        requestId: id, headers: [{ name: 'accept', value: '*/*' }, { name: 'user-agent', value: 'browser' }],
+      }, session.sessionId);
+    }
+    expect(send).toHaveBeenCalledWith('Fetch.continueRequest', {
+      requestId: 'preflight',
+      headers: expect.arrayContaining([{ name: 'access-control-request-method', value: 'GET' }, { name: 'user-agent', value: 'browser' }]),
+    }, session.sessionId);
   });
 
   it('continues a cross-origin redirect hop paused before Chromium announces it, without routing it', async () => {

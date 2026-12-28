@@ -157,14 +157,10 @@ export interface NodeRef {
 }
 
 /**
- * Per-field bounds an engine applies to observation-tree nodes. A field an
- * engine cuts is cut at exactly its limit: `name` at the name limit, `text`
- * and any `value` or `selection` it cuts at the text limit. So a field
- * exactly at its limit may have been cut; a shorter one, or a longer one the
- * engine left whole (the web engine's native input value), is complete. Keep the start and
- * cut the end: the harness redacts the leading part of a secret that a field
- * exactly at its limit ends with, which a whole-value match cannot see.
- * Single-node reads are unbounded and always carry the full value.
+ * Per-field bounds an engine applies to observation-tree nodes: `name` at the
+ * name limit, `text`, `value` and `selection` at the text limit. Keep the
+ * start and cut the end. Single-node reads are unbounded and always carry the
+ * full value.
  */
 export const OBSERVED_NAME_LIMIT = 256;
 export const OBSERVED_TEXT_LIMIT = 512;
@@ -324,7 +320,7 @@ export interface ViewportIntersection {
 }
 
 /**
- * Masked viewport pixels captured for one observation revision.
+ * Viewport pixels captured for one observation revision.
  *
  * e2e reads the image's size off the PNG's header, so an engine reports only
  * how the image relates to the CSS pixels of `SemanticNode.rect`, the space
@@ -461,7 +457,7 @@ export type SwipeAction = {
    * both cases so `scrollUntilVisible` treats it as a timeout.
    */
   readonly durationMs: number;
-  /** Set after rechecking the target on repeat viewport swipes in `screen.scrollUntilVisible()` or a replayed `scroll_to` text search. */
+  /** Set after rechecking the target on repeat swipes in `scrollUntilVisible()`, of the screen or of a locator, or in a replayed `scroll_to` text search. */
   readonly continuation?: true;
 };
 

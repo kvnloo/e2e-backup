@@ -185,6 +185,11 @@ export const tuned = {
 } satisfies TestFilter;
 ```
 
+Use a tag like `smoke` with no registered static secret value for tests that
+must always run. Filters see masked tags, so checking for the original secret
+value can leave out a required test. Check the selection with
+`e2e list --changed-since origin/main`.
+
 Put `tuned` in `filters` in place of `decisionFilter(...)`. To run every
 test on one pull request, leave out `--changed-since` when it has the
 `all-tests` label. Add `labeled` to the events so adding the label starts a
@@ -299,9 +304,9 @@ export default {
 - Filters chain in order, so each one only sees the tests kept by the
   previous filter.
 - Pass `signal` to any async work, and pass prompts through `redact` before
-  sending them to a model. `redact` masks static secrets and credential
-  passwords (including any 8+ character substring of one), but values
-  returned by a secret provider pass through.
+  sending them to a model. `redact` masks whole static secrets and
+  credential passwords. Parts of one, and values returned by a secret
+  provider, pass through.
 - Keep filtering work inside `filter()` rather than module top level, since
   worker processes also import your config file.
 
