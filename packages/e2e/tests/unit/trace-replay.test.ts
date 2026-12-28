@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentError } from '@e2e-dev/core/lib/agent/error';
-import { replayTrace, verifyEndState, type ReplayHost } from '@e2e-dev/core/lib/agent/replay';
+import { ReplayTarget, replayTrace, verifyEndState, type ReplayHost } from '@e2e-dev/core/lib/agent/replay';
 import type { RecordedAction } from '@e2e-dev/core/lib/cache/trace';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/surface';
 import { canonicalDigest } from '@e2e-dev/core/lib/internal/ids';
@@ -448,5 +448,28 @@ describe('replayTrace: twins on the screen', () => {
     sequence(dragHost);
     expect(await replayTrace(dragHost, trace([{ name: 'drag', summary: 'drag', target: shared, destination: { role: 'textbox', name: 'Email' } }]))).toMatchObject({ completed: true, executed: 1 });
     expect(drops).toEqual([{ source: { id: 'a' }, destination: { id: 'n2' } }]);
+  });
+
+  it('keeps withinTestId when tracking a scrolling list across fresh node ids', () => {
+    const list = (id: string): SemanticNode => ({ ref: { id, revision: 'r1' }, role: 'scroll-view', testId: 'items' });
+    const panel = (id: string, testId: string, name: string, child: SemanticNode): SemanticNode[] => [
+      { ref: { id, revision: 'r1' }, role: 'group', testId, name, children: [child] },
+      child,
+    ];
+    const opening = screen([
+      ...panel('p1', 'orders', 'Section 0', list('a')),
+      ...panel('p2', 'archive', 'Archive', list('b')),
+    ]);
+    const target = new ReplayTarget(
+      { role: 'scroll-view', testId: 'items', within: 'Section 0', withinTestId: 'orders' },
+      { id: 'a', node: opening.nodes.get('a')!, screen: opening },
+    ).whileScrolling();
+    const scrolled = screen([
+      ...panel('p1b', 'orders', 'Section 1', list('a2')),
+      ...panel('p2b', 'archive', 'Archive', list('b2')),
+    ]);
+    expect(target.locate(scrolled.nodes)?.ref.id).toBe('a2');
+    const missingOrders = screen(panel('p2c', 'archive', 'Archive', list('b3')));
+    expect(target.locate(missingOrders.nodes)).toBeUndefined();
   });
 });

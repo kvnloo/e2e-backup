@@ -197,10 +197,14 @@ export function describePosition(
   node: RedactedNode,
   within: string | undefined,
   nodes: ReadonlyMap<string, RedactedNode>,
+  withinTestId?: string,
 ): TracePosition | undefined {
   const described = describeTarget(node);
   if (described === undefined || (described.role === undefined && isAnonymous(described))) return undefined;
-  const ids = matchingIds({ ...described, ...(within === undefined ? {} : { within }) }, nodes);
+  const ids = matchingIds(
+    { ...described, ...(within === undefined ? {} : { within }), ...(withinTestId === undefined ? {} : { withinTestId }) },
+    nodes,
+  );
   if (ids.length < (isAnonymous(described) ? 1 : 2) || ids.length > MAX_POSITIONED_TWINS) return undefined;
   const index = ids.indexOf(node.ref.id);
   return index === -1 ? undefined : { index, of: ids.length };

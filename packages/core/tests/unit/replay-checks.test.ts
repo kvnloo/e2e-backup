@@ -6,7 +6,7 @@ import { checkFailure, checksHold, readChecks } from '../../src/cache/checks.ts'
 import type { SemanticNode } from '../../src/engine/contract.ts';
 
 function node(id: string, fields: Omit<SemanticNode, 'ref'>): RedactedNode {
-  return redactNode({ ref: { id, revision: 'r' }, ...fields }, { redact: (text) => text, redactCut: (text) => text });
+  return redactNode({ ref: { id, revision: 'r' }, ...fields }, (text) => text);
 }
 
 const saved = { testId: 'result', check: 'exact', expected: 'Saved' } as const;

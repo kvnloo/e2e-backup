@@ -420,8 +420,13 @@ export class ReplayTarget implements ExecutorTarget {
   whileScrolling(): ReplayTarget {
     const node = this.#original.get(this.id);
     if (node === undefined || this.#observed === undefined) return this;
-    const position = describePosition(node, undefined, this.#original);
-    const onScreen = { ...this.#observed, ...(position === undefined ? {} : { position }) };
+    const { withinTestId } = this.#descriptor;
+    const position = describePosition(node, undefined, this.#original, withinTestId);
+    const onScreen = {
+      ...this.#observed,
+      ...(withinTestId === undefined ? {} : { withinTestId }),
+      ...(position === undefined ? {} : { position }),
+    };
     return new ReplayTarget(this.#descriptor, { id: this.id, node, screen: { nodes: this.#original } }, onScreen);
   }
 
