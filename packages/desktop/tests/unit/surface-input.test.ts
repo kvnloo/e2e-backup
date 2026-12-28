@@ -1451,7 +1451,6 @@ describe('DesktopSurface: drag', () => {
         ],
       });
 
-    // Remains disabled until the timeout margin: refused without dispatching physical drag input.
     const stillDisabled = await launched({ snapshot: [board(true)], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
     const [disabledCard, disabledDone] = (await stillDisabled.surface.observe(operation(), undefined)).root.children!;
     await expect(
@@ -1463,7 +1462,6 @@ describe('DesktopSurface: drag', () => {
     });
     expect(stillDisabled.fake.of('drag')).toHaveLength(0);
 
-    // Starts disabled, then enables on a later re-read within the deadline: proceeds with drag.
     const enables = await launched(
       { snapshot: [board(true), board(true), board(false)], listWindows: [placed] },
       { observe: false, options: { physicalInput: true } },
@@ -1472,7 +1470,6 @@ describe('DesktopSurface: drag', () => {
     await enables.surface.perform(waitingCard!.ref, { kind: 'dragTo', target: waitingDone!.ref }, { ...operation(), timeoutMs: 2_000 });
     expect(enables.fake.of('drag')).toHaveLength(1);
 
-    // Aborted while polling a disabled ref-less source: stops promptly without dispatching drag.
     const aborted = await launched({ snapshot: [board(true)], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
     const [abortedCard, abortedDone] = (await aborted.surface.observe(operation(), undefined)).root.children!;
     const controller = new AbortController();
@@ -1597,7 +1594,6 @@ describe('DesktopSurface: drag', () => {
           ref_id: '@s:e1',
           available_actions: ['Select'],
           bounds: { x: 10, y: 10, width: 80, height: 40 },
-          // A scroll-only static label carries a ref for ScrollTo but takes no press of its own.
           children: [{ role: 'statictext', value: 'Task 1', ref_id: '@s:e2', available_actions: ['ScrollTo'], bounds: { x: 20, y: 20, width: 60, height: 20 } }],
         },
         { role: 'group', name: 'Done', bounds: { x: 150, y: 10, width: 80, height: 40 } },
@@ -1617,7 +1613,6 @@ describe('DesktopSurface: drag', () => {
     });
     expect((last(open.fake, 'drag') as { target?: { content?: boolean } }).target?.content).toBeUndefined();
 
-    // Dragging a ref-less source onto a referenced target forwards targetRef so the driver verifies the drop target element.
     const reflessToRef = screen('w-mine', {
       name: 'Board',
       bounds: { x: 0, y: 0, width: 300, height: 200 },
@@ -1640,7 +1635,6 @@ describe('DesktopSurface: drag', () => {
     });
     expect((last(reverse.fake, 'drag') as { sourceRef?: string }).sourceRef).toBeUndefined();
 
-    // A destination that gains a ref on refresh forwards that new targetRef to the native driver.
     const initiallyRefless = screen('w-mine', {
       name: 'Board',
       bounds: { x: 0, y: 0, width: 300, height: 200 },
@@ -1662,7 +1656,6 @@ describe('DesktopSurface: drag', () => {
     await gained.surface.perform(gainedCard!.ref, { kind: 'dragTo', target: gainedZone!.ref }, operation());
     expect(last(gained.fake, 'drag')).toMatchObject({ targetRef: '@s:e12' });
 
-    // Raising an unfocused window re-measures ref-less endpoints in case focusing reflowed the layout.
     const unfocusedThenFocused = [
       windows(() => [{ id: 'w-mine', is_focused: false, bounds: { x: 0, y: 0, width: 300, height: 200 } }]),
       windows(() => [{ id: 'w-mine', is_focused: false, bounds: { x: 0, y: 0, width: 300, height: 200 } }]),
@@ -1693,7 +1686,6 @@ describe('DesktopSurface: drag', () => {
     await reflowed.surface.perform(reflowCard!.ref, { kind: 'dragTo', target: reflowDone!.ref }, operation());
     expect(last(reflowed.fake, 'drag')).toMatchObject({ fromX: 40, fromY: 20, toX: 250, toY: 30 });
 
-    // Raising a window that shrinks past the old target center re-measures locator endpoints before validating bounds.
     const wideWindow = windows(() => [{ id: 'w-mine', is_focused: false, bounds: { x: 0, y: 0, width: 400, height: 300 } }]);
     const shrunkWindow = windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x: 0, y: 0, width: 250, height: 200 } }]);
     const wideBoard = screen('w-mine', {
@@ -1721,7 +1713,6 @@ describe('DesktopSurface: drag', () => {
     expect(shrunkOnRaise.fake.of('snapshot')).toHaveLength(4);
     expect(last(shrunkOnRaise.fake, 'drag')).toMatchObject({ fromX: 40, fromY: 20, toX: 190, toY: 30 });
 
-    // Resizing an already-focused window between initial measurement and resolver listing still triggers re-measurement.
     const focusedWide = windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x: 0, y: 0, width: 400, height: 300 } }]);
     const resizedBeforeResolve = await launched(
       { snapshot: [wideBoard, wideBoard, wideBoard, narrowBoard], listWindows: [focusedWide, focusedWide, focusedWide, shrunkWindow] },
@@ -1748,14 +1739,12 @@ describe('DesktopSurface: drag', () => {
       target: { pid: fake.pid, windowId: 'w-mine', sheet: false },
     });
 
-    // Either start or end outside the window is refused before raising.
     const bounded = await launched({ listWindows: [windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x: 100, y: 100, width: 100, height: 100 } }])] }, { observe: false, options: { physicalInput: true } });
     await expect(bounded.surface.performAt({ x: 10, y: 10 }, { kind: 'dragTo', target: { x: 120, y: 50 } }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
     await expect(bounded.surface.performAt({ x: -1, y: 10 }, { kind: 'dragTo', target: { x: 50, y: 50 } }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
     expect(bounded.fake.of('drag')).toHaveLength(0);
     expect(bounded.fake.of('focusWindow')).toHaveLength(0);
 
-    // An explicit point drag is still refused when raising shrinks the window past the fixed target point.
     const wideBeforeRaise = windows(() => [{ id: 'w-mine', is_focused: false, bounds: { x: 0, y: 0, width: 400, height: 300 } }]);
     const narrowAfterRaise = windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x: 0, y: 0, width: 250, height: 200 } }]);
     const shrunkPoint = await launched({ listWindows: [wideBeforeRaise, wideBeforeRaise, narrowAfterRaise] }, { observe: false, options: { physicalInput: true } });
@@ -1765,7 +1754,6 @@ describe('DesktopSurface: drag', () => {
     });
     expect(shrunkPoint.fake.of('drag')).toHaveLength(0);
 
-    // An aborted drag cancels its inputId so the native driver releases the mouse button cleanly.
     const slow = await launched(
       { listWindows: [at(100)], drag: [{ ok: true, data: {}, sleepMs: 3_000 }] },
       { observe: false, options: { physicalInput: true } },
@@ -1782,7 +1770,6 @@ describe('DesktopSurface: drag', () => {
 
   it('waits for native mouse-up release before rejecting an aborted drag on both point and node paths', async () => {
     const at = windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x: 100, y: 200, width: 400, height: 300 } }]);
-    // Point-to-point drag path (`driver.drag`).
     {
       const { surface, fake } = await launched({ listWindows: [at] }, { observe: false, options: { physicalInput: true } });
       const events: string[] = [];
@@ -1816,7 +1803,6 @@ describe('DesktopSurface: drag', () => {
       expect(events).toEqual(['down', 'cancel', 'up']);
     }
 
-    // Two-ref node drag path (`driver.act` with `action: 'dragTo'`).
     {
       const { surface, fake, byTestId } = await launched({}, { options: { physicalInput: true } });
       const events: string[] = [];

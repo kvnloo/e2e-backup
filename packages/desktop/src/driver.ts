@@ -156,27 +156,12 @@ export interface DriverCall {
   readonly timeoutMs: number;
   readonly label: string;
   readonly onCutOff?: () => void;
-  /**
-   * When set, waits up to this many milliseconds after `onCutOff` for the native
-   * call to settle before rejecting (for example so an aborted drag finishes
-   * posting mouse-up before returning control to JavaScript).
-   */
   readonly settleOnCutOffMs?: number;
-  /**
-   * When provided alongside `settleOnCutOffMs`, keeps waiting past `settleOnCutOffMs`
-   * (up to a safety ceiling) while this returns `true`, for example while the
-   * native drag still holds the physical mouse button pressed.
-   */
   readonly isCleanupPending?: () => boolean;
 }
 
-/** Upper bound on waiting for a pressed physical mouse button to finish releasing after cut-off. */
 const MAX_PRESSED_CLEANUP_MS = 5_000;
 
-/**
- * Waits for `pending` to settle after `onCutOff`, bounded by `settleMs` unless
- * `isCleanupPending()` reports that the native call still holds a physical button pressed.
- */
 async function awaitCutOffCleanup<T>(
   pending: Promise<Envelope<T>>,
   settleMs: number,
@@ -223,7 +208,6 @@ export async function call<T>(start: () => Promise<Envelope<T>>, options: Driver
   let outcome: Envelope<T> | 'timeout' | 'aborted';
   try {
     pending = start();
-    // Prevent an unhandled rejection if cutOff wins and the native promise rejects later.
     pending.catch(() => undefined);
     outcome = await Promise.race([pending, cutOff]);
   } catch (cause) {

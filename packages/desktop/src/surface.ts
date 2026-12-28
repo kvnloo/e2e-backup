@@ -1060,7 +1060,6 @@ export class DesktopSurface {
         await this.scroll(binding, action, operation);
         break;
       case 'dragTo':
-        // A drag needs the real pointer; declared with `physicalInput` alone.
         await this.dragNode(binding, action.target, where, operation);
         break;
       case 'blur':
@@ -1182,7 +1181,6 @@ export class DesktopSurface {
       freshSource = [...sourceRead.bindings.values()].find((candidate) => sameNode(candidate, source));
       if (freshSource === undefined) throw new EngineError('NODE_STALE', `node ${source.id} (${source.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
       if (freshSource.states?.hidden === true) throw notActionable(`node ${source.id} is not on screen; scroll it into view first`);
-      // A ref-less source passes no sourceRef to the native driver, so wait for it to enable here and refuse while disabled.
       if (source.ref !== undefined || freshSource.states?.disabled !== true) break;
       if (operation.signal.aborted) throw abortError(operation.signal, 'dragTo');
       if (operation.timeoutMs <= READ_ANSWER_MARGIN_MS + ENABLED_POLL_MS) {
@@ -1234,11 +1232,9 @@ export class DesktopSurface {
     if (target.states?.hidden === true) throw notActionable(`node ${target.id} is not on screen; scroll it into view first`);
     let measured = await this.measureDragEndpoints(source, target, source.windowId, operation);
     this.points.taken(where, { id: source.windowId, sheet: measured.sheet });
-    // Locator endpoints can reflow when the window focuses or resizes, so raise first and validate bounds after any re-measurement.
     const resolved = await this.resolvePointWindow(undefined, 'drag', operation);
     const geometryChanged = !sameRect(measured.sourceWindow, resolved.bounds) || !sameRect(measured.targetWindow, resolved.bounds);
     if (resolved.refocused || geometryChanged) {
-      // Bringing an unfocused window forward or resizing/moving it between measurement and dispatch can reflow its layout: re-measure both nodes before dragging.
       measured = await this.measureDragEndpoints(source, target, source.windowId, operation);
       const change = sheetChange(resolved.sheetNow, measured.sheet);
       if (change !== undefined) {

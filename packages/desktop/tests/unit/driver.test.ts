@@ -139,7 +139,6 @@ describe('call: onCutOff', () => {
   });
 
   it('keeps waiting past settleOnCutOffMs while isCleanupPending reports button pressed and surfaces buttonStuck failures', async () => {
-    // Delays release past settleOnCutOffMs (30ms) while isCleanupPending is true.
     {
       const controller = new AbortController();
       const events: string[] = [];
@@ -175,7 +174,6 @@ describe('call: onCutOff', () => {
       expect(events).toEqual(['down', 'cancel', 'up']);
     }
 
-    // Surfaces a mouse-up failure reported with details.buttonStuck instead of generic CANCELLED.
     {
       const controller = new AbortController();
       let finish: (() => void) | undefined;
