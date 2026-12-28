@@ -111,10 +111,11 @@ fn case_fold(text: &str) -> String {
     nfc(&folded)
 }
 
-/// Normalizes a display name preserving literal whitespace (only NFC, `.app` strip, trim, and full case fold),
-/// so exact filename matching prefers literal spacing (e.g. `"Foo Bar"` over `"Foo  Bar"`).
+/// Normalizes a display name preserving literal whitespace and spelling (only NFC, `.app` strip,
+/// trim, and lowercase), so exact filename matching prefers literal spacing and characters
+/// (e.g. `"Foo Bar"` over `"Foo  Bar"`, `"Straße"` over `"Strasse"`) before the folded fallback.
 fn literal_name_key(text: &str) -> String {
-    case_fold(strip_app_suffix(nfc(text).trim()))
+    nfc(&strip_app_suffix(nfc(text).trim()).to_lowercase())
 }
 
 /// Normalizes a display name for case-insensitive, NFC-aware, format-stripped, whitespace-folded
@@ -1182,6 +1183,10 @@ mod tests {
             let single_space = write_fake_bundle(&user_root, "Astra Sample.app", "dev.astra.single", "Astra Sample", Some("Astra Sample"));
             let double_space = write_fake_bundle(&user_root, "Astra  Sample.app", "dev.astra.double", "Astra  Sample", Some("Astra  Sample"));
 
+            // Literal spelling in exact filename beats folded sibling across roots (`user_root/Strasse.app` precedes `system_root/Straße.app`).
+            let strasse_ss = write_fake_bundle(&user_root, "Strasse.app", "dev.strasse.ss", "Strasse", Some("Strasse"));
+            let strasse_sharp = write_fake_bundle(&system_root, "Straße.app", "dev.strasse.sharp", "Straße", Some("Straße"));
+
             // Nested vendor Finder.app must not shadow LaunchServices' /System/Library/CoreServices/Finder.app.
             let _vendor_finder = write_fake_bundle(&vendor_dir, "Finder.app", "dev.review.vendor-finder", "Finder", Some("Finder"));
 
@@ -1194,6 +1199,12 @@ mod tests {
 
             assert_eq!(resolve_installed_in("Astra Sample", &roots, false).unwrap().path().unwrap().to_string(), single_space.to_string_lossy());
             assert_eq!(resolve_installed_in("Astra  Sample", &roots, false).unwrap().path().unwrap().to_string(), double_space.to_string_lossy());
+            assert_eq!(resolve_installed_in("Straße", &roots, false).unwrap().path().unwrap().to_string(), strasse_sharp.to_string_lossy());
+            assert_eq!(resolve_installed_in("Strasse", &roots, false).unwrap().path().unwrap().to_string(), strasse_ss.to_string_lossy());
+            assert_eq!(
+                resolve_installed_in("STRASSE", std::slice::from_ref(&system_root), false).unwrap().path().unwrap().to_string(),
+                strasse_sharp.to_string_lossy()
+            );
             assert_eq!(resolve_installed_in("Finder", &roots, true).unwrap().path().unwrap().to_string(), "/System/Library/CoreServices/Finder.app",);
 
             assert_eq!(resolve_installed_in("Calculator", &roots, false).unwrap().path().unwrap().to_string(), system_calc.to_string_lossy());
