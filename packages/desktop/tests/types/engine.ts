@@ -12,13 +12,13 @@ void (fixtures.context.screens() satisfies Promise<readonly DesktopScreen[]>);
 void (fixtures.context.screens() satisfies Promise<readonly WindowScreen[]>);
 void (fixtures.context.waitForScreen({ title: 'Settings' }) satisfies Promise<DesktopScreen>);
 (fixtures.screen.mouse satisfies DesktopMouse);
-void (fixtures.app satisfies DesktopApp);
-void (fixtures.app.menu satisfies DesktopMenu);
+fixtures.app satisfies DesktopApp;
+fixtures.app.menu satisfies DesktopMenu;
 void (fixtures.app.menu.items() satisfies Promise<readonly DesktopMenuItem[]>);
 void (fixtures.app.menu.click(['View', 'Scientific']) satisfies Promise<void>);
 void (fixtures.app.menu.click(['View', /^Zoom/], { timeout: 2_000 }) satisfies Promise<void>);
 // @ts-expect-error menu lives on app, not directly on context
-void fixtures.context.menu;
+fixtures.context.menu satisfies unknown;
 // @ts-expect-error menu.click takes a path of strings or RegExps, not a bare string
 void fixtures.app.menu.click('View');
 void (fixtures.app.open({ timeout: 30_000 }) satisfies Promise<void>);

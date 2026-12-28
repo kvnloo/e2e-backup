@@ -100,7 +100,6 @@ export function runCodeApi(session: RunCodeSession, gateway: SessionGateway = 'm
 
 const CORE_APP_MEMBERS: ReadonlySet<string> = new Set(['open', 'close', 'logs', 'errors']);
 
-/** Describes engine-added enumerable `app` members from their own descriptors without invoking getters. */
 function describeAppMembers(app: object): readonly string[] {
   const out: string[] = [];
   for (const name of Object.keys(app)) {
@@ -116,7 +115,6 @@ function describeAppMembers(app: object): readonly string[] {
             .filter((child) => typeof Object.getOwnPropertyDescriptor(value, child)?.value === 'function')
             .map((child) => `${name}.${child}()`);
         } catch {
-          // A proxied member whose ownKeys or descriptor trap throws falls back to its own name.
         }
         if (nested.length > 0) out.push(...nested);
         else out.push(name);

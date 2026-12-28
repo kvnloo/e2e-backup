@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { DesktopApp } from '../../src/app.ts';
+import type { DeclaredDesktopApp } from '../../src/app.ts';
 import type { EngineCall } from '@e2e-dev/core/engine';
 import { expect, vi } from 'vitest';
 import type { ResolvedLaunchArguments } from '../../src/launch-arguments.ts';
@@ -36,7 +36,7 @@ export interface Launch {
   readonly observe?: boolean;
   readonly options?: Parameters<typeof resolveOptions>[0];
   readonly launchArguments?: ResolvedLaunchArguments;
-  readonly app?: DesktopApp;
+  readonly app?: DeclaredDesktopApp;
   readonly projectRoot?: string;
   readonly platform?: DesktopPlatform;
   readonly env?: Readonly<Record<string, string>>;

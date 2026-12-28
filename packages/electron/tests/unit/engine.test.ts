@@ -198,7 +198,6 @@ describe('electron()', () => {
     expect(Object.keys(extension.metadata ?? {}).toSorted()).toEqual(['chromium', 'version']);
     expect(extension.metadata?.chromium).toBeUndefined();
 
-    // Off macOS `app.menu` is non-enumerable so MCP discovery omits unusable macOS-only calls while direct calls still exist.
     const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
     Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
     try {

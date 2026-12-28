@@ -119,7 +119,6 @@ function openHandle(surface: DesktopSurface, physical: boolean, platform: Deskto
     extend: (step) => {
       const menu = desktopMenu(() => held.value, step);
       return {
-        // On Windows `app.menu` stays callable (throwing UNSUPPORTED_CAPABILITY) while non-enumerable so MCP omits unusable macOS-only calls.
         app: platform === 'macos' ? { menu } : (Object.defineProperty({}, 'menu', { value: menu, enumerable: false }) as { readonly menu: typeof menu }),
         metadata: {
           get driverVersion() {

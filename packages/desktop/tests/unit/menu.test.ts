@@ -65,14 +65,12 @@ afterEach(async () => {
   killSpawned();
 });
 
-/** The items of the menu `labels` open in `bar`, as `driver.menuLevel` reads one level, or undefined when no such menu. */
 function levelOf(bar: readonly RawMenuItem[], labels: readonly string[]): RawMenuLevelItem[] | undefined {
   let level: readonly RawMenuItem[] | undefined = bar;
   for (const label of labels) level = level?.find((item) => item.title === label)?.submenu;
   return level?.map((item) => ({ title: item.title, enabled: item.enabled, hasSubmenu: item.submenu !== undefined }));
 }
 
-/** A scripted `menuLevel` handler that serves a sequence of menu trees, advancing each time the menu bar root is read. */
 function menuLevels(reads: readonly (readonly RawMenuItem[])[]): Scripted {
   let poll = 0;
   return (_fake, args) => {
@@ -85,7 +83,6 @@ function menuLevels(reads: readonly (readonly RawMenuItem[])[]): Scripted {
   };
 }
 
-/** Step factory that resolves custom `timeout` options and passes a real `EngineCall` to the engine step. */
 function makeSteps(defaultTimeoutMs = 2_000, signal: AbortSignal = new AbortController().signal, origin: EngineCall['origin'] = 'test') {
   const recorded: { readonly name: string; readonly label: string; readonly timeoutMs: number }[] = [];
   const step: EngineStepFactory = <Args extends unknown[], Result>(options: EngineStepOptions<Args>, run: (call: EngineCall, ...args: Args) => Promise<Result>) =>
@@ -99,7 +96,6 @@ function makeSteps(defaultTimeoutMs = 2_000, signal: AbortSignal = new AbortCont
   return { step, recorded };
 }
 
-/** Starts a desktop runtime on a fake driver and opens a handle (and optionally the app). */
 async function openDesktop({
   scenario = {},
   platform = 'macos',
@@ -120,9 +116,8 @@ async function openDesktop({
   readonly attach?: boolean;
 } = {}) {
   const fake: FakeDriver = fakeDriver(scenario);
-  const engine = defineDesktop(resolveOptions({ settle, attach }), platform, () => fake);
+  const engine = defineDesktop(resolveOptions({ settle, attach }), platform, () => fake, { bundleId: 'com.apple.calculator' });
   const runtime = await engine.start!({
-    app: { declared: { bundleId: 'com.apple.calculator' } },
     projectRoot: process.cwd(),
     headed: false,
     signal: new AbortController().signal,
@@ -139,7 +134,6 @@ async function openDesktop({
 describe('menuItems', () => {
   it('maps labels, enabled, checked, nested submenus, and filters unpressable shortcuts', () => {
     const items = menuItems(BAR);
-    // Quit Calculator's Meta+Q is refused by `toCombo`, so shortcut is omitted.
     expect(items[0]).toEqual({
       label: 'Calculator',
       enabled: true,
@@ -292,7 +286,6 @@ describe('app.menu.click()', () => {
     });
     expect(recorded[0]).toEqual({ name: 'app.menu.click', label: 'View > Scientific', timeoutMs: 2_000 });
 
-    // 4-level deeply nested submenu path.
     await menu.click(['File', 'Open Recent', 'Archived', '2025.txt'], { timeout: 1_500 });
     expect(fake.of('menuClick')[1]?.args[0]).toMatchObject({
       pid: fake.pid,
@@ -321,7 +314,6 @@ describe('app.menu.click()', () => {
       ['File', 'Autosave'],
     ]);
 
-    // A sticky RegExp does not match mid-label.
     const sticky = await openDesktop({
       scenario: { menuLevel: [menuLevels([BAR])] },
       timeoutMs: 180,
@@ -342,7 +334,6 @@ describe('app.menu.click()', () => {
       retryable: false,
       message: 'app.menu.click: "File" > "Save" is disabled',
     });
-    // Nothing was sent to menuClick while the item remained disabled.
     expect(fake.of('menuClick')).toHaveLength(0);
   });
 
@@ -380,7 +371,6 @@ describe('app.menu.click()', () => {
 
   it('validates path and options before touching the platform or driver', async () => {
     const { fake, menu } = await openDesktop({ platform: 'windows', openApp: false });
-    // Sparse array with a hole (`every` skips holes, `Array.from` does not).
     // oxlint-disable-next-line no-sparse-arrays -- intentionally constructs a sparse array hole to verify Array.from rejects it
     const sparse = ['File', ,] as unknown as readonly string[];
     const nullProto = Object.create(null) as unknown as string;
@@ -608,7 +598,6 @@ describe('app.menu.click()', () => {
   });
 
   it('refuses to send a pending click after app.close() or when attach switches to another copy', async () => {
-    // 1. app.close() during an in-flight menuLevel read.
     let releaseClose!: () => void;
     let enteredClose!: () => void;
     const heldClose = new Promise<void>((resolve) => {
@@ -641,7 +630,6 @@ describe('app.menu.click()', () => {
     await expect(pendingClose).rejects.toMatchObject({ code: 'INVALID_STATE' });
     expect(closing.fake.of('menuClick')).toHaveLength(0);
 
-    // 2. attach: true switches to a second copy via app.open({ restart: true }) during an in-flight read.
     const firstPid = standIn();
     const secondPid = standIn();
     let releaseAttach!: () => void;
@@ -760,7 +748,6 @@ describe('app.menu.click()', () => {
           (_driver, args) => {
             const { path } = args[0] as { readonly path: readonly string[] };
             if (path.length === 0) phase += 1;
-            // Poll 1: BAR (Save disabled). Poll 2: driver read TIMEOUT. Poll 3: enabledSave.
             if (phase === 2) return failure('TIMEOUT', 'not_delivered', 'read a menu timed out');
             const tree = phase === 1 ? trees[0]! : trees[1]!;
             const level = levelOf(tree, path);

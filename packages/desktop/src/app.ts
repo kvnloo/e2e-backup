@@ -2,13 +2,13 @@ import { ConfigurationError, rejectUnknownKeys } from '@e2e-dev/core/engine';
 import { appleUserDefaults, checkLaunchArguments, isArgumentList, type ResolvedLaunchArguments } from './launch-arguments.ts';
 import type { DesktopAppOptions, DesktopPlatform } from './options.ts';
 
-export interface DesktopApp {
+export interface DeclaredDesktopApp {
   readonly bundleId?: string;
   readonly appPath?: string;
   readonly launchArguments?: ResolvedLaunchArguments;
 }
 
-export type NamedDesktopApp = DesktopApp & ({ readonly bundleId: string } | { readonly bundleId?: undefined; readonly appPath: string });
+export type NamedDesktopApp = DeclaredDesktopApp & ({ readonly bundleId: string } | { readonly bundleId?: undefined; readonly appPath: string });
 
 export function validateDesktopApp(app: DesktopAppOptions, platform: DesktopPlatform): NamedDesktopApp {
   if (typeof app !== 'object' || app === null || Array.isArray(app)) {
@@ -73,7 +73,7 @@ function nonEmpty(value: unknown, label: string): string | undefined {
   return value;
 }
 
-export function launchArgumentList(app: Pick<DesktopApp, 'launchArguments'>, platform: DesktopPlatform): readonly string[] {
+export function launchArgumentList(app: Pick<DeclaredDesktopApp, 'launchArguments'>, platform: DesktopPlatform): readonly string[] {
   const { launchArguments } = app;
   if (launchArguments === undefined) return [];
   if (isArgumentList(launchArguments)) return launchArguments;

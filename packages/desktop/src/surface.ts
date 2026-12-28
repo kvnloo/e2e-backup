@@ -35,7 +35,7 @@ import type { DesktopMenuItem, DesktopMouseButton } from './fixtures.ts';
 import { toCombo } from './keys.ts';
 import { menuItems, pressMenuPath, translateMenuError } from './menu.ts';
 import { checkAppPath, inheritedEnv, sleep, sweepStateDirectories } from './launch-ownership.ts';
-import { launchArgumentList, type DesktopApp } from './app.ts';
+import { launchArgumentList, type DeclaredDesktopApp } from './app.ts';
 import type { WindowsRead } from './launch-report.ts';
 import { QUIT, STATUS_ITEMS_UNREAD, windowReadable } from './launch-wait.ts';
 import { ancestors, bounded, holds, pressable, sameNode, sameRects, wholeInReadWithItemsOutOfView } from './node-checks.ts';
@@ -65,7 +65,7 @@ interface OpenHandle {
 }
 
 export interface SurfaceStartOptions {
-  readonly app: DesktopApp;
+  readonly app: DeclaredDesktopApp;
   readonly projectRoot: string;
   readonly headed: boolean;
   readonly signal: AbortSignal;
@@ -156,7 +156,7 @@ function isDisambiguatedKey(childKey: string): boolean {
 
 export class DesktopSurface {
   private driver: DesktopDriver | undefined;
-  private app: DesktopApp = {};
+  private app: DeclaredDesktopApp = {};
   private projectRoot = process.cwd();
   private launchTarget: LaunchTarget | undefined;
   private foreground = false;
@@ -395,7 +395,7 @@ export class DesktopSurface {
     }
   }
 
-  async doctor(info: Pick<EngineDoctorOptions, 'projectRoot' | 'signal'> & { readonly app: DesktopApp }): Promise<readonly EngineDoctorCheck[]> {
+  async doctor(info: Pick<EngineDoctorOptions, 'projectRoot' | 'signal'> & { readonly app: DeclaredDesktopApp }): Promise<readonly EngineDoctorCheck[]> {
     const checks: EngineDoctorCheck[] = [];
     let driver: DesktopDriver | undefined;
     try {

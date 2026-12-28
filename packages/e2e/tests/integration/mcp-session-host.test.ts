@@ -1010,7 +1010,6 @@ test('runs on its own attempt', async () => {
     expect(customOpened.text).not.toContain('evaluate(fn');
     await customHost.close('done');
 
-    // A custom Windows engine that exposes enumerable app.menu still gets advertised.
     const customWindows = createFakeEngine({
       platform: 'windows',
       extend: () => () => ({
@@ -1027,7 +1026,6 @@ test('runs on its own attempt', async () => {
     expect(windowsOpened.text).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\), menu\.items\(\), menu\.click\(\);/m);
     await windowsHost.close('done');
 
-    // A non-enumerable app member (such as @e2e-dev/desktop's macOS-only menu on Windows) is omitted from the summary.
     const hiddenMenu = createFakeEngine({
       platform: 'windows',
       extend: () => () => ({
@@ -1043,8 +1041,6 @@ test('runs on its own attempt', async () => {
     expect(hiddenOpened.text).not.toContain('menu.items()');
     await hiddenHost.close('done');
 
-    // A proxied menu whose symbol descriptor throws keeps both menu methods and screen intact,
-    // and one whose ownKeys throws falls back to its bare member name without suppressing screen.
     const secret = Symbol('secret');
     const symbolThrowingProxy = new Proxy(
       { items: async () => ['File'], click: async () => undefined },
