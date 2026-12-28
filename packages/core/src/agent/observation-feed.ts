@@ -67,7 +67,7 @@ export class ObservationFeed {
   private semanticHistory = true;
   private readonly shown = new Set<string>();
   private readonly recent: PastScreen[] = [];
-  private pendingChange: (PendingChange<AgentObservation> & { readonly hasPixels: boolean }) | undefined;
+  private pendingChange: (PendingChange<AgentObservation> & { readonly pixelShape: string | undefined }) | undefined;
   private lastPixelBaseline:
     | { readonly textShape: string; readonly digest: string; readonly committedActions: number }
     | undefined;
@@ -167,20 +167,22 @@ export class ObservationFeed {
 
   armChange(waitMs: number, confirmsChange?: ConfirmsChange<AgentObservation>): void {
     if (this.newest === undefined) return;
-    let shape = changeShape(this.newest);
-    const isBareSemantic =
-      shape !== undefined &&
-      this.newest.kind === 'semantic' &&
-      interactiveNodeCount(this.newest) === 0;
-    let hasPixels = isBareSemantic && this.newest.pixels !== undefined;
-    const baseline = this.lastPixelBaseline;
-    if (isBareSemantic && this.newest.pixels === undefined && baseline !== undefined && baseline.textShape === shape) {
-      shape = `${shape}\n<pixels ${baseline.digest}>`;
-      hasPixels = true;
+    const textShape = textChangeShape(this.newest);
+    if (textShape === undefined) {
+      this.pendingChange = undefined;
+      return;
     }
-    this.pendingChange = shape === undefined ? undefined : {
-      shape,
-      hasPixels,
+    let pixelShape: string | undefined;
+    if (this.newest.kind === 'semantic' && interactiveNodeCount(this.newest) === 0) {
+      if (this.newest.pixels !== undefined) {
+        pixelShape = changeShape(this.newest);
+      } else if (this.lastPixelBaseline !== undefined && this.lastPixelBaseline.textShape === textShape) {
+        pixelShape = `${textShape}\n<pixels ${this.lastPixelBaseline.digest}>`;
+      }
+    }
+    this.pendingChange = {
+      shape: textShape,
+      pixelShape,
       deadlineMs: Date.now() + waitMs,
       confirmsChange: this.pendingChange === undefined ? confirmsChange : undefined,
     };
@@ -348,9 +350,14 @@ export class ObservationFeed {
     clock?: SettleClock,
   ): Promise<AgentObservation> {
     if (mode === 'raw') return this.capture(pixels, diagnostic, clock);
-    const changedFrom = this.pendingChange;
-    const changeShapeOf = changedFrom?.hasPixels === false ? textChangeShape : changeShape;
+    const pending = this.pendingChange;
     this.pendingChange = undefined;
+    const pixelShape = pixels ? pending?.pixelShape : undefined;
+    let changedFrom: PendingChange<AgentObservation> | undefined;
+    if (pending !== undefined) {
+      changedFrom = pixelShape === undefined ? pending : { ...pending, shape: pixelShape };
+    }
+    const changeShapeOf = pixelShape === undefined ? textChangeShape : changeShape;
     return settleObservation(
       () => this.capture(pixels, diagnostic, clock),
       observationShape,

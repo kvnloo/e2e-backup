@@ -1,11 +1,17 @@
 import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 import type { ActionContext, ExecutorActions, ExecutorObservation, ExecutorObserveOptions, ExecutorPixels, ExecutorVerb } from '../../src/agent/executor.ts';
+import type { AgentContext } from '../../src/agent/invocation.ts';
+import { ObservationFeed } from '../../src/agent/observation-feed.ts';
 import { grammarTools } from '../../src/agent/primitives.ts';
 import { isScreenOutput, type ScreenOutput } from '../../src/agent/screen-update.ts';
+import type { StepAccounting } from '../../src/agent/step-accounting.ts';
 import { defineEngine, EngineError, type EngineCall, type PointerActionKind } from '../../src/engine/index.ts';
 import { createHandleSession } from '../../src/engine/session.ts';
+import type { EngineObserveOptions, Observation, SemanticNode } from '../../src/engine/surface.ts';
 import { TestError } from '../../src/internal/errors.ts';
+import { OperationQueue } from '../../src/internal/operation-queue.ts';
+import { StepRecorder } from '../../src/run/steps.ts';
 
 function makePixels(marker: number): ExecutorPixels {
   return {
@@ -382,5 +388,114 @@ describe('HandleSession pointerActionHint', () => {
     });
     await session.close(ENGINE_CALL);
     await runtime.dispose({ signal: ENGINE_CALL.signal });
+  });
+});
+
+function makeBareObservation(label: string, pixelMarker?: number): Extract<Observation, { kind: 'semantic' }> {
+  const tree: SemanticNode = {
+    ref: { id: 'root', revision: 'r1' },
+    role: 'window',
+    name: 'App',
+    children: [{ ref: { id: 'status', revision: 'r1' }, role: 'heading', name: label }],
+  };
+  return {
+    kind: 'semantic',
+    root: tree.ref,
+    truncated: false,
+    revision: 'r1',
+    capturedAt: '2026-01-01T00:00:00.000Z',
+    tree,
+    viewport: { width: 800, height: 600 },
+    redaction: { secureNodeCount: 0, maskedRegionCount: 0 },
+    ...(pixelMarker === undefined
+      ? {}
+      : {
+          pixels: {
+            data: new Uint8Array([137, 80, 78, 71, pixelMarker]),
+            mediaType: 'image/png' as const,
+            width: 2,
+            height: 2,
+            scale: 1,
+          },
+        }),
+  };
+}
+
+function makeObservationFeed(capture: (_call: EngineCall, options?: EngineObserveOptions) => Promise<Observation>): ObservationFeed {
+  const signal = new AbortController().signal;
+  const runtime = {
+    engine: { signal, session: { observe: capture, throwPending: () => undefined } },
+    app: {},
+    redact: (text: string) => text,
+    redactCut: (text: string) => text,
+    steps: new StepRecorder('attempt'),
+  } as unknown as AgentContext;
+  const accounting = {
+    api: 'agent.act',
+    signal,
+    checkpoint: () => undefined,
+    operation: () => ({ signal, timeoutMs: 5_000 }),
+    remainingMs: () => 5_000,
+    metrics: { actionSteps: 0, contextBytes: 0, ledgerBytes: 0, observationBytes: 0 },
+  } as unknown as StepAccounting;
+  return new ObservationFeed(runtime, accounting, new OperationQueue(), {
+    pixelsAllowed: true,
+    maxObservationBytes: 4_096,
+    maxInputTokens: 10_000,
+    instructionBytes: 0,
+  });
+}
+
+async function drainTimers<T>(work: Promise<T>): Promise<T> {
+  await vi.runAllTimersAsync();
+  return work;
+}
+
+describe('ObservationFeed bare-screen change waits with saved pixel baseline', () => {
+  it('waits for delayed tree changes in settleNow after a pixel-less observation with a saved pixel baseline', async () => {
+    vi.useFakeTimers();
+    try {
+      let readyAt: number | undefined;
+      const feed = makeObservationFeed(async (_call, options) => {
+        const ready = readyAt !== undefined && Date.now() >= readyAt;
+        const marker = ready ? 2 : 1;
+        return makeBareObservation(ready ? 'Ready' : 'Loading', options?.pixels === true ? marker : undefined);
+      });
+
+      await drainTimers(feed.observe({ pixels: true }));
+      await drainTimers(feed.observe({ pixels: false }));
+
+      readyAt = Date.now() + 300;
+      feed.armChange(1_000);
+      await drainTimers(feed.settleNow('held-still'));
+
+      expect(feed.latest?.text).toContain('Ready');
+      expect(feed.latest?.text).not.toContain('Loading');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves bare-canvas pixel-change waits when observe({ pixels: true }) runs after a pixel-less observation with a saved pixel baseline', async () => {
+    vi.useFakeTimers();
+    try {
+      let repaintedAt: number | undefined;
+      const feed = makeObservationFeed(async (_call, options) => {
+        const repainted = repaintedAt !== undefined && Date.now() >= repaintedAt;
+        const marker = repainted ? 2 : 1;
+        return makeBareObservation('Canvas', options?.pixels === true ? marker : undefined);
+      });
+
+      await drainTimers(feed.observe({ pixels: true }));
+      await drainTimers(feed.observe({ pixels: false }));
+
+      repaintedAt = Date.now() + 300;
+      feed.armChange(1_000);
+      const result = await drainTimers(feed.observe({ pixels: true }));
+
+      expect(result.pixels?.data).toEqual(new Uint8Array([137, 80, 78, 71, 2]));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
