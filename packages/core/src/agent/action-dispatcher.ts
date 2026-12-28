@@ -590,6 +590,7 @@ export class ActionDispatcher {
               this.accounting.checkpoint();
               continue;
             }
+            this.feed.noteCommitted();
             if (isInViewport(found.rect, observation.viewport)) return { name: 'scrollUntil', text, direction, screens, ...paged };
             observation = await this.lookInAction('raw');
             const again = readFound(observation);
@@ -608,6 +609,7 @@ export class ActionDispatcher {
           observation.kind === 'semantic' && !observation.truncated && previous !== undefined && reading !== undefined && pageLanded(previous, reading);
         previous = reading;
         const turned = await this.page(direction, within, continuation);
+        this.feed.noteCommitted();
         paged = turned.paged;
         within = turned.within;
         observation = await this.readScrolledPage(previous);

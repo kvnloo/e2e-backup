@@ -1,5 +1,6 @@
 import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
+import { ActionDispatcher } from '../../src/agent/action-dispatcher.ts';
 import type { ActionContext, ExecutorActions, ExecutorObservation, ExecutorObserveOptions, ExecutorPixels, ExecutorVerb } from '../../src/agent/executor.ts';
 import type { AgentContext } from '../../src/agent/invocation.ts';
 import { ObservationFeed } from '../../src/agent/observation-feed.ts';
@@ -494,6 +495,75 @@ describe('ObservationFeed bare-screen change waits with saved pixel baseline', (
       const result = await drainTimers(feed.observe({ pixels: true }));
 
       expect(result.pixels?.data).toEqual(new Uint8Array([137, 80, 78, 71, 2]));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('invalidates the saved pixel baseline when scrollUntil fails after dispatching swipes', async () => {
+    vi.useFakeTimers();
+    try {
+      let frame = 1;
+      let doneAt: number | undefined;
+      const signal = new AbortController().signal;
+      const queue = new OperationQueue();
+      const runtime = {
+        target: { verbs: new Set<ExecutorVerb>(['scrollUntil']) },
+        engine: {
+          signal,
+          session: {
+            observe: async (_call: EngineCall, options?: EngineObserveOptions) => {
+              const done = doneAt !== undefined && Date.now() >= doneAt;
+              return makeBareObservation(done ? 'Done' : 'Canvas', options?.pixels === true ? frame : undefined);
+            },
+            swipe: async () => {
+              frame = 2;
+            },
+            throwPending: () => undefined,
+          },
+        },
+        app: {},
+        redact: (text: string) => text,
+        redactCut: (text: string) => text,
+        steps: new StepRecorder('attempt'),
+      } as unknown as AgentContext;
+      const accounting = {
+        api: 'agent.act',
+        signal,
+        closed: false,
+        replayingTrace: false,
+        checkpoint: () => undefined,
+        reserveAction: () => undefined,
+        operation: () => ({ signal, timeoutMs: 5_000 }),
+        actionOperation: () => ({ signal, timeoutMs: 5_000 }),
+        remainingMs: () => 5_000,
+        metrics: { actionSteps: 0, contextBytes: 0, ledgerBytes: 0, observationBytes: 0 },
+      } as unknown as StepAccounting;
+      const feed = new ObservationFeed(runtime, accounting, queue, {
+        pixelsAllowed: true,
+        maxObservationBytes: 4_096,
+        maxInputTokens: 10_000,
+        instructionBytes: 0,
+      });
+      const dispatcher = new ActionDispatcher(runtime, accounting, feed, queue, {
+        instruction: 'scroll canvas',
+        params: undefined,
+        secrets: new Map(),
+        trace: () => undefined,
+      });
+
+      await drainTimers(feed.observe({ pixels: true }));
+
+      const scrolling = dispatcher.actions.scrollUntil('Missing', 'down');
+      const scrollRejection = expect(scrolling).rejects.toMatchObject({ code: 'LOCATOR_NOT_FOUND' });
+      await vi.runAllTimersAsync();
+      await scrollRejection;
+
+      doneAt = Date.now() + 300;
+      feed.armChange(1_000);
+      const after = await drainTimers(feed.observe({ pixels: true }));
+
+      expect(after.text).toContain('Done');
     } finally {
       vi.useRealTimers();
     }
