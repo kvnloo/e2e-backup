@@ -82,10 +82,8 @@ export async function judgeAssertion(
     else missed('end-mismatch');
     if (edited || differs) return judge(false);
   }
-  if (cache.mode !== 'read-write') {
-    if (!shouldRead) missed('retry');
-    return judge(false);
-  }
+  if (!cache.replayEligible && (read === undefined || read.status === 'miss')) missed('retry');
+  if (cache.mode !== 'read-write') return judge(false);
 
   const judgment = await judge(true);
   if (judgment.verdict !== 'holds') return judgment;
@@ -96,7 +94,7 @@ export async function judgeAssertion(
     && !verify.some((check) => Object.values({ ...check }).some((value) => runtime.redact(value) !== value));
   if (read?.status === 'miss') missed(cache.replayEligible ? 'no-entry' : 'retry', usable ? undefined : noticed('The judge returned no valid replay checks.'));
   if (!usable) {
-    cache.staged.push({ kind: 'decided', outcome: 'no-change', keyHash, step });
+    cache.staged.push({ kind: 'decided', outcome: saved ? 'kept' : 'no-change', keyHash, step });
     return judgment;
   }
   cache.staged.push({

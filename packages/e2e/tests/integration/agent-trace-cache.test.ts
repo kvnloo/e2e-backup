@@ -223,10 +223,16 @@ it('rechecks a cached assertion when an unselected part of the evidence changes'
 });
 
 it('writes an assertion recording only for a passing judgment with checks in read-write mode, and judges a screenshot-only assertion live', async () => {
-  const suite = (options = '') => `import { test, expect } from 'e2e';
+  const suite = (options = '') => `import { existsSync, rmSync } from 'node:fs';
+    import { test, expect } from 'e2e';
+    const failOnce = new URL('../fail-once', import.meta.url);
     test('counter', async ({ app, agent, screen }) => {
       await app.open();
       await agent.assert('The Increment button is visible'${options});
+      if (existsSync(failOnce)) {
+        rmSync(failOnce);
+        throw new Error('a later step fails on the first attempt');
+      }
       await expect(screen.getByRole('status')).toHaveText('0');
     });`;
   const project = createProject({ 'tests/counter.e2e.ts': suite() });
@@ -256,6 +262,10 @@ it('writes an assertion recording only for a passing judgment with checks in rea
   const run = async (mode: 'read-only' | 'read-write') => ({ ...(await judged(mode)), recordings: (await readEntries(project)).length });
   try {
     expect(await run('read-write')).toEqual({ exitCode: 1, calls: 1, recordings: 0 });
+    for (const mode of ['read-write', 'read-only'] as const) {
+      expect(await judged(mode, 1)).toEqual({ exitCode: 1, calls: 2 });
+      expect(cache).toMatchObject({ mode: 'missed', reason: 'retry' });
+    }
     holds = true;
     expect(await run('read-write')).toEqual({ exitCode: 0, calls: 1, recordings: 0 });
     expect(cache).toMatchObject({ mode: 'missed', reason: 'no-entry', detail: expect.any(String), write: 'no-change' });
@@ -268,6 +278,14 @@ it('writes an assertion recording only for a passing judgment with checks in rea
     expect(await run('read-only')).toEqual({ exitCode: 0, calls: 0, recordings: 1 });
 
     const recorded = await entryFileState(project);
+    picks = false;
+    writeFileSync(path.join(project.dir, 'fail-once'), '');
+    expect(await judged('read-write', 1)).toEqual({ exitCode: 0, calls: 1 });
+    expect(cache).toMatchObject({ mode: 'missed', reason: 'retry', write: 'kept' });
+    expect(await entryFileState(project)).toEqual(recorded);
+    expect(await judged('read-only')).toEqual({ exitCode: 0, calls: 0 });
+    picks = true;
+
     writeFileSync(path.join(project.dir, 'tests/counter.e2e.ts'), suite(", { vision: 'only' }"));
     expect(await run('read-write')).toEqual({ exitCode: 0, calls: 1, recordings: 1 });
     expect(await entryFileState(project)).toEqual(recorded);
