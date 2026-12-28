@@ -14,10 +14,6 @@ export function bound(text: string, maxChars: number): string {
   return `${text.slice(0, end)}…`;
 }
 
-export function boundIsAmbiguous(text: string, maxChars: number): boolean {
-  return text.length > maxChars || (text.length >= maxChars - 1 && text.endsWith('…'));
-}
-
 export function normalizeText(text: string): string {
   if (!/\s\s|[^\S ]/u.test(text)) return text.trim();
   return text.replace(/\s+/gu, ' ').trim();

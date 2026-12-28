@@ -38,7 +38,7 @@ export class StoredRecordings {
   private async list(): Promise<ReadonlyMap<string, readonly string[]>> {
     const steps = new Map<string, string[]>();
     for (const { keyHash, read } of await this.store.recordings()) {
-      if (!keyHash || read.status !== 'hit' || read.entry.payload.truncated === true || read.entry.payload.assertionDigest) continue;
+      if (!keyHash || read.status !== 'hit' || read.entry.payload.assertionDigest) continue;
       const key = callDigest(read.entry.payload.recordedFor);
       if (key !== undefined) steps.set(key, [...(steps.get(key) ?? []), keyHash]);
     }

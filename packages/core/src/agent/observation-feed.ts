@@ -1,5 +1,5 @@
 import { diagnosticCall, EngineError, type SemanticNode } from '../engine/surface.ts';
-import { hasTwinsWithoutTestId, matchedTierRank, relocateDescriptor } from '../cache/relocate.ts';
+import { relocateDescriptor } from '../cache/relocate.ts';
 import { withAbort } from '../internal/time.ts';
 import { TestError } from '../internal/errors.ts';
 import { takesText } from '../internal/roles.ts';
@@ -180,8 +180,7 @@ export class ObservationFeed {
     if (latest.kind === 'pixels') {
       throw new AgentError('LOCATOR_NOT_FOUND', 'semantic capture is unavailable; previous node ids are no longer valid, so use the current screenshot');
     }
-    let node = latest.nodes.get(id) ?? this.refound(id, latest);
-    if (node !== undefined && target instanceof ReplayTarget && !target.matches(node, latest.nodes)) node = undefined;
+    const node = target instanceof ReplayTarget ? target.locate(latest.nodes) : latest.nodes.get(id) ?? this.refound(id, latest);
     return { id, node, observation: latest };
   }
 
@@ -214,16 +213,11 @@ export class ObservationFeed {
   ): Promise<Resolved | undefined> {
     const base = describeTarget(stale);
     if (base === undefined) return undefined;
-    const wasUniqueGlobal =
-      relocateDescriptor(base, previous.nodes).kind === 'found' && matchedTierRank(base, previous.nodes) === 0;
+    const wasUniqueGlobal = relocateDescriptor(base, previous.nodes).kind === 'found';
     const rawWithin = placement?.within;
     const within = rawWithin !== undefined && !withinParts(rawWithin).some((part) => POSITIONAL_CONTAINER_KEY.test(part)) ? rawWithin : undefined;
-    const scopedBase: TraceTargetDescriptor = within === undefined ? base : { ...base, within };
-    const wasUniqueScoped =
-      within !== undefined &&
-      relocateDescriptor(scopedBase, previous.nodes).kind === 'found' &&
-      matchedTierRank(scopedBase, previous.nodes) === 0;
-    if (!wasUniqueGlobal && !wasUniqueScoped) return undefined;
+    const scoped: TraceTargetDescriptor = within === undefined ? base : { ...base, within };
+    if (!wasUniqueGlobal && relocateDescriptor(scoped, previous.nodes).kind !== 'found') return undefined;
     this.accounting.checkpoint();
     const observation = await instrumentPhase(
       this.runtime,
@@ -236,43 +230,19 @@ export class ObservationFeed {
     if (this.accounting.replayingTrace) {
       const scope = placement?.idScope;
       if (!this.traceEligible || observation.path !== previous.path || scope === 'ambiguous') return undefined;
-      const target = recordingTarget(scopedBase, scope, this.runtime.redact);
+      const target = recordingTarget(scoped, scope, this.runtime.redact);
       if (!target || (scope?.within !== undefined && !target.within)) return undefined;
       const match = relocateDescriptor(target, observation.nodes);
-      if (match.kind !== 'found' || matchedTierRank(target, observation.nodes) !== 0) return undefined;
-      const node = observation.nodes.get(match.id);
+      const node = match.kind === 'found' ? observation.nodes.get(match.id) : undefined;
       return node && { node, observation };
     }
-    if (base.testId !== undefined && wasUniqueGlobal) {
-      const globalRank = matchedTierRank(base, observation.nodes);
-      if (globalRank === 0) {
-        const strictGlobal = relocateDescriptor(base, observation.nodes);
-        if (strictGlobal.kind !== 'found') return undefined;
-        if (allowGlobalStrict) {
-          const node = observation.nodes.get(strictGlobal.id);
-          return node === undefined ? undefined : { node, observation };
-        }
-      }
-    }
-    const twinsWithoutTestId =
-      placement?.twinsWithoutTestId === true ||
-      hasTwinsWithoutTestId(stale, undefined, previous.nodes) ||
-      hasTwinsWithoutTestId(stale, undefined, observation.nodes);
-    const descriptor: TraceTargetDescriptor = {
-      ...scopedBase,
-      ...(twinsWithoutTestId ? { twinsWithoutTestId: true } : {}),
-    };
-    const relocated = relocateDescriptor(descriptor, observation.nodes);
-    if (relocated.kind === 'found') {
-      const node = observation.nodes.get(relocated.id);
-      return node === undefined ? undefined : { node, observation };
-    }
-    if (relocated.failure !== 'target-not-found' || base.testId !== undefined || within === undefined) return undefined;
-    if (!wasUniqueGlobal || !allowGlobalStrict) return undefined;
-    const globalStrict = relocateDescriptor(base, observation.nodes);
-    if (globalStrict.kind !== 'found' || matchedTierRank(base, observation.nodes) !== 0) return undefined;
-    const node = observation.nodes.get(globalStrict.id);
-    return node === undefined ? undefined : { node, observation };
+    const anywhere = wasUniqueGlobal ? relocateDescriptor(base, observation.nodes) : undefined;
+    if (base.testId !== undefined && anywhere?.kind === 'failed' && anywhere.failure === 'target-ambiguous') return undefined;
+    const inScope = relocateDescriptor(scoped, observation.nodes);
+    const missing = inScope.kind === 'failed' && inScope.failure === 'target-not-found';
+    const match = missing && allowGlobalStrict ? anywhere : inScope;
+    const node = match?.kind === 'found' ? observation.nodes.get(match.id) : undefined;
+    return node && { node, observation };
   }
 
   async look(mode: SettleMode, settledWhen?: (observation: AgentObservation) => boolean): Promise<AgentObservation> {

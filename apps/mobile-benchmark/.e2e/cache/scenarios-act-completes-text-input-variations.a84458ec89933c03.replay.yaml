@@ -21,7 +21,6 @@ steps:
     target:
       role: textbox
       testId: username-input
-      selector: id=username-input
     value: testuser
 
   - name: type
@@ -29,7 +28,6 @@ steps:
     target:
       role: textbox
       testId: pin-input
-      selector: id=pin-input
       inputPurpose: password
     value: "1234"
 
@@ -38,7 +36,6 @@ steps:
     target:
       role: textbox
       testId: notes-input
-      selector: id=notes-input
     value: These notes are at least ten characters.
 
   - name: tap
@@ -47,7 +44,6 @@ steps:
       role: other
       name: Submit
       testId: submit-button
-      selector: id=submit-button
 
 metadata:
   key: a84458ec89933c037edbf34e1dddbb1b7c19795bfc1d4799f10001d8cc830822
@@ -58,4 +54,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 195089de070d527c4d91e6136ccddb37fd39fb14d5dbb5fc7e1ad180678501c9
+# e2e-checksum: f45f4ba9cae67dbaba4a5d65a79b5ab3f598fbdfd0eca57670e7d0a09a60d980

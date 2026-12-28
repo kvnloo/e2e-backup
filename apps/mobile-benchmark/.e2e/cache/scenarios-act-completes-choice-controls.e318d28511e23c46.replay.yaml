@@ -22,7 +22,6 @@ steps:
       role: checkbox
       name: Cheese
       testId: topping-cheese
-      selector: id=topping-cheese
       within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first).
     checked: true
 
@@ -32,7 +31,6 @@ steps:
       role: checkbox
       name: Olives
       testId: topping-olives
-      selector: id=topping-olives
       within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first).
     checked: true
 
@@ -41,7 +39,6 @@ steps:
     target:
       role: switch
       testId: rush-delivery
-      selector: id=rush-delivery
       within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first).
     checked: true
 
@@ -51,7 +48,6 @@ steps:
       role: radio
       name: Medium
       testId: size-medium
-      selector: id=size-medium
       within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first).
 
   - name: tap
@@ -61,7 +57,6 @@ steps:
       name: Ring the doorbell twice
       testId: delivery-notes
       placeholder: Ring the doorbell twice
-      selector: id=delivery-notes
       within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first).
 
   - name: dismissKeyboard
@@ -73,7 +68,6 @@ steps:
       role: group
       name: Place order
       testId: place-order
-      selector: id=place-order
       within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first).
 
 metadata:
@@ -85,4 +79,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 9d35eab4cac268f7c35b200da8b2b36fee3a569e3765f2add096d32242dcf13e
+# e2e-checksum: c11f2647e8a2155650b0d0de9d4cb249580978f9467c103b8834dccb4553675b

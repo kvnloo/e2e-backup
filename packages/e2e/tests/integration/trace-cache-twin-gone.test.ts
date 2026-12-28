@@ -171,21 +171,21 @@ test('removes both drafts', async ({ agent, screen }) => {
     await app?.close();
   });
 
-  it('replays both presses with no executor call, as the step recorded them', async () => {
+  it('stops after the first press rather than press the survivor by a count that no longer holds', async () => {
     const first = options();
     expect((await runExisting(project, first.run)).exitCode).toBe(0);
     expect(first.calls[0]).toBe(1);
     const [entry] = await readEntries(project);
     expect(entry!.entry.payload.actions.map((action) => (action.name === 'tap' ? action.target : undefined))).toEqual([
       { role: 'button', name: 'Remove', position: { index: 0, of: 2 } },
-      { role: 'button', name: 'Remove', position: { index: 1, of: 2 }, countedOnEarlierLook: true },
+      { role: 'button', name: 'Remove', position: { index: 1, of: 2 } },
     ]);
     const second = options();
-    const replayed = await runExisting(project, second.run);
+    const replayed = await withAcceleratedClock(() => runExisting(project, second.run));
     expect(replayed.exitCode).toBe(0);
     const step = resultByTitle(replayed, 'removes both drafts').attempts.at(-1)!.steps.find((s) => s.api === 'agent.act')!;
-    expect(step.cache).toMatchObject({ mode: 'self-finalized', replayedActions: 2, totalActions: 2 });
-    expect(second.calls[0]).toBeUndefined();
+    expect(step.cache).toMatchObject({ mode: 'agent-concluded', reason: 'target-ambiguous', replayedActions: 1, totalActions: 2 });
+    expect(second.calls[0]).toBe(1);
   }, 240_000);
 });
 
@@ -334,58 +334,6 @@ test('scrolls and sets up', async ({ app, agent, screen }) => {
       const [entry] = await readEntries(project);
       const tap = entry!.entry.payload.actions.find((action) => action.name === 'tap');
       expect(tap?.name === 'tap' ? tap.target : undefined).toEqual({ role: 'button', name: 'Set up', within: 'Not started', position: { index: 0, of: 2 } });
-    } finally {
-      project.cleanup();
-    }
-  }, 240_000);
-
-  it('keeps the earlier-look mark when the text is already in view and the scroll takes no page', async () => {
-    const fake = createFakeEngine({
-      platform: 'ios',
-      actions: ['tap', 'swipe'],
-      scene: () => {
-        const status: ScriptedNode = { id: 'status', role: 'status', name: 'Setup', text: 'Not started' };
-        const press = (action: { kind: string }) => { if (action.kind === 'tap') status.text = 'Setup opened'; };
-        return [
-          status,
-          { id: 'first', role: 'button', name: 'Set up', rect: { x: 0, y: 20, width: 100, height: 40 }, on: press },
-          { id: 'second', role: 'button', name: 'Set up', rect: { x: 0, y: 80, width: 100, height: 40 }, on: press },
-        ];
-      },
-    });
-    const executor: StepExecutor = {
-      name: 'press-scroll-press',
-      version: 'test',
-      async runStep(context: StepExecutorContext) {
-        await context.observe();
-        await context.actions.tap({ id: 'first' });
-        await context.actions.scrollUntil('Set up', 'down');
-        await context.actions.tap({ id: 'second' });
-        return { status: 'passed' as const, summary: 'pressed Set up twice', verify: [{ role: 'status', name: 'Setup', check: 'exact', expected: 'Setup opened' }] };
-      },
-    };
-    const project = createProject({
-      'tests/scroll.e2e.ts': `import { test, expect } from 'e2e';
-test('sets up twice', async ({ app, agent, screen }) => {
-  await app.open();
-  await agent.act('press Set up, scroll to Set up, press the other one');
-  await expect(screen.getByRole('status', { name: 'Setup' })).toHaveText('Setup opened');
-});`,
-    });
-    try {
-      const run = await runExisting(project, {
-        appUrl: FAKE_APP_URL,
-        config: {
-          tests: 'tests/**/*.e2e.ts',
-          targets: [{ name: 'device', engine: fake.engine }],
-          agents: { default: { executor } },
-          cache: 'read-write' as const,
-        },
-      });
-      expect(run.exitCode, JSON.stringify(run.report.run.errors)).toBe(0);
-      const [entry] = await readEntries(project);
-      const last = entry!.entry.payload.actions.findLast((action) => action.name === 'tap');
-      expect(last?.name === 'tap' ? last.target : undefined).toMatchObject({ position: { index: 1, of: 2 }, countedOnEarlierLook: true });
     } finally {
       project.cleanup();
     }

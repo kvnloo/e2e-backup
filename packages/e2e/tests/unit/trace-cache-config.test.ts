@@ -240,8 +240,8 @@ describe('settleStagedTraces', () => {
     store.entries.set(KEY_A, stored);
     store.entries.set(KEY_B, stored);
     const context = contextWith(store);
-    context.staged.push({ kind: 'keep', keyHash: KEY_A, step: completed(1), recordedFor: STEP });
-    context.staged.push({ kind: 'keep', keyHash: KEY_B, step: completed(3), recordedFor: STEP });
+    context.staged.push({ kind: 'keep', keyHash: KEY_A, step: completed(1) });
+    context.staged.push({ kind: 'keep', keyHash: KEY_B, step: completed(3) });
     const writes = await settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
     expect(store.entries.get(KEY_A)).toBe(stored);
     expect(store.entries.has(KEY_B)).toBe(false);
@@ -257,7 +257,7 @@ describe('settleStagedTraces', () => {
       const before = await readFile(entryPath, 'utf8');
       await chmod(directory, 0o500);
       const context = contextWith(store);
-      context.staged.push({ kind: 'keep', keyHash: KEY_B, step: completed(3), recordedFor: STEP });
+      context.staged.push({ kind: 'keep', keyHash: KEY_B, step: completed(3) });
       const writes = await settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
       expect(await readFile(entryPath, 'utf8')).toBe(before);
       expect(writes.get(3)).toBe('unconfirmed');
@@ -291,60 +291,12 @@ describe('settleStagedTraces', () => {
     deleteStore.entries.set(KEY_B, stored);
     const deleteCtx = contextWith({ ...deleteStore, delete: async () => { throw new Error('store unavailable'); } });
     deleteCtx.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('confirmed'), step: completed(1) });
-    deleteCtx.staged.push({ kind: 'keep', keyHash: KEY_B, step: completed(3), recordedFor: STEP });
+    deleteCtx.staged.push({ kind: 'keep', keyHash: KEY_B, step: completed(3) });
     deleteCtx.staged.push({ kind: 'write', keyHash: 'c'.repeat(64), trace: trace('unconfirmed'), step: completed(4) });
     const deleteResults = await settleStagedTraces(deleteCtx, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
     expect(deleteStore.entries.get(KEY_B)).toBe(stored);
     expect([...deleteResults]).toEqual([[1, 'saved'], [3, 'unconfirmed'], [4, 'unconfirmed']]);
     expect(deleteStore.entries.has(KEY_A)).toBe(true);
-  });
-
-  it('completes kept provenance when occurrence fields or identityDigest differ, and skips writing when already complete', async () => {
-    const legacyStore = memoryStore();
-    const { paramsDigest: _params, callIndex: _index, agent: _agent, ...legacy } = STEP;
-    const legacyRecorded = { ...trace('replayed flow'), recordedFor: legacy };
-    legacyStore.entries.set(KEY_A, JSON.stringify(buildTraceEntry(legacyRecorded)));
-    const legacyCtx = contextWith(legacyStore);
-    legacyCtx.staged.push({ kind: 'keep', keyHash: KEY_A, step: completed(1), recordedFor: STEP });
-    await settleStagedTraces(legacyCtx, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
-    expect(readTraceEntry(JSON.parse(legacyStore.entries.get(KEY_A)!))?.payload).toEqual({ ...legacyRecorded, recordedFor: STEP });
-
-    const longStep = { ...STEP, testId: `${STEP.testId}${'x'.repeat(400)} as hunter2` };
-    const plainProv = recordedProvenance(longStep, (text) => text);
-    const { identityDigest: _missing, ...cutWithoutDigest } = plainProv;
-    const secrets = new SecretLedger();
-    secrets.register('password', 'hunter2');
-    const redactedProv = recordedProvenance(longStep, secrets.redact);
-
-    for (const [storedProv, nextProv] of [
-      [cutWithoutDigest, plainProv],
-      [plainProv, redactedProv],
-      [recordedProvenance({ ...STEP, testId: `${'x'.repeat(290)}hunter2` }, secrets.redact), recordedProvenance({ ...STEP, testId: `${'x'.repeat(290)}hunter2` }, (text) => text)],
-    ] as const) {
-      const store = memoryStore();
-      store.entries.set(KEY_A, JSON.stringify(buildTraceEntry({ ...trace('replayed flow'), recordedFor: storedProv })));
-      const ctx = contextWith(store);
-      ctx.staged.push({ kind: 'keep', keyHash: KEY_A, step: completed(1), recordedFor: nextProv });
-      await settleStagedTraces(ctx, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
-      expect(readTraceEntry(JSON.parse(store.entries.get(KEY_A)!))?.payload.recordedFor).toEqual(nextProv);
-    }
-
-    const cleanStore = memoryStore();
-    const stored = JSON.stringify(buildTraceEntry({ ...trace('replayed flow'), recordedFor: plainProv }));
-    cleanStore.entries.set(KEY_A, stored);
-    const written: string[] = [];
-    const cleanCtx = contextWith({
-      ...cleanStore,
-      write: async (keyHash, payload) => {
-        written.push(keyHash);
-        return cleanStore.write(keyHash, payload);
-      },
-    });
-    cleanCtx.staged.push({ kind: 'keep', keyHash: KEY_A, step: completed(1), recordedFor: plainProv });
-    const writes = await settleStagedTraces(cleanCtx, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true });
-    expect(written).toEqual([]);
-    expect(cleanStore.entries.get(KEY_A)).toBe(stored);
-    expect(writes.get(1)).toBe('kept');
   });
 
   it('writes what was confirmed and leaves every unconfirmed entry as stored when the failure implicates nothing', async () => {
@@ -356,7 +308,7 @@ describe('settleStagedTraces', () => {
     const context = contextWith(store);
     context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('confirmed'), step: completed(1) });
     context.staged.push({ kind: 'write', keyHash: KEY_B, trace: trace('re-recorded, unconfirmed'), step: completed(3) });
-    context.staged.push({ kind: 'keep', keyHash: KEY_C, step: completed(4), recordedFor: STEP });
+    context.staged.push({ kind: 'keep', keyHash: KEY_C, step: completed(4) });
     const writes = await settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: false });
     expect(store.entries.has(KEY_A)).toBe(true);
     expect(store.entries.get(KEY_B)).toBe(stored);
@@ -400,87 +352,50 @@ describe('settleStagedTraces', () => {
 });
 
 describe('recorded provenance', () => {
-  it('redacts testId, targetId, and agent before taking the identity digest, so it never depends on secret values', () => {
-    const long = `${STEP.testId}${'x'.repeat(400)}`;
-    const record = (field: 'testId' | 'targetId' | 'agent', value: string) => {
-      const secrets = new SecretLedger();
-      secrets.register('password', value);
-      return recordedProvenance(
-        { ...STEP, testId: long, [field]: field === 'testId' ? `${long} as ${value}` : `staging-${value}` },
-        secrets.redact,
-      );
-    };
-    for (const field of ['testId', 'targetId', 'agent'] as const) {
-      const first = record(field, 'hunter2');
-      const second = record(field, 'swordfish');
-      expect(first[field]).not.toContain('hunter2');
-      expect((first[field] ?? '').includes('<secret:password>')).toBe(field !== 'testId');
-      expect(first.identityDigest).toMatch(/^[a-f0-9]{64}$/u);
-      expect(first.identityDigest).toBe(second.identityDigest);
-    }
-  });
-
-  it('measures the redacted names, so a name a secret expands past the limit gets an identity digest', () => {
+  it('redacts testId, targetId, and agent', () => {
     const secrets = new SecretLedger();
     secrets.register('password', 'hunter2');
-    const variant = (title: string) => recordedProvenance({ ...STEP, testId: `${'x'.repeat(280)} hunter2 ${title}` }, secrets.redact);
-    const [first, second] = [variant('first'), variant('second')];
-    expect(first.testId).toBe(second.testId);
-    expect(first.testId).toContain('<secret:password>');
-    expect(first.testId).not.toContain('hunter2');
-    expect(first.identityDigest).toMatch(/^[a-f0-9]{64}$/u);
-    expect(second.identityDigest).toMatch(/^[a-f0-9]{64}$/u);
-    expect(first.identityDigest).not.toBe(second.identityDigest);
+    expect(recordedProvenance({ ...STEP, testId: 'a as hunter2', targetId: 'staging-hunter2', agent: 'hunter2' }, secrets.redact)).toEqual({
+      ...STEP,
+      testId: 'a as <secret:password>',
+      targetId: 'staging-<secret:password>',
+      agent: '<secret:password>',
+      callDigest: expect.any(String),
+    });
   });
 });
 
 describe('reading provenance and optional trace fields', () => {
-  const stored = (payload: Record<string, unknown>, action?: Record<string, unknown>) => {
+  const stored = (action?: Record<string, unknown>) => {
     const entry = JSON.parse(JSON.stringify(buildTraceEntry({ ...trace('recorded flow'), recordedFor: STEP })));
-    Object.assign(entry.payload, payload);
     if (action !== undefined) entry.payload.actions[0] = action;
     return entry;
   };
-  const scroll = { name: 'scroll', summary: 'scroll down', direction: 'down' };
   const tool = { name: 'tool', summary: 'call a tool' };
 
-  it('reads valid optional payload and action fields back', () => {
-    expect(readTraceEntry(stored({ truncated: true }))?.payload).toMatchObject({ truncated: true });
-    expect(readTraceEntry(stored({}, { ...scroll, times: 2 }))?.payload.actions[0]).toMatchObject({ times: 2 });
-    expect(readTraceEntry(stored({}, { ...tool, derived: 'whole-node' }))?.payload.actions[0]).toMatchObject({ derived: 'whole-node' });
+  it('reads a valid optional action field back', () => {
+    expect(readTraceEntry(stored({ ...tool, derived: 'whole-node' }))?.payload.actions[0]).toMatchObject({ derived: 'whole-node' });
   });
 
-  it('refuses entries with malformed provenance, payload, or optional action fields', () => {
+  it('refuses entries with malformed provenance or optional action fields', () => {
     const badProvenance: readonly (readonly [string, unknown])[] = [
       ['paramsDigest', 'not-a-digest'],
-      ['identityDigest', 'not-a-digest'],
-      ['identityDigest', 42],
       ['callIndex', -1],
       ['callIndex', 1.5],
       ['actor', 42],
     ];
     for (const [field, value] of badProvenance) {
-      const entry = stored({});
+      const entry = stored();
       entry.payload.recordedFor[field] = value;
       expect(readTraceEntry(entry), `recordedFor.${field}=${JSON.stringify(value)}`).toBeUndefined();
     }
 
-    const badPayload: readonly (readonly [string, unknown])[] = [
-      ['truncated', 'yes'],
-    ];
-    for (const [field, value] of badPayload) {
-      expect(readTraceEntry(stored({ [field]: value })), `${field}=${JSON.stringify(value)}`).toBeUndefined();
-    }
-
     const badActions = [
-      { ...scroll, times: 1 },
-      { ...scroll, times: 2.5 },
-      { ...scroll, times: '2' },
       { ...tool, derived: 'unknown' },
       { ...tool, derived: 7 },
     ];
     for (const action of badActions) {
-      expect(readTraceEntry(stored({}, action)), JSON.stringify(action)).toBeUndefined();
+      expect(readTraceEntry(stored(action)), JSON.stringify(action)).toBeUndefined();
     }
   });
 });

@@ -1,4 +1,3 @@
-import { MAIN_LIST_SHARE } from '../cache/relocate.ts';
 import { overlapShare, viewportShare, type Box } from '../internal/geometry.ts';
 import { ReplayTarget } from './replay.ts';
 import type { ExecutorTarget } from './executor.ts';
@@ -6,6 +5,8 @@ import { nodeGone, type ObservationFeed, type Resolved } from './observation-fee
 import type { RedactedNode, SemanticAgentObservation } from './observation.ts';
 
 const SAME_PLACE_OVERLAP = 0.5;
+
+const MAIN_LIST_SHARE = 0.5;
 
 export function resolveScrollTarget(feed: ObservationFeed, target: ExecutorTarget): Resolved | undefined {
   if (target instanceof ReplayTarget) return feed.resolve(target);

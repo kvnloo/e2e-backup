@@ -30,14 +30,19 @@ export interface TraceStep {
   readonly reportWriteFailure?: (detail: string) => void;
 }
 
+interface WrittenTrace {
+  readonly kind: 'write';
+  readonly trace: ActionTrace;
+  readonly prompt?: () => string;
+  readonly redact?: (text: string) => string;
+}
+
 export type StagedTrace = {
   readonly keyHash: string;
   readonly step: Readonly<TraceStep>;
-  readonly prompt?: () => string;
-  readonly redact?: (text: string) => string;
 } & (
-  | { readonly kind: 'write'; readonly trace: ActionTrace }
-  | { readonly kind: 'keep'; readonly recordedFor: TraceProvenance }
+  | WrittenTrace
+  | { readonly kind: 'keep' }
   | { readonly kind: 'decided'; readonly outcome: 'evicted' | 'no-change' | 'kept' }
 );
 
@@ -92,7 +97,8 @@ function flowOf(trace: ActionTrace): string {
   });
 }
 
-function writeRecording(store: CacheStore, entry: StagedTrace, trace: ActionTrace) {
+function writeRecording(store: CacheStore, entry: Extract<StagedTrace, { kind: 'write' }>) {
+  const { trace } = entry;
   if (containsSecret(trace, entry.redact ?? processSecrets.redact)) return undefined;
   return store instanceof FileCacheStore
     ? store.write(entry.keyHash, trace, entry.prompt?.())
@@ -105,17 +111,6 @@ function containsSecret(value: unknown, redact: (text: string) => string): boole
   return value !== null && typeof value === 'object' && Object.entries(value).some(
     ([key, field]) => redact(key) !== key || containsSecret(field, redact),
   );
-}
-
-async function completeProvenance(store: CacheStore, entry: Extract<StagedTrace, { kind: 'keep' }>): Promise<void> {
-  const { keyHash, recordedFor } = entry;
-  const existing = await store.read(keyHash);
-  if (existing.status !== 'hit') return;
-  const stored = existing.entry.payload.recordedFor;
-  const complete = stored && 'callDigest' in stored
-    ? stored.callDigest === callDigest(recordedFor)
-    : stored?.callIndex !== undefined && stored.identityDigest === recordedFor.identityDigest;
-  if (!complete) await writeRecording(store, entry, { ...existing.entry.payload, recordedFor });
 }
 
 export interface AttemptSettlement {
@@ -170,14 +165,13 @@ export async function settleStagedTraces(
       }
       if (entry.kind === 'keep') {
         tell('kept');
-        await completeProvenance(context.store, entry);
         continue;
       }
       if (await holdsSameFlow(context.store, entry.keyHash, entry.trace)) {
         tell('kept');
         continue;
       }
-      const written = await writeRecording(context.store, entry, entry.trace);
+      const written = await writeRecording(context.store, entry);
       tell(written === undefined ? 'not-written' : 'saved');
     } catch (cause) {
       entry.step.reportWriteFailure?.(errorMessage(cause));

@@ -1,7 +1,6 @@
 import type { StepPrompt } from '../run/step-hold.ts';
 import type { PausedStep, RunEventOf } from '../run/events.ts';
 import type { StepRecord } from '@e2e-dev/core/lib/run/steps';
-import { missesEveryRun } from '@e2e-dev/core/lib/cache/decide';
 import { modelLabel } from '@e2e-dev/core/lib/config/agent';
 import { sanitizeText, truncateUtf8 } from '@e2e-dev/core/lib/internal/errors';
 import { collapseText } from '@e2e-dev/core/lib/internal/text';
@@ -47,11 +46,6 @@ export interface StepLineOptions {
 const F_RUNNING = '◌';
 const DEPTH_INDENT = '  ';
 
-function missNotice(pc: Colors, outcome: StepOutcome): string {
-  const { cache } = outcome;
-  return missesEveryRun(cache) ? `${pc.dim(' · ')}${pc.yellow(`not replayed: ${cache.reason}`)}` : '';
-}
-
 function stepGlyph(pc: Colors, outcome: StepOutcome | undefined): string {
   if (outcome === undefined) return pc.dim(F_RUNNING);
   return outcome.status === 'passed' ? pc.green(F_CHECK) : pc.red(F_CROSS);
@@ -64,18 +58,13 @@ export function stepLine(pc: Colors, step: Pick<ListedStep, 'api' | 'label' | 'k
   const call = titled ? '' : `${pc.dim(withActor(step.actor, step.api))} `;
   const head = `${DEPTH_INDENT.repeat(options.depth ?? 0)}${glyph} ${options.context ?? ''}${call}`;
   const chrome = titled ? LABEL_CHROME - 2 : LABEL_CHROME;
-  const roomBeside = (tail: string): number | undefined =>
-    options.maxWidth === undefined ? undefined : options.maxWidth - visibleWidth(head) - visibleWidth(tail) - chrome;
   let tail = '';
   if (outcome !== undefined) {
     const calls = outcome.modelCalls > 0 ? ` · ${outcome.modelCalls} model call${outcome.modelCalls === 1 ? '' : 's'}` : '';
-    const notice = missNotice(pc, outcome);
     const status = outcome.status === 'passed' ? '' : pc.dim(` ${outcome.status}`);
-    const tailOf = (shownCalls: string): string => `${pc.dim(`${formatTime(outcome.durationMs)}${shownCalls}`)}${notice}${status}`;
-    tail = tailOf(calls);
-    if (notice !== '' && (roomBeside(tail) ?? MIN_STEP_LABEL_COLUMNS) < MIN_STEP_LABEL_COLUMNS) tail = tailOf('');
+    tail = `${pc.dim(`${formatTime(outcome.durationMs)}${calls}`)}${status}`;
   }
-  const room = roomBeside(tail);
+  const room = options.maxWidth === undefined ? undefined : options.maxWidth - visibleWidth(head) - visibleWidth(tail) - chrome;
   return `${head}${titled ? fitLabel(step.label, room) : quotedLabel(step.label, room)}${tail === '' ? '' : ` ${tail}`}`;
 }
 

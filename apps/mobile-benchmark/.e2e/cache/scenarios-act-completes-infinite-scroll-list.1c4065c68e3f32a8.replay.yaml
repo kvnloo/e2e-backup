@@ -27,7 +27,6 @@ steps:
       role: other
       name: Item 137
       testId: item-137
-      selector: id=item-137
 
 metadata:
   key: 1c4065c68e3f32a8ea7c3070c1ee8538ed57beae86cad5a06d5d49eb6e7921f1
@@ -38,4 +37,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 26f41bd44bd83e914744d8948ca4638e9b5fc7c2ea6aace1530dd3ec457611e3
+# e2e-checksum: db3fd892d6ac9b5658ceaefb2f612b71e0d8f31e85f4e4bc81f63a3ed0a342b5

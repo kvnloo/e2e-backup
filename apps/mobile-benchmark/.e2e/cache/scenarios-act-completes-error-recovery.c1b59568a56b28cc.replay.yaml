@@ -22,7 +22,6 @@ steps:
       role: group
       name: Retry
       testId: retry-button
-      selector: id=retry-button
       within: "Network error: could not load drafts"
 
   - name: tap
@@ -31,7 +30,6 @@ steps:
       role: group
       name: Delete draft
       testId: delete-draft
-      selector: id=delete-draft
       within: Drafts
 
   - name: tap
@@ -40,7 +38,6 @@ steps:
       role: group
       name: Delete
       testId: confirm-delete
-      selector: id=confirm-delete
       within: Delete this draft?
 
 metadata:
@@ -52,4 +49,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 60c48038694f7ea739ced05bd21d9577a2ba49b6738d222d4bfccb7bb7eb8041
+# e2e-checksum: e3bdc028f18cee08fe4ff0fb94d06bb11048cf3799100b7a1ecf7e24384744e4

@@ -36,11 +36,11 @@ export function currentStep(test: RunningTest): CurrentStep | undefined {
   return last;
 }
 
-export type StepOutcome = Pick<Extract<StepProgress, { phase: 'end' }>, 'status' | 'durationMs' | 'modelCalls' | 'cache'>;
+export type StepOutcome = Pick<Extract<StepProgress, { phase: 'end' }>, 'status' | 'durationMs' | 'modelCalls'>;
 
 export function stepOutcome(progress: Extract<StepProgress, { phase: 'end' }>): StepOutcome {
-  const { status, durationMs, modelCalls, cache } = progress;
-  return { status, durationMs, modelCalls, ...(cache === undefined ? {} : { cache }) };
+  const { status, durationMs, modelCalls } = progress;
+  return { status, durationMs, modelCalls };
 }
 
 export interface ListedStep extends StepCall {

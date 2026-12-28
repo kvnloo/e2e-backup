@@ -23,7 +23,6 @@ steps:
       name: Search…
       testId: search-input
       placeholder: Search…
-      selector: id=search-input
       within: Search for and select "Benchmark Target"
     value: Benchmark Target
 
@@ -33,7 +32,6 @@ steps:
       role: group
       name: Benchmark Target
       testId: result-Benchmark Target
-      selector: id="result-Benchmark Target"
 
 metadata:
   key: edb3fc5ad289d545153622f3392b06ad714191532af98cb7cb95b42651c78d18
@@ -44,4 +42,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 5aeaff3551b51fd7b45672ef1d5c47464ee12d5745a7f9262ed75af81c4b1250
+# e2e-checksum: 69bf15f2bfd4fed8f93b96fd0a80db8afa640aaa466753d268332f442f7d05e0

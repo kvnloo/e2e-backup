@@ -127,7 +127,7 @@ export const FLOWS: readonly Flow[] = [
   },
   {
     title: 'archives a record',
-    open: (variant) => (variant === 'replay' ? '/records/9f8e7d6c5b4a' : '/records/1a2b3c4d5e6f'),
+    open: () => '/records/1a2b3c4d5e6f',
     body: `  await agent.act('archive this record');
   await expect(screen.getByRole('status', { name: 'Record state' })).toHaveText('archived');`,
     script: { 'archive this record': archive },

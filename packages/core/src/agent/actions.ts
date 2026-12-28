@@ -41,14 +41,12 @@ export type RecordableAction =
       readonly name: 'scroll';
       readonly direction: ScrollDirection;
       readonly node?: RedactedNode;
-      readonly spans?: number;
     } & Placement)
   | ({
       readonly name: 'scrollUntil';
       readonly text: string;
       readonly direction: ScrollDirection;
       readonly node?: RedactedNode;
-      readonly spans?: number;
       readonly screens: number;
     } & Placement)
   | { readonly name: 'navigate'; readonly url: string }
@@ -66,8 +64,6 @@ export interface Placement {
   readonly idScope?: Pick<TraceTargetDescriptor, 'within' | 'withinTestId'> | 'ambiguous';
   readonly within?: string;
   readonly position?: TracePosition;
-  readonly twinsWithoutTestId?: true;
-  readonly countedOnEarlierLook?: true;
 }
 
 export interface PlacedPoint extends Placement {
@@ -285,11 +281,12 @@ export function recordingTarget(
   redact: (text: string) => string,
 ): TraceTargetDescriptor | undefined {
   if (scope === undefined || scope === 'ambiguous' || !target || target.testId?.includes('<secret:')) return target;
-  const { role, testId, placeholder, inputPurpose, within } = target;
-  const actionLabel = target.name ?? target.text;
+  const { role, name, text, testId, placeholder, inputPurpose, within } = target;
+  const actionLabel = name ?? text;
   return {
     ...(actionLabel === undefined ? {} : { actionLabel }),
     ...(role === undefined ? {} : { role }),
+    ...(name === undefined || text === undefined ? {} : { text }),
     ...(testId === undefined ? {} : { testId }),
     ...(placeholder === undefined ? {} : { placeholder }),
     ...(inputPurpose === undefined ? {} : { inputPurpose }),
@@ -309,8 +306,6 @@ function describePlaced(placement: ActionEnd | undefined, redact: (text: string)
     ...described,
     ...(placement.within === undefined ? {} : { within: redact(placement.within) }),
     ...(placement.position === undefined ? {} : { position: placement.position }),
-    ...(placement.twinsWithoutTestId === undefined ? {} : { twinsWithoutTestId: placement.twinsWithoutTestId }),
-    ...(placement.countedOnEarlierLook === undefined ? {} : { countedOnEarlierLook: placement.countedOnEarlierLook }),
   };
 }
 
@@ -325,7 +320,6 @@ export function describeTarget(node: RedactedNode): TraceTargetDescriptor | unde
   const text = field(node.text);
   const testId = field(node.testId);
   const placeholder = field(node.attributes?.['placeholder']);
-  const selector = node.selector === undefined ? undefined : bound(node.selector, MAX_TRACE_DESCRIPTOR_CHARS);
   const inputPurpose =
     node.inputPurpose === undefined || node.inputPurpose === 'none' ? undefined : node.inputPurpose;
   const descriptor: TraceTargetDescriptor = {
@@ -334,7 +328,6 @@ export function describeTarget(node: RedactedNode): TraceTargetDescriptor | unde
     ...(text === undefined || text === name ? {} : { text }),
     ...(testId === undefined ? {} : { testId }),
     ...(placeholder === undefined ? {} : { placeholder }),
-    ...(selector === undefined ? {} : { selector }),
     ...(inputPurpose === undefined ? {} : { inputPurpose }),
   };
   return Object.keys(descriptor).length === 0 ? undefined : descriptor;

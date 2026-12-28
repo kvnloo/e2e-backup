@@ -2,7 +2,6 @@ import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { TraceEntry } from '@e2e-dev/core/lib/cache/trace';
 import { main } from '../../src/cli/index.ts';
 import type { E2EConfig } from '../../src/index.ts';
 import { loopCalls, nodeIdFor } from '../helpers/fake-loop-model.ts';
@@ -43,7 +42,6 @@ describe('trace cache: every flow records on the first run and replays without a
   let project: FixtureProject;
   let recorded: RunOutcome;
   let recordedModelCalls = 0;
-  let recordedArchive: TraceEntry | undefined;
   let recordedCounter: { bytes: string; mtimeMs: number } | undefined;
   let replayed: RunOutcome;
 
@@ -52,7 +50,6 @@ describe('trace cache: every flow records on the first run and replays without a
     project = createProject({ [FLOWS_FILE]: flowsSuite(FLOWS, 'record') });
     recorded = await runExisting(project, { appUrl: app.url, config: cacheConfig(flowsModel()) });
     recordedModelCalls = loopCalls.length;
-    [recordedArchive] = await entriesFor(project, 'archives a record');
     recordedCounter = await counterEntryFile(project);
     writeFileSync(path.join(project.dir, FLOWS_FILE), flowsSuite(FLOWS, 'replay'), 'utf8');
     app.setVariant('b');
@@ -100,7 +97,7 @@ describe('trace cache: every flow records on the first run and replays without a
     expect(await counterEntryFile(project)).toEqual(recordedCounter);
   });
 
-  it('keeps a unique() value as a slot in the typed text, the percent-encoded path, and the checks', async () => {
+  it('keeps a unique() value as a slot in the typed text, the paths, and the checks', async () => {
     const [entry] = await entriesFor(project, 'creates a company');
     const { payload } = entry!;
     expect(payload.actions.map((action) => action.name)).toEqual(['type', 'tap']);
@@ -108,10 +105,10 @@ describe('trace cache: every flow records on the first run and replays without a
     expect(payload.startPath).toBe('/companies/new');
     expect(payload.endPath).toBe('/companies/{{param:/name|uri}}');
     expect(payload.verify).toEqual([{ role: 'heading', name: '{{param:/name}}', check: 'visible' }]);
-    expect(JSON.stringify(entry)).not.toMatch(/E2E \d+ Company/u);
+    expect(JSON.stringify(entry)).not.toMatch(/E2E(?: |%20|\+)\d/u);
   });
 
-  it('spells a unique() value in a query string the way the form submission did', async () => {
+  it('keeps a unique() value as a slot in a query string and inside a longer heading', async () => {
     const [entry] = await entriesFor(project, 'searches');
     const { payload } = entry!;
     expect(payload.endPath).toBe('/search?q={{param:/q|form}}');
@@ -119,14 +116,7 @@ describe('trace cache: every flow records on the first run and replays without a
       { role: 'heading', name: 'Results for {{param:/q}}', check: 'visible' },
       { role: 'status', name: 'Search state', check: 'exact', expected: 'done' },
     ]);
-    expect(JSON.stringify(entry)).not.toMatch(/E2E[ +]\d+[ +]widget/u);
-  });
-
-  it('records the start path with the minted id the recording run opened; a replay under another id leaves the entry as recorded', async () => {
-    expect(recordedArchive!.payload.startPath).toBe('/records/1a2b3c4d5e6f');
-    expect(recordedArchive!.payload.verify).toContainEqual({ role: 'status', name: 'Record state', check: 'exact', expected: 'archived' });
-    const [afterReplay] = await entriesFor(project, 'archives a record');
-    expect(afterReplay!.payload).toEqual(recordedArchive!.payload);
+    expect(JSON.stringify(entry)).not.toMatch(/E2E(?: |%20|\+)\d/u);
   });
 
   it('records a placeholder-named field, unnamed twins by their place in their group, and same-named buttons by position', async () => {
@@ -158,14 +148,14 @@ describe('trace cache: fresh inputs on a reminder form', () => {
   const save: Flow = {
     title: 'save a reminder',
     open: () => '/reminders',
-    body: `  const name = 'Daily';
-  await agent.act('Save a reminder named {name} that repeats Daily', {
-    params: { reminders: [{ name: unique(name) }] },
+    body: `  const name = 'Alpha';
+  await agent.act('Save a reminder named {name} that repeats {frequency}', {
+    params: { reminders: [{ name: unique(name) }], frequency: 'Daily' },
   });
   await expect(screen.getByRole('status')).toHaveAttribute('data-name', name);
   await expect(screen.getByRole('status')).toHaveAttribute('data-frequency', 'Daily');`,
     script: {
-      'Save a reminder named {name} that repeats Daily': {
+      'Save a reminder named {name} that repeats {frequency}': {
         act: ({ prompt }) => [
           { toolName: 'type_param', input: { target: nodeIdFor(prompt, /textbox "Name"/u), param: '/reminders/0/name' } },
           { toolName: 'select', input: { target: nodeIdFor(prompt, /combobox "Frequency"/u), value: 'Daily' } },
@@ -195,7 +185,7 @@ describe('trace cache: fresh inputs on a reminder form', () => {
 
   it('keeps a named receipt live when the name also identifies a fixed option', async () => {
     const app = await startFixtureApp();
-    const receipt = { ...save, open: () => '/reminders?receipt' };
+    const receipt = { ...save, open: () => '/reminders?receipt', body: save.body.replace("'Alpha'", "'Daily'") };
     const suite = flowsSuite([receipt], 'record');
     const project = createProject({ [FLOWS_FILE]: suite });
     const config = cacheConfig(flowsModel([receipt]));
@@ -228,7 +218,7 @@ describe('trace cache: fresh inputs on a reminder form', () => {
       const { entry } = entries[0]!;
       expect(entry.payload.actions[0]).toMatchObject({ target: { within: 'Reminder' }, value: { param: '/reminders/0/name' } });
       expect(entry.payload.actions[1]).toMatchObject({ value: 'Daily' });
-      writeFileSync(path.join(project.dir, FLOWS_FILE), suite.replace("name = 'Daily'", "name = 'Weekly'").replace("unique('r1')", "unique('r2')"));
+      writeFileSync(path.join(project.dir, FLOWS_FILE), suite.replace("name = 'Alpha'", "name = 'Beta'").replace("unique('r1')", "unique('r2')"));
       const second = await run();
       expectPassed(second);
       expectReplayed(onlyActStep(second, save.title), 3);
@@ -375,14 +365,7 @@ describe('trace cache: --strict-cache fails a step whose key changed under its r
     const entries = await readEntries(project);
     expect(entries).toHaveLength(1);
     const { keyHash, entry } = entries[0]!;
-    const recordedFor = entry.payload.recordedFor!;
-    expect(recordedFor).toMatchObject({ callDigest: expect.stringMatching(/^[a-f0-9]{64}$/u), callIndex: 0 });
-    const { testId, targetId } = recordedFor;
-    await replaceRecording(entries[0]!, { ...entry.payload, recordedFor: { testId, targetId, callDigest: null } });
-    const replayed = await runExisting(project, { config: counterConfig() });
-    expectPassed(replayed);
-    expectReplayed(onlyActStep(replayed, 'increments the counter'), 2);
-    expect((await readEntries(project))[0]!.entry.payload.recordedFor).toEqual(recordedFor);
+    expect(entry.payload.recordedFor).toMatchObject({ callDigest: expect.stringMatching(/^[a-f0-9]{64}$/u), callIndex: 0 });
     oldKey = keyHash;
   }, 120_000);
 

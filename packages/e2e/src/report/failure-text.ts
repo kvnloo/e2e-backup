@@ -221,7 +221,7 @@ const CACHE_REASON_TEXT: Readonly<Record<NonNullable<StepCacheInfo['reason']>, s
   retry: 'a retry never replays',
   'no-entry': 'nothing recorded for this step yet',
   'invalid-entry': 'the entry could not be read',
-  truncated: 'the recording is incomplete',
+  truncated: 'the screen gave no complete accessibility tree',
   'wrong-context': 'the recording started on another screen',
   gap: 'the recording reached an action it cannot replay',
   'target-not-found': 'a recorded target is not on the screen',

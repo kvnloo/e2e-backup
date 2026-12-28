@@ -6,6 +6,7 @@ import { createFakeEngine, FAKE_APP_URL } from '../helpers/fake-engine.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { createProject, resultByTitle, runExisting } from '../helpers/run-project.ts';
 import type { ScriptedNode } from '../helpers/scripted-scene.ts';
+import { readEntries } from '../helpers/trace-cache.ts';
 
 const SUITE = `import { test, expect } from 'e2e';
 test('reaches and taps the row', async ({ app, agent, screen }) => {
@@ -78,6 +79,71 @@ describe('the look after scrolling to text', () => {
       expect(afterScroll).toBe(2);
       expect(beforeTap).toEqual(pages > 0 ? [4, 4] : []);
       expect(continuations).toEqual(pages > 0 ? [false, false, true] : []);
+    } finally {
+      project.cleanup();
+    }
+  });
+
+  it.each([
+    ['on its own', false],
+    ['in a group known only by the text scrolled into it', true],
+  ])('replays a scroll inside an unnamed list %s whose id changes on every capture, as a device reports it', async (_where, grouped) => {
+    let captures = 0;
+    let listSwipes = 0;
+    let executorCalls = 0;
+    const result: ScriptedNode = { id: 'result', role: 'status', name: 'Result', text: 'waiting' };
+    const list: ScriptedNode = { id: 'list-0', role: 'scroll-view', rect: { x: 0, y: 0, width: 100, height: 200 } };
+    const showPage = (page: number) => {
+      const rect = { x: 0, y: 20, width: 100, height: 40 };
+      list.children = page < 3
+        ? [{ id: 'text', role: 'listitem', text: `Section ${String(page)}`, rect }]
+        : [{ id: 'row', role: 'button', name: 'Final row', rect, on: (action) => { if (action.kind === 'tap') result.text = 'tapped'; } }];
+    };
+    const fake = createFakeEngine({
+      platform: 'ios',
+      actions: ['tap', 'swipe'],
+      observe: () => {
+        captures += 1;
+        list.id = `list-${String(captures)}`;
+      },
+      perform: (ref, action) => {
+        if (action.kind !== 'swipe' || !ref.id.startsWith('list-')) return;
+        listSwipes += 1;
+        showPage(listSwipes);
+      },
+      scene: () => {
+        listSwipes = 0;
+        result.text = 'waiting';
+        showPage(0);
+        return grouped ? [result, { id: 'panel', role: 'group', children: [list] }] : [result, list];
+      },
+    });
+    const executor: StepExecutor = {
+      name: 'scroll-list',
+      async runStep(context) {
+        executorCalls += 1;
+        const opening = await context.observe();
+        await context.actions.scrollUntil('Final row', 'down', { id: nodeIdFor(opening.text, /scroll-view/u) });
+        const screen = await context.observe();
+        await context.actions.tap({ id: nodeIdFor(screen.text, /button "Final row"/u) });
+        return { status: 'passed', summary: 'tapped the final row', verify: [{ role: 'status', name: 'Result', check: 'exact', expected: 'tapped' }] };
+      },
+    };
+    const project = createProject({ 'tests/scroll.e2e.ts': SUITE });
+    const options = {
+      appUrl: FAKE_APP_URL,
+      config: { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'device', engine: fake.engine }], agents: { default: { executor } }, cache: 'read-write' as const },
+    };
+    try {
+      const recorded = await runExisting(project, options);
+      expect(recorded.exitCode, JSON.stringify(recorded.report.run.errors)).toBe(0);
+      const [entry] = await readEntries(project);
+      expect(entry!.entry.payload.actions[0]).toMatchObject({ name: 'scrollUntil', target: { role: 'scroll-view', position: { index: 0, of: 1 }, ...(grouped ? { within: 'Section 0' } : {}) } });
+      const replayed = await runExisting(project, options);
+      const replay = resultByTitle(replayed, 'reaches and taps the row').attempts[0]!.steps.find((step) => step.api === 'agent.act');
+      expect(replay?.cache).toMatchObject({ mode: 'self-finalized', replayedActions: 2 });
+      expect(executorCalls).toBe(1);
+      expect(listSwipes).toBe(3);
     } finally {
       project.cleanup();
     }

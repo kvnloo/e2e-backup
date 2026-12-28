@@ -22,7 +22,6 @@ steps:
       role: group
       name: Enable microphone
       testId: request-permission
-      selector: id=request-permission
       within: Voice notes
 
   - name: tap
@@ -31,7 +30,6 @@ steps:
       role: button
       name: While using the app
       testId: com.android.permissioncontroller:id/permission_allow_foreground_only_button
-      selector: id=com.android.permissioncontroller:id/permission_allow_foreground_only_button
 
 metadata:
   key: 62a58b949f71832cb2af78ea78b5d6420838b2b9d7b3e486f07bbcb0b3262cfd
@@ -42,4 +40,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: f5da82a0c9dd9978705d5acbc17fb4a205f82fd91761a5e407fd8b1c530eaef6
+# e2e-checksum: e234dd3d55547323bcfc54895e1d0622bc65ebdc17958846e27cfb019220b323

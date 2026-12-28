@@ -22,7 +22,6 @@ steps:
       role: other
       name: Buy with Apple Pay
       testId: apple-pay-button
-      selector: id=apple-pay-button
 
   - name: tap
     summary: tap button "Pay with Passcode"
@@ -30,7 +29,6 @@ steps:
       role: button
       name: Pay with Passcode
       testId: footer
-      selector: id=footer
 
 metadata:
   key: 1b98a4d892b24cb772e882c059beb69daa9fc279d00886e179c3aff2d5b5dffd
@@ -41,4 +39,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 1b76fa49a3af5fec53c094f400cd76911701dea99ab9746149e40e42672c3b92
+# e2e-checksum: f01f4b359f89b87a1612df4f32f1f4f808399600cd422c47d4093df415d899dd

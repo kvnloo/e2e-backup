@@ -18,7 +18,6 @@ steps:
       role: other
       name: Buy with Apple Pay
       testId: apple-pay-button
-      selector: id=apple-pay-button
 
   - name: tap
     summary: tap button "Billing Address, Add Billing Address" in "Circle"
@@ -26,7 +25,6 @@ steps:
       role: button
       name: Billing Address, Add Billing Address
       testId: billing-address
-      selector: id=billing-address
       within: Circle
 
   - name: tool
@@ -42,4 +40,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: edf85f443f5b67ea42eae9258d5b4ae72b29c4685fa303df79879eb2650e23d7
+# e2e-checksum: 19366e0b42b18f62dda15d0109600e6ab2d992b0da40e8648a77be2d3a587677

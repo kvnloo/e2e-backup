@@ -435,7 +435,7 @@ Cache entries replay actions without a model and aren't signed.
 | Tool inputs | Before calling `execute`, e2e checks the stored input against the tool's `inputSchema` and passes that input unchanged. Anyone who edits a cache entry can choose any input the schema accepts, and on hand-off the tool's output reaches the agent. Review changes to committed cache entries like test code. |
 | Secret fills | Store a name and authorize the fill again on replay. |
 | Agent | An entry recorded by one agent never replays for another. |
-| Start screen | An entry that doesn't start with a navigation replays only on the route where it was recorded: the same path and query, with generated ids ignored. A route on the app's own origin matches on any deployment that shares the target's `appIdentity`. A route on another origin keeps that origin. See [Caching](/cache). |
+| Start screen | An entry that doesn't start with a navigation replays only on the exact path, query, and fragment where it was recorded. A path on the app's own origin matches on any deployment that shares the target's `appIdentity`. A page on another origin keeps that origin. See [Caching](/cache). |
 | CI | A cache mode you didn't set becomes `read-only`, unless you configure a `cache.store`. |
 | Git | `e2e init` ignores `.e2e/cache/`. If you [commit recordings](/cache#commit-the-replay-cache), review their instructions, actions, checks, and typed values. |
 | `cache.store` | Receives every recorded entry and supplies every replayed one. What comes back is validated again. |

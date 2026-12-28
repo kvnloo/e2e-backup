@@ -22,7 +22,6 @@ steps:
       role: button
       name: Actions, tab, 3 of 3
       testId: tab-actions
-      selector: id=tab-actions
 
   - name: tap
     summary: tap other "Complete action"
@@ -30,7 +29,6 @@ steps:
       role: other
       name: Complete action
       testId: complete-action-button
-      selector: id=complete-action-button
 
 metadata:
   key: 7af9744ab690391b68c8f43f7a35f77666139a0243e78256460d22e0ef7ae009
@@ -41,4 +39,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: f69cc427d1c60c3e126c3f9cd08875ce9cb2e9dcd791baf758fc77026d6feb62
+# e2e-checksum: af79c0fa4153fe955521f2097b1cdad32cdeee7f0a1c97fe9a8131f358cae94d

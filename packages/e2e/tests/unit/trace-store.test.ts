@@ -3,8 +3,13 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parse } from 'yaml';
+import { createAgentCacheContext, settleStagedTraces } from '@e2e-dev/core/lib/cache/context';
+import { recordedProvenance } from '@e2e-dev/core/lib/cache/recorder';
+import { StoredRecordings } from '@e2e-dev/core/lib/cache/rekeyed';
 import { FileCacheStore, MAX_CACHE_WIRE_BYTES, readRecording } from '@e2e-dev/core/lib/cache/store';
 import { buildTraceEntry, type ActionTrace } from '@e2e-dev/core/lib/cache/trace';
+import { canonicalDigest } from '@e2e-dev/core/lib/internal/ids';
 
 const KEY = 'a'.repeat(64);
 const FILE = `billing-upgrades-the-plan.${'a'.repeat(16)}.replay.yaml`;
@@ -71,24 +76,6 @@ steps:
     expect(read.status === 'hit' && read.edited).toBeUndefined();
   });
 
-  it('writes review-only headers for assertion and gap recordings', async () => {
-    const { directory, store } = await makeStore();
-    await store.write(KEY, {
-      ...payload, recordedFor: { testId: 'tests/total.ts', targetId: 'web', callDigest: null },
-      actions: [], assertionDigest: 'c'.repeat(64),
-    });
-    const gapKey = 'b'.repeat(64);
-    await store.write(gapKey, {
-      ...payload, recordedFor: { testId: 'tests/chart.ts', targetId: 'web', callDigest: null },
-      actions: [{ name: 'tool', derived: 'pixels', summary: 'read a chart' }], verify: [],
-    });
-    const files = (await readdir(directory)).toSorted();
-    expect(files).toEqual([`chart.${'b'.repeat(16)}.replay.yaml`, `total.${'a'.repeat(16)}.replay.yaml`]);
-    for (const file of files) {
-      expect(await readFile(path.join(directory, file), 'utf8')).toMatch(/^# Review only\. Delete this file to record again\.\n/u);
-    }
-  });
-
   it('finds a recording whose title has letters outside a-z', async () => {
     const { directory, store } = await makeStore();
     const title = encodeURIComponent('Zażółć gęślą jaźń: Straße, Køb æbler');
@@ -128,6 +115,28 @@ steps:
     expect((await store.read(KEY)).status).toBe('miss');
     await store.write(KEY, payload);
     expect((await readdir(directory)).toSorted()).toEqual([FILE, `${KEY}.json`].toSorted());
+  });
+
+  it('replaces an untouched truncated recording from an earlier version', async () => {
+    const { directory, store } = await makeStore();
+    await store.write(KEY, payload);
+    const file = path.join(directory, FILE);
+    const body = (await readFile(file, 'utf8')).replace(/^verify:\n(?: .*\n)+/mu, 'truncated: true\n\nverify: []\n');
+    await writeFile(file, body.replace(/checksum: .*/u, `checksum: ${canonicalDigest(parse(body))}`), 'utf8');
+
+    expect(await store.read(KEY)).toMatchObject({ status: 'invalid' });
+    expect(await store.write(KEY, payload)).toBeDefined();
+    expect((await store.read(KEY)).status).toBe('hit');
+  });
+
+  it('tells apart steps whose long test names share a start when it looks for a moved recording', async () => {
+    const { store } = await makeStore();
+    const long = `tests/a.e2e.ts::${encodeURIComponent('注文を確認する'.repeat(20))}`;
+    const step = (testId: string) => recordedProvenance({ testId, targetId: 'web', instructionDigest: 'd'.repeat(64), paramsDigest: 'e'.repeat(64), callIndex: 0, agent: 'default' }, (text) => text);
+    await store.write(KEY, { ...payload, recordedFor: step(`${long}%201`) });
+    const recordings = new StoredRecordings(store);
+    expect(await recordings.underAnotherKey('b'.repeat(64), step(`${long}%201`))).toMatchObject({ keyHash: KEY });
+    expect(await recordings.underAnotherKey('b'.repeat(64), step(`${long}%202`))).toBeUndefined();
   });
 
   it('replays a hand-edited recording but never overwrites or evicts it', async () => {

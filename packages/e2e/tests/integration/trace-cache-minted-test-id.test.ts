@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { withAcceleratedClock } from '../helpers/accelerated-clock.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { createProject, resultByTitle, runExisting, type FixtureProject } from '../helpers/run-project.ts';
@@ -42,7 +43,7 @@ function firstTapTarget(payload: ActionTrace): TraceTargetDescriptor | undefined
   return first?.name === 'tap' ? first.target : undefined;
 }
 
-describe('trace cache: a node only a test id minted per node identifies', () => {
+describe('trace cache: a node whose test id is minted per load', () => {
   let app: FixtureApp;
   let project: FixtureProject;
   const records: { calls: number }[] = [];
@@ -71,21 +72,17 @@ describe('trace cache: a node only a test id minted per node identifies', () => 
     await app?.close();
   });
 
-  it('records the effect without the minted id, and replays the next run, the click by the id\'s shape', async () => {
+  it('hands the click back with nothing pressed once the id changed, and still replays the step beside it', async () => {
     const first = await runExisting(project, options());
     expect(first.exitCode).toBe(0);
-    const payloads = (await readEntries(project)).map(({ entry }) => entry.payload);
-    const added = payloads.find((payload) => firstTapTarget(payload)?.name === 'Add node');
-    expect(added?.verify).toEqual([{ role: 'status', name: 'Node added', check: 'visible' }]);
-    const selected = payloads.find((payload) => firstTapTarget(payload)?.testId?.startsWith('rf__node-') === true);
-    expect(firstTapTarget(selected!)).toMatchObject({ role: 'box', position: { index: 0, of: 1 } });
+    const targets = (await readEntries(project)).map(({ entry }) => firstTapTarget(entry.payload));
+    expect(targets.find((target) => target?.name !== 'Add node')).toEqual({ role: 'box', testId: expect.stringMatching(/^rf__node-/u) });
 
-    const second = await runExisting(project, options());
+    const second = await withAcceleratedClock(() => runExisting(project, options()));
     expect(second.exitCode).toBe(0);
-    expect(records.at(-1)!.calls).toBe(0);
-    for (const title of ['adds a node', 'selects the node']) {
-      const step = resultByTitle(second, title).attempts.at(-1)!.steps.find((s) => s.api === 'agent.act')!;
-      expect(step.cache).toMatchObject({ mode: 'self-finalized', replayedActions: 1, totalActions: 1 });
-    }
+    expect(records.at(-1)!.calls).toBe(1);
+    const cacheOf = (title: string) => resultByTitle(second, title).attempts.at(-1)!.steps.find((s) => s.api === 'agent.act')!.cache;
+    expect(cacheOf('adds a node')).toMatchObject({ mode: 'self-finalized', replayedActions: 1, totalActions: 1 });
+    expect(cacheOf('selects the node')).toMatchObject({ mode: 'missed', reason: 'target-not-found', replayedActions: 0 });
   }, 240_000);
 });

@@ -22,9 +22,7 @@ steps:
     target:
       role: group
       testId: reward-scroll
-      selector: id=reward-scroll
       within: Pull down to refresh and reveal your reward
-    spans: 0.9125
 
   - name: tap
     summary: tap group "Claim reward"
@@ -32,7 +30,6 @@ steps:
       role: group
       name: Claim reward
       testId: claim-button
-      selector: id=claim-button
 
 metadata:
   key: 22408268aa57c5cae6577e5e919da00a3336c29f8658806c35e12c0a9ece6c5a
@@ -43,4 +40,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 53774a6630551519c48939761a1df4ad645c8f77a68d2d2db5d34b9f7893850c
+# e2e-checksum: d6a43179f0aec5146689dec8898a279c384532c07ffdc693427256274d6ac9a4

@@ -4,11 +4,11 @@ import { asEngineError, ConfigurationError, hasCause, MAX_STALE_RELOCATIONS, Tes
 import { requireKey } from '../internal/keys.ts';
 import { SCROLL_INTO_VIEW_LIMIT_MS, scrollIntoViewGaveUp, SWIPE } from '../internal/swipe.ts';
 import { sleep } from '../internal/time.ts';
-import { clampToViewport, requireFinitePoint, requireViewportSize, viewportShare } from '../internal/geometry.ts';
+import { clampToViewport, requireFinitePoint, requireViewportSize } from '../internal/geometry.ts';
 import type { ActionEvent, ActionHook, BeforeActionHook, ClickOptions, JsonValue, ScrollDirection, Secret } from '../types.ts';
 import { PROJECT_TOOL_EVENT_PREFIX, READ_ONLY_GRAMMAR, type GrammarActionName } from './action-names.ts';
 import { actionEvent, containerKey, describeAction, describeTarget, type FillSource, type PlacedPoint, type Placement, type RecordableAction } from './actions.ts';
-import { describePosition, hasTwinsWithoutTestId, matchedTierRank, recordingIdScope, relocateDescriptor } from '../cache/relocate.ts';
+import { describePosition, recordingIdScope, relocateDescriptor } from '../cache/relocate.ts';
 import type { CompletedToolCall } from '../cache/recorder.ts';
 import { jsonWords, plainToolOutput, sanitizeToolInput } from '../cache/tool-call.ts';
 import type { ParamTemplate } from '../cache/template.ts';
@@ -122,8 +122,6 @@ export class ActionDispatcher {
   private toolCalls: QueuedToolCall[] = [];
 
   private typedRun: TypedValue[] = [];
-
-  private actedFrom: AgentObservation | undefined;
 
   constructor(
     private readonly runtime: AgentContext,
@@ -523,18 +521,13 @@ export class ActionDispatcher {
     await this.runAction('scroll', async () => {
       const resolved = target instanceof ReplayTarget ? this.feed.resolve(target) : resolveScrollTarget(this.feed, target);
       if (resolved === undefined) return viewport();
-      return this.targeted(target, async (node, observation) => {
+      return this.targeted(target, async (node) => {
         await this.session.perform(
           node.ref,
           { kind: 'swipe', direction, ...SWIPE },
           this.accounting.actionOperation(),
         );
-        return {
-          name: 'scroll',
-          direction,
-          node,
-          ...(node.rect === undefined ? {} : { spans: viewportShare(node.rect, observation.viewport) }),
-        };
+        return { name: 'scroll', direction, node };
       }, resolved);
     });
   }
@@ -548,13 +541,16 @@ export class ActionDispatcher {
     const notFound = (why: string) => new TestError('LOCATOR_NOT_FOUND', `nothing reading ${JSON.stringify(text)} came into view ${why}`);
     await this.runAction('scrollUntil', async () => {
       let observation = this.feed.requireLatest();
-      let paged: Pick<Extract<RecordableAction, { name: 'scrollUntil' }>, 'node' | 'spans'> = {};
+      let opening: Resolved | undefined;
       let previous: PageReading | undefined;
       let still = 0;
       let stale = 0;
       let intoViewGaveUp = false;
-      let within = list;
+      let within = list instanceof ReplayTarget ? list.whileScrolling() : list;
       let screens = 0;
+      const reached = (): RecordableAction => ({
+        name: 'scrollUntil', text, direction, screens, ...(opening && { node: opening.node, ...this.placementOf(opening) }),
+      });
       const readFound = (seen: AgentObservation) => {
         if (seen.kind !== 'semantic') return undefined;
         const scope = within === undefined ? undefined : this.scrollTargetOrLost(within)?.node;
@@ -564,7 +560,7 @@ export class ActionDispatcher {
         const found = readFound(observation);
         if (found !== undefined) {
           if (!this.verbs.has('scrollTo') || intoViewGaveUp) {
-            if (isInViewport(found.rect, observation.viewport)) return { name: 'scrollUntil', text, direction, screens, ...paged };
+            if (isInViewport(found.rect, observation.viewport)) return reached();
           } else {
             const operation = this.accounting.actionOperation();
             try {
@@ -583,26 +579,26 @@ export class ActionDispatcher {
               this.accounting.checkpoint();
               continue;
             }
-            if (isInViewport(found.rect, observation.viewport)) return { name: 'scrollUntil', text, direction, screens, ...paged };
+            if (isInViewport(found.rect, observation.viewport)) return reached();
             observation = await this.lookInAction('raw');
             const again = readFound(observation);
-            if (again !== undefined && isInViewport(again.rect, observation.viewport)) return { name: 'scrollUntil', text, direction, screens, ...paged };
+            if (again !== undefined && isInViewport(again.rect, observation.viewport)) return reached();
           }
         }
         if (screens >= MAX_SCROLL_UNTIL_SCREENS) throw notFound(`within ${String(MAX_SCROLL_UNTIL_SCREENS)} screens ${direction}`);
         const reading = observation.kind === 'semantic' ? readPage(observation) : undefined;
         still = reading !== undefined && previous !== undefined && !pageMoved(previous, reading) ? still + 1 : 0;
         if (still >= SCROLL_UNTIL_STILL_PAGES) throw notFound(`before the screen stopped moving ${direction}, after ${String(screens)} screens`);
-        if (still >= SCROLL_UNTIL_WRONG_LIST_PAGES && within !== undefined) {
+        if (still >= SCROLL_UNTIL_WRONG_LIST_PAGES && within !== undefined && !(within instanceof ReplayTarget)) {
           within = undefined;
           still = 0;
         }
         const continuation = this.accounting.replayingTrace && list === undefined && found === undefined &&
           observation.kind === 'semantic' && !observation.truncated && previous !== undefined && reading !== undefined && pageLanded(previous, reading);
         previous = reading;
-        const turned = await this.page(direction, within, continuation);
-        paged = turned.paged;
-        within = turned.within;
+        const paged = await this.page(direction, within, continuation);
+        if (paged === undefined) within = undefined;
+        opening = paged && (opening ?? paged);
         observation = await this.readScrolledPage(previous);
         screens += 1;
       }
@@ -635,23 +631,22 @@ export class ActionDispatcher {
     direction: ScrollDirection,
     list: ExecutorTarget | undefined,
     continuation: boolean,
-  ): Promise<{ paged: Pick<Extract<RecordableAction, { name: 'scrollUntil' }>, 'node' | 'spans'>; within: ExecutorTarget | undefined }> {
+  ): Promise<Resolved | undefined> {
     const resolved = list === undefined ? undefined : this.scrollTargetOrLost(list);
     const swipe = { kind: 'swipe', direction, ...SCROLL_STEP } as const;
     if (resolved === undefined) {
       await this.session.swipe(continuation ? { ...swipe, continuation: true } : swipe, this.accounting.actionOperation());
-      return { paged: {}, within: undefined };
+      return undefined;
     }
-    const { node, observation } = resolved;
-    await this.session.perform(node.ref, swipe, this.accounting.actionOperation());
-    return { paged: { node, ...(node.rect === undefined ? {} : { spans: viewportShare(node.rect, observation.viewport) }) }, within: list };
+    await this.session.perform(resolved.node.ref, swipe, this.accounting.actionOperation());
+    return resolved;
   }
 
   private scrollTargetOrLost(list: ExecutorTarget): Resolved | undefined {
     try {
       return resolveScrollTarget(this.feed, list);
     } catch (cause) {
-      if (cause instanceof AgentError && cause.code === 'LOCATOR_NOT_FOUND') return undefined;
+      if (!(list instanceof ReplayTarget) && cause instanceof AgentError && cause.code === 'LOCATOR_NOT_FOUND') return undefined;
       throw cause;
     }
   }
@@ -727,8 +722,6 @@ export class ActionDispatcher {
       this.accounting.checkpoint(cause);
       throw cause;
     }
-    if (action.name !== 'scrollUntil' || this.verbs.has('scrollTo')) this.actedFrom = this.feed.latest;
-    else if (action.screens > 0) this.actedFrom = undefined;
     this.armAfter(action);
     this.recordTrace(action);
     await this.notify(action.name, (fields) => actionEvent(action, { ...fields, summary: describeAction(action, redact).summary }));
@@ -850,12 +843,10 @@ export class ActionDispatcher {
     resolved = this.feed.resolve(target),
   ): Promise<RecordableAction> {
     let { node, observation } = resolved;
-    let sawSemanticTwins = false;
     let sawGlobalAmbiguity = false;
     const otherNodeTestIds = new Set<string>();
     for (let relocations = 0; ; relocations += 1) {
       const placement = this.placementOf({ node, observation });
-      sawSemanticTwins ||= placement.twinsWithoutTestId === true || hasTwinsWithoutTestId(node, undefined, observation.nodes);
       for (const candidate of observation.nodes.values()) {
         if (candidate.ref.id === node.ref.id || candidate.testId === undefined) continue;
         const testId = describeTarget(candidate)?.testId;
@@ -865,7 +856,7 @@ export class ActionDispatcher {
       if (
         described !== undefined &&
         described.testId === undefined &&
-        !(relocateDescriptor(described, observation.nodes).kind === 'found' && matchedTierRank(described, observation.nodes) === 0)
+        relocateDescriptor(described, observation.nodes).kind !== 'found'
       ) {
         sawGlobalAmbiguity = true;
       }
@@ -875,11 +866,10 @@ export class ActionDispatcher {
       } catch (cause) {
         const engineError = asEngineError(cause);
         if (engineError?.code !== 'NODE_STALE' || !engineError.retryable) throw cause;
-        const retryPlacement: Placement = sawSemanticTwins ? { ...placement, twinsWithoutTestId: true } : placement;
         const allowGlobalStrict = targetTestId === undefined ? !sawGlobalAmbiguity : !otherNodeTestIds.has(targetTestId);
         const relocated =
           relocations < MAX_STALE_RELOCATIONS
-            ? await this.feed.relocate(node, target, observation, retryPlacement, allowGlobalStrict)
+            ? await this.feed.relocate(node, target, observation, placement, allowGlobalStrict)
             : undefined;
         if (relocated === undefined) {
           throw new AgentError('LOCATOR_NOT_FOUND', 'the target node left the screen before the action reached it', {
@@ -897,14 +887,10 @@ export class ActionDispatcher {
     const within = containerKey(node.ref.id, observation.nodes, observation.parents);
     const idScope = recordingIdScope(node, within, observation.nodes, observation.parents);
     const position = describePosition(node, within, observation.nodes);
-    const twinned = hasTwinsWithoutTestId(node, within, observation.nodes);
-    const earlier = (position !== undefined || twinned) && observation === this.actedFrom;
     return {
       ...(within === undefined ? {} : { within }),
       ...(idScope === undefined ? {} : { idScope }),
       ...(position === undefined ? {} : { position }),
-      ...(twinned ? { twinsWithoutTestId: true } : {}),
-      ...(earlier ? { countedOnEarlierLook: true } : {}),
     };
   }
 

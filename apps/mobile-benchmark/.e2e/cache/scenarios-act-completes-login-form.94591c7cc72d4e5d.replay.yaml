@@ -22,7 +22,6 @@ steps:
       role: textbox
       testId: email-input
       placeholder: Email
-      selector: id=email-input
     value: tester@tester.army
 
   - name: typeSecret
@@ -31,7 +30,6 @@ steps:
       role: textbox
       testId: password-input
       placeholder: Password
-      selector: id=password-input
       inputPurpose: password
     secret: benchmark.password
 
@@ -46,7 +44,6 @@ steps:
       role: other
       name: Log in
       testId: login-button
-      selector: id=login-button
 
   - name: tap
     summary: tap button "Not Now" in "Save Password?"
@@ -64,4 +61,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6.3-astra
 
-# e2e-checksum: 15af2c11c8c5f5951b7a9e3849d2e5956f4b49883b62b56b64c664000b6f65f4
+# e2e-checksum: 0da8727d844099e0e270ed04c3ff399a936395e1463b16f6344380947dcd5d32

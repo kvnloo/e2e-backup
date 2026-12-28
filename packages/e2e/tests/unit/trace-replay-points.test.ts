@@ -122,12 +122,12 @@ describe('replayTrace: bare-point taps and hovers', () => {
     expect(unpositioned.calls).not.toContain('tapAt');
   });
 
-  it('keeps looking for a hidden test-id target beside twins without one even as more twins appear', async () => {
+  it('waits for a hidden test-id target to return, and never taps a same-named control in its place', async () => {
     const main: SemanticNode = { ref: { id: 'm', revision: 'r1' }, role: 'img', name: 'Map', testId: 'map-main', rect: { x: 200, y: 0, width: 200, height: 120 } };
     const gone: SemanticNode = { ...main, states: { hidden: true } };
     const twin: SemanticNode = { ref: { id: 'twin', revision: 'r1' }, role: 'img', name: 'Map', rect: { x: 500, y: 0, width: 200, height: 120 } };
     const second: SemanticNode = { ...twin, ref: { id: 'second', revision: 'r1' }, rect: { x: 800, y: 0, width: 200, height: 120 } };
-    const within = { target: { role: 'img', name: 'Map', testId: 'map-main', twinsWithoutTestId: true as const }, fx: 0.5, fy: 0.5 };
+    const within = { target: { role: 'img', name: 'Map', testId: 'map-main' }, fx: 0.5, fy: 0.5 };
     const looks = [[gone, twin], [twin], [twin, second], [main, twin, second]];
     const points: unknown[] = [];
     const host = makeHost({ onAction: (name, detail) => { if (name === 'tapAt') points.push(detail); } });
@@ -135,44 +135,10 @@ describe('replayTrace: bare-point taps and hovers', () => {
     expect(await replayTrace(host, trace([{ ...pin, within }]))).toMatchObject({ completed: true, executed: 1 });
     expect(points).toEqual([{ x: 300, y: 60 }]);
     expect(host.looks).toHaveLength(looks.length);
-  });
 
-  describe('a target found by test id without a place, beside a same-named control without one', () => {
-    const main: SemanticNode = { ref: { id: 'm', revision: 'r1' }, role: 'img', name: 'Map', testId: 'map-main', rect: { x: 200, y: 0, width: 200, height: 120 } };
-    const { rect: _rect, ...boxless } = main;
-    const other: SemanticNode = { ref: { id: 'o', revision: 'r1' }, role: 'img', name: 'Map', rect: { x: 800, y: 0, width: 200, height: 120 } };
-    const { rect: _otherRect, ...unboxedOther } = other;
-    const within = { target: { role: 'img', name: 'Map', testId: 'map-main' }, fx: 0.5, fy: 0.5 };
-    const play = async (looks: readonly (readonly SemanticNode[])[]) => {
-      const points: unknown[] = [];
-      const host = makeHost({ onAction: (name, detail) => { if (name === 'tapAt') points.push(detail); } });
-      host.capture = async () => screen(looks[Math.min(host.looks.length, looks.length) - 1]!);
-      return { outcome: await replayTrace(host, trace([{ ...pin, within }])), points, host };
-    };
-
-    it('holds to the test id once seen (even after an earlier look saw only the other control), and taps when it returns', async () => {
-      const gone = await play([[boxless, other], [other]]);
-      expect(gone.outcome).toMatchObject({ completed: false, executed: 0, stopReason: 'target-ambiguous' });
-      expect(gone.points).toEqual([]);
-      expect(gone.host.looks.length).toBeGreaterThan(3);
-
-      const upgraded = await play([[unboxedOther], [unboxedOther, boxless], [other]]);
-      expect(upgraded.outcome).toMatchObject({ completed: false, executed: 0, stopReason: 'target-ambiguous' });
-      expect(upgraded.points).toEqual([]);
-      expect(upgraded.host.looks.length).toBeGreaterThan(3);
-
-      const second: SemanticNode = { ...other, ref: { id: 's', revision: 'r1' }, rect: { x: 500, y: 0, width: 200, height: 120 } };
-      const recovered = await play([[boxless, other, second], [other, second], [main, other, second]]);
-      expect(recovered.outcome).toMatchObject({ completed: true, executed: 1 });
-      expect(recovered.points).toEqual([{ x: 300, y: 60 }]);
-      expect(recovered.host.looks).toHaveLength(3);
-    });
-
-    it('still taps a same-named control when no look ever showed the test id beside it', async () => {
-      const { outcome, points } = await play([[unboxedOther], [other]]);
-      expect(outcome).toMatchObject({ completed: true, executed: 1 });
-      expect(points).toEqual([{ x: 900, y: 60 }]);
-    });
+    const churned = makeHost({ nodes: [{ ...twin, testId: 'map-next' }] });
+    expect(await replayTrace(churned, trace([{ ...pin, within }]))).toMatchObject({ completed: false, executed: 0, stopReason: 'target-not-found' });
+    expect(churned.calls).toEqual([]);
   });
 
   it('never places the point from an earlier look once the node turns up hidden', async () => {
@@ -184,99 +150,31 @@ describe('replayTrace: bare-point taps and hovers', () => {
     expect(host.calls).toEqual([]);
   });
 
-  it('uses the recorded point to pick among look-alikes (ignoring hidden ones) and taps directly when nested', async () => {
-    const left: SemanticNode = { ref: { id: 'a', revision: 'r1' }, role: 'img', name: 'Map', rect: { x: 0, y: 0, width: 200, height: 200 } };
-    const right: SemanticNode = { ref: { id: 'b', revision: 'r1' }, role: 'img', name: 'Map', rect: { x: 200, y: 0, width: 200, height: 200 } };
-    const hiddenTwin: SemanticNode = { ...right, ref: { id: 'h', revision: 'r1' }, states: { hidden: true } };
-    const within = { target: { role: 'img', name: 'Map' }, fx: 0.5, fy: 0.5 };
-    const points: unknown[] = [];
-    const pickHost = makeHost({ nodes: [left, right, hiddenTwin], onAction: (name, detail) => { if (name === 'tapAt') points.push(detail); } });
-    expect(await replayTrace(pickHost, trace([{ ...pin, within }]))).toMatchObject({ completed: true, executed: 1 });
-    expect(points).toEqual([{ x: 300, y: 100 }]);
-
-    const outer: SemanticNode = { ref: { id: 'h', revision: 'r1' }, role: 'group', name: 'Form', rect: { x: 0, y: 0, width: 400, height: 200 } };
-    const inner: SemanticNode = { ref: { id: 'i', revision: 'r1' }, role: 'group', name: 'Form', rect: { x: 10, y: 10, width: 380, height: 180 } };
-    const nestedHost = makeHost({ nodes: [outer, inner], onAction: (name, detail) => { if (name === 'tapAt') points.push(detail); } });
-    expect(await replayTrace(nestedHost, trace([{ ...pin, within: { target: { role: 'group', name: 'Form' }, fx: 0.75, fy: 0.3 } }]))).toMatchObject({ completed: true, executed: 1 });
-    expect(points).toEqual([{ x: 300, y: 100 }, { x: 300, y: 60 }]);
+  it('hands off at once when look-alikes appear without a recorded position, even with one under the recorded point', async () => {
+    const map = (id: string, x: number): SemanticNode => ({ ref: { id, revision: 'r1' }, role: 'img', name: 'Map', rect: { x, y: 0, width: 200, height: 200 } });
+    const host = makeHost({ nodes: [map('a', 0), map('b', 200)] });
+    expect(await replayTrace(host, trace([{ ...pin, within: { target: { role: 'img', name: 'Map' }, fx: 0.5, fy: 0.5 } }]))).toMatchObject({ completed: false, executed: 0, stopReason: 'target-ambiguous' });
+    expect(host.calls).toEqual([]);
+    expect(host.looks).toHaveLength(1);
   });
 
-  it('hands off immediately when look-alikes overlap, the placed pixel hits a sibling, the box is too narrow, the point misses, or viewport changed', async () => {
-    const within = { target: { role: 'img', name: 'Map' }, fx: 0.5, fy: 0.5 };
-    const map = (id: string, x: number, y: number, width: number, height: number): SemanticNode => ({ ref: { id, revision: 'r1' }, role: 'img', name: 'Map', rect: { x, y, width, height } });
-
-    const overlapping = makeHost({ nodes: [map('a', 0, 0, 320, 200), map('b', 280, 0, 200, 200)] });
-    expect(await replayTrace(overlapping, trace([{ ...pin, within }]))).toMatchObject({ completed: false, executed: 0, stopReason: 'target-ambiguous' });
-    expect(overlapping.calls).toEqual([]);
-
-    const siblingOverlap = makeHost({ nodes: [map('a', 120, 0, 280, 200), map('b', 240, 0, 200, 50)] });
-    expect(await replayTrace(siblingOverlap, trace([{ ...pin, within: { ...within, fy: 0.1 } }]))).toMatchObject({ completed: false, executed: 0, stopReason: 'target-ambiguous' });
-    const innerSibling = makeHost({ nodes: [map('a', 120, 0, 280, 200), map('b', 200, 80, 80, 40)] });
-    expect(await replayTrace(innerSibling, trace([{ ...pin, within }]))).toMatchObject({ completed: false, executed: 0, stopReason: 'target-ambiguous' });
-
-    const narrow = makeHost({});
-    narrow.capture = async () => screen(narrow.looks.length > 1 ? [map('a', 170, 0, 100, 100), map('b', 400, 0, 200, 100)] : [map('a', 170, 0, 20, 100), map('b', 400, 0, 200, 100)]);
-    expect(await replayTrace(narrow, trace([{ ...pin, point: { x: 185, y: 50 }, within: { ...within, fx: 0.99 } }]))).toMatchObject({ completed: false, executed: 0, stopReason: 'target-ambiguous' });
-    expect(narrow.looks).toHaveLength(1);
-
-    const pair = [map('a', 0, 0, 200, 200), map('b', 200, 0, 200, 200)];
-    expect(await replayTrace(makeHost({ nodes: pair }), trace([{ ...pin, point: { x: 600, y: 60 }, within }]))).toMatchObject({ completed: false, executed: 0, stopReason: 'target-ambiguous' });
-    expect(await replayTrace(makeHost({ nodes: pair, viewport: { width: 390, height: 844 } }), trace([{ ...pin, within }]))).toMatchObject({ completed: false, executed: 0, stopReason: 'target-ambiguous' });
-  });
-
-  it('pages scrollUntil on viewport, re-found list, or lost full-screen list, and hands off for a lost small list', async () => {
-    const calls: unknown[] = [];
-    const list: SemanticNode = { ref: { id: 'l', revision: 'r1' }, role: 'list', name: 'Ledger', rect: { x: 0, y: 0, width: 1280, height: 200 } };
-    const host = makeHost({ nodes: [list], onAction: (name, detail) => { if (name === 'scrollUntil') calls.push(detail); } });
-    expect(await replayTrace(host, trace([{ name: 'scrollUntil', summary: 's', text: 'Row 333', direction: 'down' }]))).toMatchObject({ completed: true, executed: 1 });
-    expect(await replayTrace(host, trace([{ name: 'scrollUntil', summary: 's', text: 'Row 333', direction: 'down', target: { role: 'list', name: 'Ledger' }, spans: 0.3 }]))).toMatchObject({ completed: true, executed: 1 });
-    expect(calls).toEqual([
-      { text: 'Row 333', direction: 'down', list: undefined },
-      { text: 'Row 333', direction: 'down', list: { id: 'l' } },
-    ]);
-    expect(await replayTrace(makeHost({ nodes: [] }), trace([{ name: 'scrollUntil', summary: 's', text: 'Row 333', direction: 'down', target: { role: 'list', name: 'Ledger' }, spans: 0.9 }]))).toMatchObject({ completed: true, executed: 1 });
-    expect(await replayTrace(makeHost({ nodes: [] }), trace([{ name: 'scrollUntil', summary: 's', text: 'Row 333', direction: 'down', target: { role: 'list', name: 'Ledger' }, spans: 0.3 }]))).toMatchObject({ completed: false, executed: 0, stopReason: 'target-not-found' });
-  });
-
-  it('repeats folded viewport scrolls with settled looks between repeats, and falls back once for a lost full-screen list', async () => {
-    const viewportHost = makeHost({});
-    expect(await replayTrace(viewportHost, trace([{ name: 'scroll', summary: 'scroll down x4', direction: 'down', times: 4 }]))).toMatchObject({ completed: true, executed: 1 });
-    expect(viewportHost.calls).toEqual(['scroll', 'scroll', 'scroll', 'scroll']);
-    expect(viewportHost.looks).toEqual(['held-still', 'held-still', 'held-still']);
-
-    const targets: unknown[] = [];
-    const fallbackHost = makeHost({ nodes: [email], onAction: (name, detail) => { if (name === 'scroll') targets.push(detail); } });
-    const startedMs = Date.now();
-    expect(
-      await replayTrace(
-        fallbackHost,
-        trace([{ name: 'scroll', summary: 'scroll down x4', direction: 'down', target: { role: 'group', name: 'Rows 1 to 12' }, times: 4, spans: 0.92 }]),
-      ),
-    ).toMatchObject({ completed: true, executed: 1 });
-    expect(targets).toEqual(Array.from({ length: 4 }, () => ({ direction: 'down', t: undefined })));
-    expect(Date.now() - startedMs).toBe(15_000);
-    expect(fallbackHost.looks).toEqual(['held-still', ...Array.from({ length: 31 }, () => 'raw'), 'held-still', 'held-still', 'held-still']);
-  });
-
-  it('reports completed repeats when a folded small-list scroll loses its list, and hands off when a small or unspanned region is missing', async () => {
-    const list: SemanticNode = { ref: { id: 'g1', revision: 'r1' }, role: 'group', name: 'Rows 1 to 12', rect: { x: 0, y: 0, width: 390, height: 300 } };
-    const partial = makeHost({ nodes: [list, email] });
-    partial.capture = async () => {
-      partial.observations += 1;
-      return screen(partial.calls.includes('scroll') ? [email] : [list, email]);
-    };
-    const outcome = await replayTrace(partial, trace([{ name: 'scroll', summary: 'scroll down x3', direction: 'down', target: { role: 'group', name: 'Rows 1 to 12' }, times: 3, spans: 0.3 }]));
-    expect(outcome).toMatchObject({ completed: false, executed: 0, stopReason: 'target-not-found', summaries: ['scroll down x3 (1 of 3 repeats)'] });
-    expect(partial.calls).toEqual(['scroll']);
-
-    const carousel = { role: 'group', name: 'Recommended' };
+  it('scrolls the viewport or the recorded list, and hands off instead of scrolling the viewport for a lost list', async () => {
+    const list: SemanticNode = { ref: { id: 'l', revision: 'r1' }, role: 'list', name: 'Ledger', rect: { x: 0, y: 0, width: 1280, height: 700 } };
+    const target = { role: 'list', name: 'Ledger' };
     for (const action of [
-      { name: 'scroll' as const, summary: 'scroll right', direction: 'right' as const, target: carousel, spans: 0.18 },
-      { name: 'scroll' as const, summary: 'scroll right', direction: 'right' as const, target: carousel },
-    ]) {
-      const missing = makeHost({ nodes: [email] });
-      expect(await replayTrace(missing, trace([action]))).toMatchObject({ completed: false, executed: 0, stopReason: 'target-not-found' });
-      expect(missing.calls).toEqual([]);
+      { name: 'scroll', summary: 's', direction: 'down' },
+      { name: 'scrollUntil', summary: 's', text: 'Row 333', direction: 'down' },
+    ] as const) {
+      const scrolled: unknown[] = [];
+      const onAction = (_name: string, detail: unknown) => { scrolled.push(detail); };
+      expect(await replayTrace(makeHost({ nodes: [list], onAction }), trace([action, { ...action, target }]))).toMatchObject({ completed: true, executed: 2 });
+      expect(scrolled).toMatchObject(action.name === 'scroll' ? [{ t: undefined }, { t: { id: 'l' } }] : [{ list: undefined }, { list: { id: 'l' } }]);
+
+      for (const nodes of [[email], [list, { ...list, ref: { id: 'twin', revision: 'r1' } }]]) {
+        const lost = makeHost({ nodes });
+        expect(await replayTrace(lost, trace([{ ...action, target }]))).toMatchObject({ completed: false, executed: 0, stopReason: nodes.length === 1 ? 'target-not-found' : 'target-ambiguous' });
+        expect(lost.calls).toEqual([]);
+      }
     }
   });
 });
@@ -362,32 +260,6 @@ describe('replayTrace: bare-point drags', () => {
     }
   });
 
-  it('uses the current observation when both drag points already identify a control', async () => {
-    const node = (id: string, role: string, name: string, x: number): SemanticNode => ({
-      ref: { id, revision: 'r1' }, role, name, rect: { x, y: 0, width: 150, height: 100 },
-    });
-    const drag: RecordedAction = {
-      name: 'dragAt',
-      summary: 'drag Card to Done',
-      from: { point: { x: 100, y: 50 }, within: { target: { role: 'button', name: 'Card' }, fx: 0.5, fy: 0.5 } },
-      to: { point: { x: 500, y: 50 }, within: { target: { role: 'region', name: 'Done', position: { index: 0, of: 2 } }, fx: 0.5, fy: 0.5 } },
-      viewport: VIEWPORT,
-    };
-    const drags: unknown[] = [];
-    const host = makeHost({ onAction: (name, detail) => { if (name === 'dragAt') drags.push(detail); } });
-    const card = node('card', 'button', 'Card', 25);
-    const twin = node('twin', 'button', 'Card', 225);
-    const lane = node('lane', 'region', 'Done', 425);
-    const other = node('other', 'region', 'Done', 645);
-    const extra = node('extra', 'region', 'Done', 865);
-    host.capture = async () => host.looks.length === 1
-      ? screen([card, twin, lane, other, extra])
-      : screen([card, twin, other, extra]);
-
-    expect(await replayTrace(host, trace([drag]))).toMatchObject({ completed: true, executed: 1 });
-    expect(drags).toEqual([{ from: { x: 100, y: 50 }, to: { x: 500, y: 50 } }]);
-  });
-
   describe('a drag between points whose destination is late', () => {
     const card: SemanticNode = { ref: { id: 'c', revision: 'r1' }, role: 'button', name: 'Card', rect: { x: 0, y: 0, width: 200, height: 100 } };
     const lane: SemanticNode = { ref: { id: 'l', revision: 'r1' }, role: 'region', name: 'Done', rect: { x: 450, y: 0, width: 200, height: 100 } };
@@ -404,36 +276,14 @@ describe('replayTrace: bare-point drags', () => {
 
     interface WaitCase {
       readonly label: string;
-      readonly source?: Pick<TraceTargetDescriptor, 'position' | 'testId' | 'twinsWithoutTestId'>;
-      readonly destination?: Pick<TraceTargetDescriptor, 'testId' | 'twinsWithoutTestId'>;
+      readonly source?: Pick<TraceTargetDescriptor, 'position' | 'testId'>;
       readonly looks: readonly (readonly SemanticNode[])[];
       readonly dragsFrom?: { readonly x: number; readonly y: number };
       readonly stops?: 'target-ambiguous' | 'target-not-found';
       readonly waitsOut?: true;
-      readonly laterLook?: readonly SemanticNode[];
     }
 
     it.each<WaitCase>([
-      {
-        label: 'waits for the destination when the source point resolves same-named candidates',
-        looks: [[card, twin], [moved, twin, lane]],
-        dragsFrom: { x: 125, y: 50 },
-      },
-      {
-        label: 'stops when same-named sources overlap at the recorded point',
-        looks: [[card, at(twin, 25)]],
-        stops: 'target-ambiguous',
-      },
-      {
-        label: 'stops when the source group shrinks while waiting for the destination',
-        looks: [[card, twin], [twinInPlace, lane]],
-        stops: 'target-ambiguous',
-      },
-      {
-        label: 'stops when the source group grows while waiting for the destination',
-        looks: [[card, twin], [card, twin, third]],
-        stops: 'target-ambiguous',
-      },
       {
         label: 'drags a positioned source once its group settles to the recorded count',
         source: firstOfTwo,
@@ -460,11 +310,6 @@ describe('replayTrace: bare-point drags', () => {
         waitsOut: true,
       },
       {
-        label: 'stops when the dispatched pixel lands where a sibling look-alike overlaps the picked source',
-        looks: [[card, twin], [at(card, 60), at(twin, 150), lane]],
-        stops: 'target-ambiguous',
-      },
-      {
         label: 'stops on the look a unique source gains a look-alike, before the destination loads',
         looks: [[card], [at(card, 700), twinInPlace]],
         stops: 'target-ambiguous',
@@ -480,47 +325,6 @@ describe('replayTrace: bare-point drags', () => {
         dragsFrom: { x: 100, y: 50 },
       },
       {
-        label: 'keeps waiting for a unique drop target that leaves for a look while the source loads',
-        looks: [[hidden(card), lane], [hidden(card)], [card, lane]],
-        dragsFrom: { x: 100, y: 50 },
-      },
-      {
-        label: 'stops when a twin stays listed but goes hidden',
-        looks: [[card, twin], [moved, hidden(twin), lane]],
-        stops: 'target-ambiguous',
-      },
-      {
-        label: 'drags the control under the recorded point when the source and its twin swap places',
-        looks: [[card, twin], [at(as(card, 'twin'), 0), at(as(card, 'c'), 220), lane]],
-        dragsFrom: { x: 100, y: 50 },
-      },
-      {
-        label: 'uses a recovered test ID when the same source group remains',
-        source: primary,
-        looks: [[card, twin], [withTestId(moved, 'card-primary'), twin, lane]],
-        dragsFrom: { x: 125, y: 50 },
-      },
-      {
-        label: 'stops when the source no longer shares the originally matched test ID',
-        source: primary,
-        looks: [
-          [withTestId(card, 'card-primary'), withTestId(twin, 'card-primary')],
-          [withTestId(moved, 'updated-card-id'), withTestId(twin, 'card-primary'), lane],
-        ],
-        stops: 'target-ambiguous',
-      },
-      {
-        label: 'refuses a recovered test ID on a hidden source',
-        source: primary,
-        looks: [[card, twin], [card, twin, hidden(withTestId(third, 'card-primary')), lane]],
-        stops: 'target-ambiguous',
-      },
-      {
-        label: 'waits for a hidden destination and a hidden source to become visible',
-        looks: [[card, twin], [moved, twin, hidden(lane)], [moved, twin, lane]],
-        dragsFrom: { x: 125, y: 50 },
-      },
-      {
         label: 'waits for a source that is listed but hidden',
         looks: [[hidden(at(card, 300)), lane], [card, lane]],
         dragsFrom: { x: 100, y: 50 },
@@ -531,69 +335,6 @@ describe('replayTrace: bare-point drags', () => {
         dragsFrom: { x: 100, y: 50 },
       },
       {
-        label: 'keeps dragging the visible source when an offscreen twin unmounts',
-        looks: [[card, twin, at(third, 1400)], [card, twin, lane]],
-        dragsFrom: { x: 100, y: 50 },
-      },
-      {
-        label: 'refuses a twin under the source point after the original scrolls out of view',
-        looks: [[card, twin], [at(card, 1300), twinInPlace, lane]],
-        stops: 'target-ambiguous',
-      },
-      {
-        label: 'refuses the surviving drop target while the source gains a box',
-        looks: [[hidden(card), lane, at(as(lane, 'other'), 750)], [card, at(as(lane, 'other'), 750)]],
-        stops: 'target-ambiguous',
-      },
-      {
-        label: 'stops when a hidden drop target gains a twin while the source is absent',
-        looks: [[hidden(lane)], [hidden(lane), as(lane, 'other')]],
-        laterLook: [card, as(lane, 'other')],
-        stops: 'target-ambiguous',
-      },
-      {
-        label: 'stops without a drag when the destination stays outside the viewport',
-        looks: [[card, twin, at(lane, 1300)]],
-        stops: 'target-not-found',
-        waitsOut: true,
-      },
-      {
-        label: 'stops without a drag when the source stays hidden',
-        looks: [[hidden(card), lane]],
-        stops: 'target-not-found',
-        waitsOut: true,
-      },
-      {
-        label: 'stops when a hidden source gains a visible twin under the point',
-        looks: [[hidden(card), lane], [hidden(card), twinInPlace, lane]],
-        stops: 'target-ambiguous',
-      },
-      {
-        label: 'keeps looking for a hidden source recorded by test ID after it leaves beside twins without one',
-        source: { ...primary, twinsWithoutTestId: true },
-        looks: [[hidden(withTestId(card, 'card-primary')), twin], [twin, lane], [twin, third, lane], [withTestId(card, 'card-primary'), twin, third, lane]],
-        dragsFrom: { x: 100, y: 50 },
-      },
-      {
-        label: 'never drags from the twin under the point when that hidden source stays away',
-        source: { ...primary, twinsWithoutTestId: true },
-        looks: [[hidden(withTestId(card, 'card-primary')), twin], [twinInPlace, lane]],
-        stops: 'target-ambiguous',
-        waitsOut: true,
-      },
-      {
-        label: 'keeps looking for a source recorded by test ID found alone, after it leaves beside a twin without one',
-        source: { ...primary, twinsWithoutTestId: true },
-        looks: [[withTestId(card, 'card-primary'), twin], [twin], [withTestId(card, 'card-primary'), twin, lane]],
-        dragsFrom: { x: 100, y: 50 },
-      },
-      {
-        label: 'stops when a listed source without a place waits on overlapping drop look-alikes',
-        looks: [[hidden(card), lane, at(as(lane, 'other'), 500)]],
-        laterLook: [card, at(as(lane, 'other'), 900)],
-        stops: 'target-ambiguous',
-      },
-      {
         label: 'still waits for an unlisted source whatever the drop targets show',
         looks: [[lane, at(as(lane, 'other'), 500)], [card, lane]],
         dragsFrom: { x: 100, y: 50 },
@@ -602,47 +343,26 @@ describe('replayTrace: bare-point drags', () => {
         label: 'never drags from a control that replaced a source found by test ID while the drop target loads',
         source: primary,
         looks: [[withTestId(card, 'card-primary'), hidden(lane)], [twinInPlace, lane]],
-        stops: 'target-ambiguous',
+        stops: 'target-not-found',
         waitsOut: true,
       },
       {
-        label: 'never drops on a look-alike once a drop target found by test ID without a place leaves',
-        destination: { testId: 'lane-done' },
-        looks: [[card, hidden(withTestId(lane, 'lane-done')), at(as(lane, 'other'), 800)], [card, at(as(lane, 'other'), 800)]],
-        stops: 'target-ambiguous',
+        label: 'stops without a drag when the destination stays outside the viewport',
+        looks: [[card, at(lane, 1300)]],
+        stops: 'target-not-found',
         waitsOut: true,
       },
-      {
-        label: 'refuses three same-named sources without the test ID that replace a positioned source found by it',
-        source: { ...primary, ...firstOfTwo },
-        looks: [[withTestId(card, 'card-primary'), withTestId(twin, 'card-primary')], [card, twin, third, lane]],
-        stops: 'target-ambiguous',
-        waitsOut: true,
-      },
-      {
-        label: 'refuses a source without the test ID once a later look showed the test ID',
-        source: primary,
-        looks: [[hidden(card)], [hidden(card), hidden(withTestId(as(card, 'recorded'), 'card-primary'))], [card, lane]],
-        stops: 'target-ambiguous',
-        waitsOut: true,
-      },
-      {
-        label: 'keeps looking for a hidden drop target recorded by test ID after it leaves beside a twin without one',
-        destination: { testId: 'lane-done', twinsWithoutTestId: true },
-        looks: [[card, hidden(withTestId(lane, 'lane-done')), at(as(lane, 'other'), 800)], [card, at(as(lane, 'other'), 800)], [card, withTestId(lane, 'lane-done'), at(as(lane, 'other'), 800)]],
-        dragsFrom: { x: 100, y: 50 },
-      },
-    ])('$label', async ({ source, destination, looks, dragsFrom, stops, waitsOut, laterLook }) => {
+    ])('$label', async ({ source, looks, dragsFrom, stops, waitsOut }) => {
       const drag: RecordedAction = {
         name: 'dragAt',
         summary: 'drag Card to Done',
         from: { point: { x: 100, y: 50 }, within: { target: { role: 'button', name: 'Card', ...source }, fx: 0.5, fy: 0.5 } },
-        to: { point: { x: 550, y: 50 }, within: { target: { role: 'region', name: 'Done', ...destination }, fx: 0.5, fy: 0.5 } },
+        to: { point: { x: 550, y: 50 }, within: { target: { role: 'region', name: 'Done' }, fx: 0.5, fy: 0.5 } },
         viewport: VIEWPORT,
       };
       const drags: unknown[] = [];
       const host = makeHost({ onAction: (name, detail) => { if (name === 'dragAt') drags.push(detail); } });
-      host.capture = async () => screen(host.looks.length > looks.length && laterLook !== undefined ? laterLook : looks[Math.min(host.looks.length, looks.length) - 1]!);
+      host.capture = async () => screen(looks[Math.min(host.looks.length, looks.length) - 1]!);
 
       const outcome = await replayTrace(host, trace([drag]));
       expect(outcome).toMatchObject(stops === undefined

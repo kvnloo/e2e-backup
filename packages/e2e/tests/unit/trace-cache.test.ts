@@ -145,6 +145,9 @@ describe('trace-2 entry', () => {
     ['missing executor name', withPayload({ executor: { name: '' } })],
     ['hidden alone cannot prove the action', withPayload({ verify: [{ role: 'button', name: 'Pay', check: 'hidden' }] })],
     ['a substring alone also accepts Not Paid', withPayload({ verify: [{ testId: 'outcome', check: 'contains', expected: 'Paid' }] })],
+    ['a recording cut short', withPayload({ truncated: true })],
+    ['a folded scroll', withPayload({ actions: [{ name: 'scroll', summary: 's', direction: 'down', times: 2 }] })],
+    ['a target field replay does not match on', withPayload({ actions: [{ ...tap, target: { ...tap.target, selector: '#upgrade' } }] })],
     ['missing checks', withPayload({ verify: undefined })],
     ['no checks on a complete trace', withPayload({ verify: [] })],
     ['invalid check alongside a valid one', withPayload({ verify: [...trace().verify, { testId: 'banner', check: 'contains' }] })],
@@ -187,19 +190,18 @@ function withPayload(overrides: Record<string, unknown>): unknown {
 }
 
 describe('decideTraceReplay', () => {
-  it('never replays a truncated trace', () => {
-    expect(decideTraceReplay(entryOf(trace({ truncated: true, verify: [] })), '/settings')).toEqual({
-      action: 'miss',
-      reason: 'truncated',
-    });
-  });
-
   it('enforces the start-path precondition when the trace does not open with navigate', () => {
     const entry = entryOf(trace());
     expect(decideTraceReplay(entry, '/settings').action).toBe('replay');
-    expect(decideTraceReplay(entryOf(trace({ startPath: '/orders/42' })), '/orders/43917#top').action).toBe('replay');
-    for (const currentPath of ['/other', undefined]) {
-      expect(decideTraceReplay(entry, currentPath)).toEqual({
+    for (const [startPath, currentPath] of [
+      ['/settings', undefined],
+      ['/settings', '/settings/'],
+      ['/settings', '/settings#top'],
+      ['/orders/123', '/orders/999'],
+      ['/?amount=5', '/?amount=5000'],
+      ['/list?a=1&b=2', '/list?b=2&a=1'],
+    ] as const) {
+      expect(decideTraceReplay(entryOf(trace({ startPath })), currentPath), `${startPath} on ${currentPath}`).toEqual({
         action: 'miss',
         reason: 'wrong-context',
       });

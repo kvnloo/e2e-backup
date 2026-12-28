@@ -38,7 +38,7 @@ describe('an anonymous target', () => {
 
   it('diverges when the number of unnamed controls changed, or none is left', () => {
     const recorded = { role: 'textbox', position: { index: 0, of: 1 } };
-    expect(relocateDescriptor(recorded, screen(textbox('a'), textbox('b')))).toEqual({ kind: 'failed', failure: 'target-ambiguous', candidates: ['a', 'b'] });
+    expect(relocateDescriptor(recorded, screen(textbox('a'), textbox('b')))).toEqual({ kind: 'failed', failure: 'target-ambiguous' });
     expect(relocateDescriptor(recorded, screen(textbox('a', 'Email')))).toEqual({ kind: 'failed', failure: 'target-not-found' });
     expect(relocateDescriptor({ role: 'textbox', position: { index: 1, of: 2 } }, screen(textbox('a', 'Email'), textbox('b')))).toEqual({ kind: 'failed', failure: 'target-not-found' });
   });
@@ -47,7 +47,7 @@ describe('an anonymous target', () => {
     const group = (...fields: SemanticNode[]): SemanticNode[] => [{ ref: { id: 'g', revision: 'r' }, role: 'group', name: 'Billing', children: fields }, ...fields];
     const recorded = { role: 'textbox', within: 'Billing', position: { index: 0, of: 2 } };
     expect(relocateDescriptor(recorded, screen(...group(textbox('a'), textbox('b'))))).toEqual({ kind: 'found', id: 'a' });
-    expect(relocateDescriptor(recorded, screen(...group(textbox('b'))))).toEqual({ kind: 'failed', failure: 'target-ambiguous', candidates: ['b'] });
+    expect(relocateDescriptor(recorded, screen(...group(textbox('b'))))).toEqual({ kind: 'failed', failure: 'target-ambiguous' });
   });
 
   it('never lets a churned test id fall back to an anonymous position', () => {

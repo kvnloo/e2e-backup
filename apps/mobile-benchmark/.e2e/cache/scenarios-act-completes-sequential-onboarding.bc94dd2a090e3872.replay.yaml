@@ -35,7 +35,6 @@ steps:
       name: e.g. jane@example.com
       testId: email-input
       placeholder: e.g. jane@example.com
-      selector: id=email-input
       within: Step 1 of 3
     value: jane@example.com
 
@@ -48,7 +47,6 @@ steps:
       role: group
       name: Continue
       testId: continue-button
-      selector: id=continue-button
       within: Step 1 of 3
 
   - name: type
@@ -58,7 +56,6 @@ steps:
       name: e.g. Jane
       testId: first-name-input
       placeholder: e.g. Jane
-      selector: id=first-name-input
       within: Step 2 of 3
     value: Jane
 
@@ -69,7 +66,6 @@ steps:
       name: e.g. Merchant
       testId: last-name-input
       placeholder: e.g. Merchant
-      selector: id=last-name-input
       within: Step 2 of 3
     value: Merchant
 
@@ -82,7 +78,6 @@ steps:
       role: group
       name: Continue
       testId: continue-button
-      selector: id=continue-button
       within: Step 2 of 3
 
   - name: type
@@ -92,7 +87,6 @@ steps:
       name: e.g. 0612435678
       testId: phone-input
       placeholder: e.g. 0612435678
-      selector: id=phone-input
       within: Step 3 of 3
     value: "0612435678"
 
@@ -105,7 +99,6 @@ steps:
       role: group
       name: Continue
       testId: continue-button
-      selector: id=continue-button
       within: Step 3 of 3
 
 metadata:
@@ -117,4 +110,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 4a0293ef01e83bd75f8d81c49732f67f8eb9c065ff176be4a8465b087cde8a5a
+# e2e-checksum: d6bb3f98ab5af207c0a2d8f2c98296696d754f65ac78dbec5ca9021a3e939ca7

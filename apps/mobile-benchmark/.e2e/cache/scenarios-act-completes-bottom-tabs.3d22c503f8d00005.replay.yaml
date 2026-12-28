@@ -22,7 +22,6 @@ steps:
       role: tab
       name: ⏷, Actions
       testId: tab-actions
-      selector: id=tab-actions
       within: Home
 
   - name: tap
@@ -31,7 +30,6 @@ steps:
       role: group
       name: Complete action
       testId: complete-action-button
-      selector: id=complete-action-button
 
 metadata:
   key: 3d22c503f8d000055d15b961403f973e08f85286b9a34a4f19b376b91e2d0896
@@ -42,4 +40,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 4011233a3de13e2ed31ad14a5422f8484973909a3c442295d7bf29f83bb9fddd
+# e2e-checksum: 0c810e640632953475ef6dc0fc705c081e5070844ed7307160b35cb0a25cbd8b

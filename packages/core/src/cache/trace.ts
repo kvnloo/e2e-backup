@@ -60,14 +60,8 @@ export interface TraceProvenance {
   readonly agent?: string;
   /** The name of the context the step ran on, when it is one `launch()` made. */
   readonly actor?: string;
-  /**
-   * SHA-256 of the whole redacted test id, target id, and agent name, and
-   * the context's name when the step has one, only
-   * when one of them is longer than an entry keeps or ends like a cut.
-   * Two steps whose stored text is the same
-   * share the digest only when their names differ in a secret value alone.
-   */
-  readonly identityDigest?: string;
+  /** Digest of the fields above before they were cut to length, so long names that share a start stay apart. */
+  readonly callDigest?: string;
 }
 
 /** A target's place, in document order, among the controls its recorded fields also matched. */
@@ -82,7 +76,6 @@ export interface TraceTargetDescriptor {
   readonly text?: string;
   readonly testId?: string;
   readonly placeholder?: string;
-  readonly selector?: string;
   readonly inputPurpose?: string;
   /** A veto on a control found by ID, never a fallback locator. */
   readonly actionLabel?: string;
@@ -94,29 +87,11 @@ export interface TraceTargetDescriptor {
   readonly withinTestId?: string;
   /**
    * Set only when the other fields matched several controls on the recording
-   * screen (one unlabeled "Set up" per card): which of them the target was.
-   * A target only a minted test id identifies records it even alone.
-   * Replay honors it only when the live screen shows exactly as many, so a
-   * twin that appeared or vanished still diverges instead of guessing.
+   * screen (one unlabeled "Set up" per card), or for a control only its role
+   * describes: which of them the target was. Replay honors it only when the
+   * live screen shows exactly as many.
    */
   readonly position?: TracePosition;
-  /**
-   * Set only on a target recorded by its test id when its other fields
-   * matched other controls too (one "Set up" per integration, each with its
-   * own test id). Replay falls back to those fields once the test id is gone
-   * (`descriptorTiers`); this tells it that a lone match there is as likely
-   * a twin, so it diverges instead. A target recorded by a unique test id
-   * before this field existed lacks it and is matched as it was.
-   */
-  readonly twinsWithoutTestId?: true;
-  /**
-   * Set when `position` or `twinsWithoutTestId` was counted on the look an
-   * earlier action of the same step had already run from: one look, several
-   * actions. That action may have removed or added a twin, so replay does
-   * not stop on a lone match for this count and matches as it did before
-   * the count was trusted.
-   */
-  readonly countedOnEarlierLook?: true;
 }
 
 interface ActionBase {
@@ -205,14 +180,6 @@ export interface ScrollAction extends ActionBase {
   readonly name: 'scroll';
   readonly direction: ScrollDirection;
   readonly target?: TraceTargetDescriptor;
-  /** Consecutive identical scrolls folded into one action; absent means one. */
-  readonly times?: number;
-  /**
-   * The share of the viewport the target covered when recorded, 0 to 1. A
-   * list that filled the screen (`MAIN_LIST_SHARE`) scrolls as the viewport
-   * does when replay cannot re-find it; a smaller region never does.
-   */
-  readonly spans?: number;
 }
 
 /** A list paged until a node reading `text` showed; `target` is the list as last paged, absent for the viewport. */
@@ -221,8 +188,6 @@ export interface ScrollUntilAction extends ActionBase {
   readonly text: string;
   readonly direction: ScrollDirection;
   readonly target?: TraceTargetDescriptor;
-  /** As `ScrollAction.spans`. */
-  readonly spans?: number;
 }
 
 export interface NavigateAction extends ActionBase {
@@ -404,15 +369,14 @@ export interface ActionTrace {
    */
   readonly startPath?: string;
   /**
-   * Location when the step passed, spelled like `startPath`: the trace's
-   * deterministic postcondition. A full replay self-finalizes only while
-   * the live route still matches; a recorded flow whose destination changed
-   * hands off instead of passing.
+   * Location when the step passed, spelled like `startPath`. A full replay
+   * self-finalizes only on exactly this location; a recorded flow whose
+   * destination changed hands off instead of passing.
    */
   readonly endPath?: string;
   /** Checks that must all pass before a complete replay can finish. */
   readonly verify: readonly ReplayCheck[];
-  /** Set when recording overflowed a cap; the trace documents, never replays. */
+  /** Never recorded and refused on read; `e2e cache ls` still names it. */
   readonly truncated?: boolean;
   /**
    * The parts of the key that are not the step itself, as they were when it
@@ -461,7 +425,6 @@ export const DESCRIPTOR_FIELDS = [
   'text',
   'testId',
   'placeholder',
-  'selector',
   'inputPurpose',
   'within',
   'withinTestId',

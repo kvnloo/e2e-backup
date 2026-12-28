@@ -22,7 +22,6 @@ steps:
       role: other
       name: Open modal
       testId: open-modal-button
-      selector: id=open-modal-button
 
   - name: tap
     summary: tap other "Continue"
@@ -30,7 +29,6 @@ steps:
       role: other
       name: Continue
       testId: continue-button
-      selector: id=continue-button
 
   - name: tap
     summary: tap button "Confirm" in "Confirm action"
@@ -48,4 +46,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: a73de3df00fc0d26140cdca33cb22e5d8bd1b635963e6e7d7950d17e1b8930a8
+# e2e-checksum: e4593c65db370da87c74459a70669417272c112641d02391323aa7c257f6253f

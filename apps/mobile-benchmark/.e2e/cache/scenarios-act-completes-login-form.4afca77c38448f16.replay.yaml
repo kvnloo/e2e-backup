@@ -23,7 +23,6 @@ steps:
       name: Email
       testId: email-input
       placeholder: Email
-      selector: id=email-input
       within: Use tester@tester.army / <secret:benchmark.password>
     value: tester@tester.army
 
@@ -34,7 +33,6 @@ steps:
       name: Password
       testId: password-input
       placeholder: Password
-      selector: id=password-input
       inputPurpose: password
       within: Use tester@tester.army / <secret:benchmark.password>
     secret: benchmark.password
@@ -45,7 +43,6 @@ steps:
       role: group
       name: Log in
       testId: login-button
-      selector: id=login-button
       within: Use tester@tester.army / <secret:benchmark.password>
 
 metadata:
@@ -57,4 +54,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 51e0f91e645c3abe86a932b5e2dde1cab7f653994707337ee576cd91b2c18594
+# e2e-checksum: b1b772aafc18f7b85a83d8f9a34e1851596903f39059cb978d3e8477b4179e4c

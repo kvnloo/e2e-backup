@@ -76,14 +76,14 @@ describe('TraceRecorder', () => {
     }
   });
 
-  it('poisons a trace whose target is an unnamed twin no named row tells apart, and keeps one that a row does', () => {
+  it('refuses a trace whose target is an unnamed twin no named row tells apart, and keeps one that a row does', () => {
     const icon = redacted({ ref: { id: 'i', revision: 'r1' }, role: 'button' });
     const orphan = makeRecorder();
     orphan.record({ name: 'tap', node: icon, position: { index: 1, of: 2 } });
-    expect(orphan.finalize(conclusion)?.truncated).toBe(true);
+    expect(orphan.finalize(conclusion)).toBeUndefined();
     const rowed = makeRecorder();
     rowed.record({ name: 'tap', node: icon, within: 'Alpha', position: { index: 0, of: 1 } });
-    expect(rowed.finalize(conclusion)?.truncated).toBeUndefined();
+    expect(rowed.finalize(conclusion)?.actions).toHaveLength(1);
   });
 
   it('requires the entire row identity to survive redaction and fit the descriptor limit', () => {
@@ -91,27 +91,21 @@ describe('TraceRecorder', () => {
     const icon = redacted({ ref: { id: 'i', revision: 'r1' }, role: 'button', name: 'Delete' });
     const learned = makeRecorder({ secrets: new Map([['deployToken', token]]) });
     learned.record({ name: 'tap', node: icon, within: `Deploy key ${'x'.repeat(80)} ${token}` });
-    const trace = learned.finalize(conclusion);
-    expect(trace?.truncated).toBe(true);
-    const serialized = JSON.stringify(trace);
-    expect(serialized).toContain('<secret:deployToken>');
-    expect(serialized).not.toContain(token);
+    expect(learned.finalize(conclusion)).toBeUndefined();
 
     const known = makeRecorder({ secrets: new Map([['deployToken', token]]) });
     known.record({ name: 'tap', node: icon, within: 'Deploy key <secret:deployToken>' });
-    expect(known.finalize(conclusion)?.truncated).toBeUndefined();
+    expect(known.finalize(conclusion)?.actions[0]).toMatchObject({ target: { within: 'Deploy key <secret:deployToken>' } });
 
     const within = 'Shared group '.repeat(25) + 'Budget';
     const oversized = makeRecorder();
     oversized.record({ name: 'tap', node: icon, within });
-    const truncated = oversized.finalize(conclusion)!;
-    expect(readTraceEntry(buildTraceEntry(truncated))?.payload.truncated).toBe(true);
+    expect(oversized.finalize(conclusion)).toBeUndefined();
 
     const unique = makeRecorder();
     unique.record({ name: 'tap', node: upgradeButton, within, idScope: {} });
     const recorded = unique.finalize(conclusion);
     expect(recorded?.actions[0]).toMatchObject({ target: { testId: 'upgrade-cta' } });
-    expect(recorded?.truncated).toBeUndefined();
     expect(JSON.stringify(recorded?.actions)).not.toContain(within);
   });
 
@@ -129,14 +123,12 @@ describe('TraceRecorder', () => {
         role: 'button',
         name: 'Upgrade',
         testId: 'upgrade-cta',
-        selector: '[data-testid="upgrade-cta"]',
       },
     });
     expect(trace?.actions[0]?.summary).toBe('navigate to "/billing"');
     expect(trace?.actions[1]?.summary).toBe('tap button "Upgrade"');
     expect(trace?.actions[2]?.summary).toBe('type "yearly" into button "Upgrade"');
     expect(trace?.startPath).toBe('/settings');
-    expect(trace?.truncated).toBeUndefined();
   });
 
   it('records a secret fill by name only, with page strings redacted', () => {
@@ -151,86 +143,53 @@ describe('TraceRecorder', () => {
     expect(serialized).toContain('<secret:member-password>');
     expect(serialized).toContain('"secret":"member-password"');
     expect(serialized).not.toContain('hunter2');
-    expect(trace?.truncated).toBeUndefined();
   });
 
-  it('masks a secret resolved after capture in both the node descriptor and its container key', () => {
+  it('masks a secret resolved after capture in the node descriptor, and refuses a container key that holds it', () => {
     const ledger = new SecretLedger();
     const recorder = new TraceRecorder({ redact: ledger.redact });
     const field = redacted({ ...passwordField, states: {}, name: 'Code token-2718-value' }, ledger.redact);
     ledger.register('token', 'token-2718-value');
     recorder.record({ name: 'typeSecret', node: field, secret: 'token' });
-    recorder.record({ name: 'tap', node: upgradeButton, within: 'Row token-2718-value' });
     const serialized = JSON.stringify(recorder.finalize(conclusion));
     expect(serialized).toContain('Code <secret:token>');
-    expect(serialized).toContain('Row <secret:token>');
     expect(serialized).not.toContain('token-2718-value');
+    recorder.record({ name: 'tap', node: upgradeButton, within: 'Row token-2718-value' });
+    expect(recorder.finalize(conclusion)).toBeUndefined();
   });
 
-  it('poisons the trace instead of bending a replay input that carries a secret or exceeds the cap', () => {
+  it('refuses the trace instead of bending a replay input that carries a secret or exceeds the cap', () => {
     const secrets = new Map([['pw', 'hunter2']]);
     const leaking = makeRecorder({ secrets });
     leaking.record({ name: 'type', node: upgradeButton, source: { kind: 'literal', value: 'say hunter2' } });
-    const leaked = leaking.finalize(conclusion);
-    expect(leaked?.truncated).toBe(true);
-    const serialized = JSON.stringify(leaked);
-    expect(serialized).toContain('<secret:pw>');
-    expect(serialized).not.toContain('hunter2');
+    expect(leaking.finalize(conclusion)).toBeUndefined();
 
     const oversized = makeRecorder({});
     oversized.record({
       name: 'navigate',
       url: `/callback?token=${'x'.repeat(MAX_TRACE_INPUT_CHARS)}`,
     });
-    expect(oversized.finalize(conclusion)?.truncated).toBe(true);
-  });
+    expect(oversized.finalize(conclusion)).toBeUndefined();
 
-  it('folds consecutive identical scrolls with smallest coverage, and keeps scrolls apart when target flags differ', () => {
-    const list = redacted({ ref: { id: 'l1', revision: 'r1' }, role: 'group', name: 'Rows', testId: 'rows', rect: { x: 0, y: 0, width: 390, height: 500 } });
-    const spansRecorder = makeRecorder();
-    spansRecorder.record({ name: 'scroll', direction: 'down', node: list, spans: 0.6 });
-    spansRecorder.record({ name: 'scroll', direction: 'down', node: list, spans: 0.4 });
-    expect(spansRecorder.finalize(conclusion)?.actions[0]).toMatchObject({ name: 'scroll', times: 2, spans: 0.4 });
-
-    const mixed = makeRecorder();
-    mixed.record({ name: 'scroll', direction: 'down', node: list, spans: 0.6 });
-    mixed.record({ name: 'scroll', direction: 'down', node: list });
-    const folded = mixed.finalize(conclusion)?.actions[0];
-    expect(folded).toMatchObject({ name: 'scroll', times: 2 });
-    expect(folded).not.toHaveProperty('spans');
-
-    const flagged = makeRecorder();
-    flagged.record({ name: 'scroll', direction: 'down', node: list });
-    flagged.record({ name: 'scroll', direction: 'down', node: list, twinsWithoutTestId: true });
-    expect(flagged.finalize(conclusion)?.actions.map((action) => (action.name === 'scroll' ? action.target : undefined))).toEqual([
-      { role: 'group', name: 'Rows', testId: 'rows' },
-      { role: 'group', name: 'Rows', testId: 'rows', twinsWithoutTestId: true },
-    ]);
-
-    const earlier = makeRecorder();
-    earlier.record({ name: 'scroll', direction: 'down', node: list, position: { index: 0, of: 2 } });
-    earlier.record({ name: 'scroll', direction: 'down', node: list, position: { index: 0, of: 2 }, countedOnEarlierLook: true });
-    expect(earlier.finalize(conclusion)?.actions).toHaveLength(2);
-
-    const viewportScroll = makeRecorder({ maxActions: 3 });
-    for (let i = 0; i < 5; i += 1) viewportScroll.record({ name: 'scroll', direction: 'down' });
-    viewportScroll.record({ name: 'scroll', direction: 'up' });
-    const trace = viewportScroll.finalize(conclusion)!;
-    expect(trace.actions.map((a) => (a.name === 'scroll' ? [a.direction, a.times] : a.name))).toEqual([['down', 5], ['up', undefined]]);
-    expect(trace.truncated).toBeUndefined();
-    expect(readTraceEntry(JSON.parse(JSON.stringify(buildTraceEntry(trace))))?.payload.actions[0]).toMatchObject({ name: 'scroll', direction: 'down', times: 5 });
+    const long = `/callback?token=${'x'.repeat(MAX_TRACE_INPUT_CHARS)}`;
+    for (const paths of [{ startPath: long }, { startPath: '/login', endPath: long }]) {
+      const redirected = makeRecorder();
+      redirected.record({ name: 'tap', node: upgradeButton });
+      expect(redirected.finalize({ ...conclusion, ...paths })).toBeUndefined();
+      expect(redirected.replayable).toBe(false);
+    }
   });
 
   it('records scrollUntil actions and project tool gaps and reads them back', () => {
     const list = redacted({ ref: { id: 'l1', revision: 'r1' }, role: 'group', name: 'Rows', rect: { x: 0, y: 0, width: 390, height: 500 } });
     const recorder = makeRecorder();
-    recorder.record({ name: 'scrollUntil', text: 'Row 4322', direction: 'down', node: list, spans: 0.6, screens: 7 });
+    recorder.record({ name: 'scrollUntil', text: 'Row 4322', direction: 'down', node: list, screens: 7 });
     recorder.record({ name: 'scrollUntil', text: 'Row 12', direction: 'up', screens: 1 });
     recorder.recordGap('seed_cart');
     const trace = recorder.finalize({ ...conclusion, verify: [{ text: 'coupon from tool', check: 'visible' }] })!;
     expect(trace.verify).toEqual([]);
     expect(trace.actions).toEqual([
-      expect.objectContaining({ name: 'scrollUntil', summary: 'scroll down on group "Rows" until "Row 4322" shows (7 screens)', text: 'Row 4322', direction: 'down', spans: 0.6, target: { role: 'group', name: 'Rows' } }),
+      expect.objectContaining({ name: 'scrollUntil', summary: 'scroll down on group "Rows" until "Row 4322" shows (7 screens)', text: 'Row 4322', direction: 'down', target: { role: 'group', name: 'Rows' } }),
       { name: 'scrollUntil', summary: 'scroll up until "Row 12" shows (1 screen)', text: 'Row 12', direction: 'up' },
       { name: 'tool', summary: 'tool seed_cart' },
     ]);
@@ -260,36 +219,32 @@ describe('TraceRecorder', () => {
       expect(inner.finalize(conclusion)?.actions).toEqual([gap]);
     });
 
-    it('is a no-op when an earlier gap already ends the recording or the recording is truncated', () => {
+    it('is a no-op when an earlier gap already ends the recording, and never revives an incomplete one', () => {
       const afterGap = makeRecorder();
       afterGap.recordGap('seed_cart');
       typeDigits(afterGap);
       afterGap.gapFrom(1, 'minted-token');
       expect(afterGap.finalize(conclusion)?.actions).toEqual([{ name: 'tool', summary: 'tool seed_cart' }]);
 
-      const truncated = makeRecorder({ maxActions: 3 });
-      typeDigits(truncated);
-      truncated.gapFrom(0, 'minted-token');
-      const trace = truncated.finalize(conclusion);
-      expect(trace?.truncated).toBe(true);
-      expect(trace?.actions.map((action) => action.name)).toEqual(['type', 'type', 'type']);
+      const capped = makeRecorder({ maxActions: 3 });
+      typeDigits(capped);
+      capped.gapFrom(0, 'minted-token');
+      expect(capped.finalize(conclusion)).toBeUndefined();
     });
   });
 
-  it('truncates when actions or a gap exceed maxActions, and ignores actions after a gap without truncating', () => {
+  it('records nothing when actions or a gap exceed maxActions, and ignores actions after a gap', () => {
     const overActions = makeRecorder({ maxActions: 2 });
     overActions.record({ name: 'tap', node: upgradeButton });
     overActions.record({ name: 'tap', node: upgradeButton });
     overActions.record({ name: 'tap', node: upgradeButton });
-    expect(overActions.finalize(conclusion)).toMatchObject({ actions: [expect.any(Object), expect.any(Object)], truncated: true });
+    expect(overActions.finalize(conclusion)).toBeUndefined();
 
     const overGap = makeRecorder({ maxActions: 2 });
     overGap.record({ name: 'tap', node: upgradeButton });
     overGap.record({ name: 'tap', node: upgradeButton });
     overGap.recordGap('read_inbox');
-    const gapTruncated = overGap.finalize(conclusion);
-    expect(gapTruncated?.actions.map((action) => action.name)).toEqual(['tap', 'tap']);
-    expect(gapTruncated?.truncated).toBe(true);
+    expect(overGap.finalize(conclusion)).toBeUndefined();
 
     const icon = redacted({ ref: { id: 'i', revision: 'r1' }, role: 'button' });
     const afterGap = makeRecorder({ maxActions: 2 });
@@ -298,9 +253,7 @@ describe('TraceRecorder', () => {
     afterGap.record({ name: 'tap', node: upgradeButton });
     afterGap.record({ name: 'tap', node: icon, position: { index: 1, of: 2 } });
     afterGap.record({ name: 'type', node: upgradeButton, source: { kind: 'literal', value: 'x'.repeat(MAX_TRACE_INPUT_CHARS + 1) } });
-    const prefix = afterGap.finalize(conclusion);
-    expect(prefix?.actions.map((action) => action.name)).toEqual(['tap', 'tool']);
-    expect(prefix?.truncated).toBeUndefined();
+    expect(afterGap.finalize(conclusion)?.actions.map((action) => action.name)).toEqual(['tap', 'tool']);
   });
 
   it('records every node verb, state, drag, upload, navigation, resize, and tab action and reads them back', () => {
@@ -320,7 +273,6 @@ describe('TraceRecorder', () => {
     recorder.record({ name: 'switchTab', tab: 0 });
     recorder.record({ name: 'closeTab', tab: 1 });
     const trace = recorder.finalize({ ...conclusion, startPath: '/board' })!;
-    expect(trace.truncated).toBeUndefined();
     expect(trace.actions).toMatchObject([
       { name: 'hover' },
       { name: 'doubleTap' },
@@ -388,7 +340,6 @@ describe('TraceRecorder: bare-point actions', () => {
     recorder.record({ name: 'tapAt', point: { x: 400, y: 260 }, viewport, under: merged });
     recorder.record({ name: 'tapAt', point: { x: 300, y: 60 }, viewport });
     const trace = recorder.finalize({ ...conclusion, startPath: '/canvas' })!;
-    expect(trace.truncated).toBeUndefined();
     expect(trace.actions).toEqual([
       { name: 'tapAt', summary: 'tap the point (400, 260) on img "Map"', point: { x: 400, y: 260 }, viewport, within: { target: { role: 'img', name: 'Map' }, fx: 0.75, fy: 0.3 } },
       { name: 'tapAt', summary: 'tap the point (400, 260) on group', point: { x: 400, y: 260 }, viewport },
@@ -403,7 +354,6 @@ describe('TraceRecorder: bare-point actions', () => {
     recorder.record({ name: 'dragAt', from: { point: { x: 200, y: 250 }, under: board }, to: { point: { x: 700, y: 600 } }, viewport });
     recorder.record({ name: 'swipeAt', from: { point: { x: 400, y: 250 }, under: board }, to: { point: { x: 200, y: 250 }, under: board }, viewport });
     const trace = recorder.finalize({ ...conclusion, startPath: '/canvas' })!;
-    expect(trace.truncated).toBeUndefined();
     expect(trace.actions).toEqual([
       {
         name: 'dragAt',

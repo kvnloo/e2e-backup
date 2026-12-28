@@ -573,9 +573,11 @@ await agent.act('Enter {name} and tap Create company', {
 
 The [replay cache](/cache) supports simple forms where the agent fills
 each fresh input by reference. Other typed values must come from plain
-params. Name the form or dialog, fixed options and the final button in
-the instruction or plain params. Replay checks alerts and status messages
-against the current input. If a confirmation repeats a fresh value that
+params, including the options it selects. A fresh value can't be part of the
+name or test ID of a control the agent uses. Replay checks alerts and status
+messages against the current input. It recognizes the value only as whole
+words, including percent-encoded or with `+` for spaces in a URL, but not when
+the app shortens or reformats it, such as in a slug. If a confirmation repeats a fresh value that
 also appeared in the instruction or on the starting screen, e2e skips
 recording. For example, if `Daily` is both the reminder name and a fixed
 frequency, `Saved Daily` could refer to either one.

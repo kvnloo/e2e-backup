@@ -22,7 +22,6 @@ steps:
       role: other
       name: Enable microphone
       testId: request-permission
-      selector: id=request-permission
 
   - name: tap
     summary: tap button "Allow"
@@ -40,4 +39,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 99291d9045ab931f2e4d11f44928b950321f8e63c7154177fa1fb857cb9e253d
+# e2e-checksum: 9388032be8ff587cae5a7a330f0b83248f072513d5c6792c121be83e13e0aec6

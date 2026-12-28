@@ -22,7 +22,6 @@ steps:
       role: group
       name: Open modal
       testId: open-modal-button
-      selector: id=open-modal-button
 
   - name: tap
     summary: tap group "Continue" in "Benchmark modal"
@@ -30,7 +29,6 @@ steps:
       role: group
       name: Continue
       testId: continue-button
-      selector: id=continue-button
       within: Benchmark modal
 
   - name: tap
@@ -39,7 +37,6 @@ steps:
       role: button
       name: CONFIRM
       testId: android:id/button1
-      selector: id=android:id/button1
       within: CANCEL
 
 metadata:
@@ -51,4 +48,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: edfd31eb5b3a5f5993a6e085793d379c3d87dc660e990bc22ef78b43232a59b9
+# e2e-checksum: 45e876f68f5400554ff8857ce780842959d95ddc7a320fa2615ee2611dbb38a4

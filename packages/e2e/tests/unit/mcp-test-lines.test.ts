@@ -604,7 +604,7 @@ describe('SessionTestLines', () => {
     expect(noteOf(await session.run('tap', { target: 'n2' }))).toBe('No test line: #n2 is not on the newest screen.');
   });
 
-  it('re-finds an earlier id by the test id the action goes by, so the line names the node the action touched', async () => {
+  it('re-finds an earlier id only while its test id and text both still match', async () => {
     const first: Fake = { id: 'n3', role: 'button', name: 'Delete', testId: 'delete-1', y: 40 };
     const second: Fake = { id: 'n4', role: 'button', name: 'Delete', testId: 'delete-2', y: 80 };
     const moved1: Fake = { id: 'n14', role: 'button', name: 'Delete', testId: 'delete-1', y: 80 };
@@ -618,10 +618,10 @@ describe('SessionTestLines', () => {
     const rowB: Fake = { id: 'n6', role: 'row', text: 'Due', testId: 'row-b', y: 160 };
     const nowA: Fake = { ...rowA, id: 'n15', text: 'Due' };
     const nowB: Fake = { ...rowB, id: 'n16', text: 'Paid' };
-    const rows = await harness({ screen: [rowA, rowB], matches: { 'getByRole("row")': [nowA, nowB], 'getByText("Due")': [nowA], 'getByTestId("row-a")': [nowA] } });
+    const rows = await harness({ screen: [rowA, rowB], matches: { 'getByRole("row")': [nowA, nowB], 'getByTestId("row-a")': [nowA] } });
     rows.show([nowA, nowB]);
     await rows.context.observe();
-    expect(noteOf(await rows.run('tap', { target: 'n5' }))).toBe('Test line: await screen.getByText("Due").tap();');
+    expect(noteOf(await rows.run('tap', { target: 'n5' }))).toBe('No test line: #n5 is not on the newest screen.');
   });
 
   describe('point tools', () => {

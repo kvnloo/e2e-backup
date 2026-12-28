@@ -133,7 +133,7 @@ category a blocked verdict reports as the obstacle.
 | `AUTHENTICATION_FAILED` | The executor concluded that signing in failed inside the app: a product verdict. `AUTH_CREDENTIAL_INVALID` is the blocked counterpart, for a configured credential the app rejects | test | 1 |
 | `STEP_NO_CONCLUSION` | The executor used every turn without calling `complete_step`. The step fails with the agent's last summary | test | 1 |
 | `REPLAY_STALE` | Under `cache.strict` or `--strict-cache`, the step's recording exists but no longer replays: it stopped matching the app, its cache key changed, or it is unreadable or invalid. Not retried; re-record locally in `read-write` mode without `--strict-cache` (and with `cache.strict` off), then commit the updated entry. See [Caching](/cache) | configuration | 2 |
-| `REPLAY_MISSING` | Under `cache.strict` or `--strict-cache`, the step has no complete replayable recording (missing, `truncated`, or recorded with a gap), the cache store is unavailable, or the screen gave no complete accessibility tree to replay against. Not retried; record locally in `read-write` mode without `--strict-cache` (and with `cache.strict` off), or fix the uncacheable step. See [Caching](/cache) | configuration | 2 |
+| `REPLAY_MISSING` | Under `cache.strict` or `--strict-cache`, the step has no complete replayable recording (missing, or recorded with a gap), the cache store is unavailable, or the screen gave no complete accessibility tree to replay against. Not retried; record locally in `read-write` mode without `--strict-cache` (and with `cache.strict` off), or fix the uncacheable step. See [Caching](/cache) | configuration | 2 |
 
 ### Runner codes
 

@@ -87,15 +87,12 @@ function readActionTrace(document: unknown, invalid: (path: string) => undefined
 
   const startPath = readOptional(raw, 'startPath', readInputText);
   const endPath = readOptional(raw, 'endPath', readInputText);
-
-  const truncated = readOptional(raw, 'truncated', accept((value): value is boolean => typeof value === 'boolean'));
   if (startPath === undefined) return invalid('startPath');
   if (endPath === undefined) return invalid('endPath');
-  if (truncated === undefined) return invalid('truncated');
   const assertionDigest = raw['assertionDigest'];
   const assertion = assertionDigest !== undefined;
   if (assertion && !isDigest(assertionDigest)) return invalid('metadata.evidence');
-  if (assertion && raw['truncated'] !== undefined) return invalid('truncated');
+  if (raw['truncated'] !== undefined) return invalid('truncated');
   const actionsRaw = raw['actions'];
   if (!Array.isArray(actionsRaw) || (actionsRaw.length === 0) !== assertion || actionsRaw.length > MAX_TRACE_ACTIONS) {
     return invalid('steps');
@@ -116,8 +113,7 @@ function readActionTrace(document: unknown, invalid: (path: string) => undefined
     if (!isDeepStrictEqual(rawAction, normalized)) return invalid(field);
     actions.push(normalized);
   }
-  const last = actions.at(-1);
-  const prefix = truncated.truncated || last?.name === 'tool';
+  const prefix = actions.at(-1)?.name === 'tool';
   const checks = raw['verify'];
   const verify = prefix && Array.isArray(checks) && !checks.length ? [] : readChecks(checks, (problem) => invalid(`verify${problem}`));
   if (!verify) return undefined;
@@ -141,7 +137,6 @@ function readActionTrace(document: unknown, invalid: (path: string) => undefined
     ...endPath,
     ...(assertion ? { assertionDigest } : {}),
     verify,
-    ...truncated,
     ...(keyedBy === undefined ? {} : { keyedBy }),
   };
 }
@@ -282,14 +277,10 @@ function readRecordedAction(raw: Record<string, unknown>): RecordedAction | unde
 function readScrollAction(raw: Record<string, unknown>, name: 'scroll' | 'scrollUntil', summary: string): RecordedAction | undefined {
   const direction = raw['direction'];
   const target = readOptional(raw, 'target', readDescriptor);
-  const spans = readOptional(raw, 'spans', accept(isFraction));
-  if (!isScrollDirection(direction) || target === undefined || spans === undefined) return undefined;
-  if (name === 'scrollUntil') {
-    const text = readInputText(raw['text']);
-    return text === undefined ? undefined : { name, summary, text, direction, ...target, ...spans };
-  }
-  const times = readOptional(raw, 'times', accept((value): value is number => isIndex(value) && value >= 2));
-  return times === undefined ? undefined : { name, summary, direction, ...target, ...times, ...spans };
+  if (!isScrollDirection(direction) || target === undefined) return undefined;
+  if (name === 'scroll') return { name, summary, direction, ...target };
+  const text = readInputText(raw['text']);
+  return text === undefined ? undefined : { name, summary, text, direction, ...target };
 }
 
 function readPointEnd(document: unknown): TracePointEnd | undefined {
@@ -348,7 +339,7 @@ function readObject(document: unknown): Record<string, unknown> | undefined {
 function readDescriptor(document: unknown): TraceTargetDescriptor | undefined {
   const raw = readObject(document);
   if (raw === undefined) return undefined;
-  const descriptor: Record<string, string | true | TracePosition> = {};
+  const descriptor: Record<string, string | TracePosition> = {};
   for (const field of DESCRIPTOR_FIELDS) {
     const value = raw[field];
     if (value === undefined) continue;
@@ -360,14 +351,6 @@ function readDescriptor(document: unknown): TraceTargetDescriptor | undefined {
     const position = readPosition(raw['position']);
     if (position === undefined) return undefined;
     descriptor['position'] = position;
-  }
-  if (raw['twinsWithoutTestId'] !== undefined) {
-    if (raw['twinsWithoutTestId'] !== true || descriptor['testId'] === undefined) return undefined;
-    descriptor['twinsWithoutTestId'] = true;
-  }
-  if (raw['countedOnEarlierLook'] !== undefined) {
-    if (raw['countedOnEarlierLook'] !== true || (descriptor['position'] === undefined && descriptor['twinsWithoutTestId'] === undefined)) return undefined;
-    descriptor['countedOnEarlierLook'] = true;
   }
   return descriptor;
 }
@@ -398,11 +381,10 @@ function readProvenance(document: unknown): ActionTrace['recordedFor'] {
   const actor = readOptional(raw, 'actor', (value) => readBoundedText(value, MAX_TRACE_DESCRIPTOR_CHARS));
   if (actor === undefined) return undefined;
   const digest = raw['callDigest'];
-  if (digest === null || isDigest(digest)) return { testId, targetId, callDigest: digest, ...callIndex, ...actor };
+  if (instructionDigest === undefined && (digest === null || isDigest(digest))) return { testId, targetId, callDigest: digest, ...callIndex, ...actor };
   if (!isDigest(instructionDigest)) return undefined;
-  const identityDigest = readOptional(raw, 'identityDigest', accept(isDigest));
-  if (agent === undefined || identityDigest === undefined) return undefined;
-  return { testId, targetId, instructionDigest, ...paramsDigest, ...callIndex, ...agent, ...actor, ...identityDigest };
+  if (agent === undefined) return undefined;
+  return { testId, targetId, instructionDigest, ...paramsDigest, ...callIndex, ...agent, ...actor, ...(isDigest(digest) ? { callDigest: digest } : {}) };
 }
 
 function readInputPaths(value: unknown): readonly string[] | undefined {

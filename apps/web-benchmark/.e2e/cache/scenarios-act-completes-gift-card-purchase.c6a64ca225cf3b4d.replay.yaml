@@ -27,7 +27,6 @@ steps:
       name: gift_card_amount_option_undefined
       text: $25
       testId: amount-25
-      twinsWithoutTestId: true
 
   - name: type
     summary: type "friend@example.com" into textbox "{{recipient_email_label}}"
@@ -55,4 +54,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 1c31c21f3a3aaab1f7b7576c79995ef96aa5fc26d2403171c4b63ccbbd8ca506
+# e2e-checksum: 505358730eb9a16990736c426cbddb44555f0c9dcf1e3f0ef0c1d0e55a9994c6

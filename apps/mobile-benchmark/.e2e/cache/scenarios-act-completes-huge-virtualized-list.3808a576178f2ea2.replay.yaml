@@ -27,7 +27,6 @@ steps:
       role: group
       name: Row 0512
       testId: row-512
-      selector: id=row-512
 
 metadata:
   key: 3808a576178f2ea21c7de4c64e4ce88b5f0f2e5f547344bd5a335bb4203dcebf
@@ -38,4 +37,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 4005ef0b4086649b34aed3675b4b64cfbcd38395d2e13b74a1b7843013baccce
+# e2e-checksum: 161dfeed870f6231252027f65fe9bebb76aa5e15704b8b83da7cb30e2427484f

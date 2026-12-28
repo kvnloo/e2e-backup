@@ -25,7 +25,6 @@ steps:
       role: group
       name: Trail Mix, 500 g · $6.99
       testId: product-trail-mix-500
-      selector: id=product-trail-mix-500
       within: Add exactly 2 × Trail Mix 500 g to the cart, then review the cart
 
   - name: tap
@@ -34,7 +33,6 @@ steps:
       role: group
       name: +
       testId: quantity-increase
-      selector: id=quantity-increase
 
   - name: tap
     summary: tap group "Add to cart"
@@ -42,7 +40,6 @@ steps:
       role: group
       name: Add to cart
       testId: add-to-cart
-      selector: id=add-to-cart
 
   - name: tap
     summary: tap group "Cart (2)" in "Add exactly 2 × Trail Mix 500 g to the …"
@@ -50,7 +47,6 @@ steps:
       role: group
       name: Cart (2)
       testId: open-cart
-      selector: id=open-cart
       within: Add exactly 2 × Trail Mix 500 g to the cart, then review the cart
 
 metadata:
@@ -62,4 +58,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6.3-astra
 
-# e2e-checksum: 3709f528809d1c579a3fbd0de74b9ee3a8128f7a12ac332a624a4493fae76bc0
+# e2e-checksum: 4341e2a359485db1453fa6bd5e9189c21e0c0b9895fc66c92ee857542d1781bb

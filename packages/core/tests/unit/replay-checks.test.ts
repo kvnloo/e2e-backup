@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { parentsOf } from '../../src/agent/actions.ts';
 import { resultLocator } from '../../src/cache/relocate.ts';
 import { redactNode, type RedactedNode } from '../../src/agent/observation.ts';
-import { bindRowChecks, checkFailure, checksHold, readChecks } from '../../src/cache/checks.ts';
+import { checkFailure, checksHold, readChecks } from '../../src/cache/checks.ts';
 import type { SemanticNode } from '../../src/engine/contract.ts';
 
 function node(id: string, fields: Omit<SemanticNode, 'ref'>): RedactedNode {
-  return redactNode({ ref: { id, revision: 'r' }, ...fields }, (text) => text);
+  return redactNode({ ref: { id, revision: 'r' }, ...fields }, { redact: (text) => text, redactCut: (text) => text });
 }
 
 const saved = { testId: 'result', check: 'exact', expected: 'Saved' } as const;
@@ -30,43 +30,10 @@ describe('replay checks', () => {
     ]) expect(readChecks([saved, clause])).toBeUndefined();
   });
 
-  it('follows a tapped row whose own button and sibling count both change', () => {
-    const card = (action: string, likes: string, state: string, title = 'Budget post') => {
-      const heading = node('title', { role: 'heading', name: title });
-      const status = node('state', { role: 'status', name: state, text: state });
-      const buttons = [node('act', { role: 'button', name: action }), node('likes', { role: 'button', name: likes })];
-      return [node('card', { role: 'article', testId: 'post', children: [heading, status, ...buttons] }), heading, status, ...buttons] as const;
-    };
-    const before = card('Archive', 'Like 12', 'Active');
-    const after = card('Restore', 'Like 13', 'Archived');
-    const nodes = new Map(after.map((item) => [item.ref.id, item]));
-    const checks = [{ ...resultLocator(after[2], 'visible', nodes, parentsOf(nodes)), check: 'visible' }] as const;
-    const taps = new Map([['post', { row: before[0], id: 'act', path: '/' }]]);
-    const bound = bindRowChecks(checks, taps, '/', after)!;
-    expect(checkFailure(bound, before, after)).toBeUndefined();
-    expect(checkFailure(bound, before, card('Restore', 'Like 13', 'Archived', 'Forecast'))).toBe('check 1 (visible) failed');
-  });
-
-  it.each([true, false])('checks every sibling button when the status changes (stable ID %s)', (stable) => {
-    const row = (text: string, name: string) => {
-      const status = node('status', { text, ...(stable && { testId: 'payment' }) });
-      const badge = node('badge', { text: 'Active' });
-      const buttons = [node('archive', { role: 'button', name: 'Archive' }), node('title', { role: 'button', name })];
-      return [node('row', { role: 'row', testId: 'item', children: [status, badge, ...buttons] }), status, badge, ...buttons] as const;
-    };
-    const paid = row('Paid', 'Budget');
-    const nodes = new Map(paid.map((item) => [item.ref.id, item]));
-    const locator = resultLocator(paid[1], 'exact', nodes, parentsOf(nodes));
-    const checks = [{ ...locator, check: 'exact', expected: 'Paid' }] as const;
-    expect(checkFailure(checks, row('Pending', 'Budget'), paid)).toBeUndefined();
-    expect(checkFailure(checks, row('Pending', 'Budget'), row('Paid', 'Forecast'))).toBe('check 1 (exact) failed');
-    expect(checkFailure(checks, row('Pending', 'Forecast'), paid)).toBe('ambiguous-baseline');
-  });
-
   it('keeps a picked result on the intended invoice when rows reorder or disappear', () => {
-    const invoice = (id: string, text: string, title = id) => {
+    const invoice = (id: string, text: string) => {
       const status = node(id + '-status', { testId: 'result', text });
-      const label = node(id + '-title', { text: title });
+      const label = node(id + '-title', { text: id });
       return [node(id, { role: 'listitem', testId: id, children: [status, label] }), status, label] as const;
     };
     const paid = invoice('invoice-427', 'Paid');
@@ -76,13 +43,8 @@ describe('replay checks', () => {
     const checks = [{ ...locator, check: 'exact', expected: 'Paid' }] as const;
     const before = [...invoice('invoice-427', 'Pending'), ...other];
     expect(checkFailure(checks, before, [...other, ...paid])).toBeUndefined();
-    const byText = [{ withinTestId: 'invoice-427', withinLabel: 'invoice-427', text: 'Paid', check: 'visible' }] as const;
-    expect(checkFailure(byText, before, [...other, ...paid])).toBeUndefined();
-    expect(checkFailure(byText, invoice('invoice-427', 'Pending', 'Other'), paid)).toBe('ambiguous-baseline');
     expect(checkFailure(checks, before, [...other, ...invoice('invoice-427', 'Declined')])).toBe('check 1 (exact) failed');
     expect(checkFailure(checks, before, other)).toBe('check 1 (exact) failed');
-    expect(checkFailure(checks, before, invoice('invoice-427', 'Paid', 'Forecast'))).toBe('check 1 (exact) failed');
-    expect(checkFailure(checks, invoice('invoice-427', 'Pending', 'Forecast'), paid)).toBe('ambiguous-baseline');
   });
 
   it('checks the entire filtered list when its text lives on its children', () => {

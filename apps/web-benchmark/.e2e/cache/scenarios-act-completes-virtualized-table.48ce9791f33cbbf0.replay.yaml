@@ -22,7 +22,6 @@ steps:
     direction: down
     target:
       testId: table-viewport
-    spans: 0.3083
 
   - name: tap
     summary: tap button "Claim"
@@ -40,4 +39,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6.3-astra
 
-# e2e-checksum: ade685db2d4a2d5c0f9ffd697c14a05e47ffa42a06945d2a9e8ef01b4d1ca0fc
+# e2e-checksum: bc6b02eecf36b610cbcf0b8a9b839f4348fa70836b5fe472ddefc8729032c230

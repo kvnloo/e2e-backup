@@ -162,7 +162,7 @@ describe('cached action on a stale node', () => {
     { change: 'the twins swap places', after: ['secondary', 'primary'], retried: false },
     { change: 'the first twin leaves and another arrives', after: ['secondary', 'tertiary'], retried: false },
     { change: 'the twins keep their places', after: ['primary', 'secondary'], retried: true },
-    { change: 'the only target gets a new test ID', after: ['secondary'], retried: true },
+    { change: 'the only target gets a new test ID', after: ['secondary'], retried: false },
   ])('holds a drop target to a test ID the recording did not capture when $change', async ({ after, retried }) => {
     const project = createProject({ 'tests/move.e2e.ts': SUITE });
     const status: ScriptedNode = { id: 'status', role: 'status', name: 'Result', text: 'Ready' };

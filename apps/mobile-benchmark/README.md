@@ -54,7 +54,7 @@ with none. Both platforms' entries are recorded on a Mac with `test:agent`
 API 36 emulator, and committed in the same pull request as the scenario
 change. Android runs with `--strict-cache`, so an `agent.act` never calls
 the model: a recording that no longer replays fails its step as
-`REPLAY_STALE`, and a step with none, or with a `gap` or `truncated` one, as
+`REPLAY_STALE`, and a step with none, or with a `gap`, as
 `REPLAY_MISSING`. The scenarios tagged `live` type a value read off the
 screen, which records as a gap, so the strict
 pass leaves them out and a second pass runs them with the model.

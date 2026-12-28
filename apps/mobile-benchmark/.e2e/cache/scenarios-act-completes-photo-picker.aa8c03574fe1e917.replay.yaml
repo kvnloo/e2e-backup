@@ -22,7 +22,6 @@ steps:
       role: other
       name: Choose photo
       testId: choose-photo
-      selector: id=choose-photo
 
   - name: tap
     summary: tap image "Photo, October 15, 10:27 AM"
@@ -30,7 +29,6 @@ steps:
       role: image
       name: Photo, October 15, 10:27 AM
       testId: PXGGridLayout-Info
-      selector: id=PXGGridLayout-Info
 
 metadata:
   key: aa8c03574fe1e91783db265df1fb9d62144b65a38f575a6dc2acc05f67f34159
@@ -41,4 +39,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 8de3a78066aec7d9589f71f9e778e549391153b3426598605f7a223b26cdbf1c
+# e2e-checksum: 364db6ad2a756d2735f803ba6456436d5a63acc586a42c3a1d27347d0b445370

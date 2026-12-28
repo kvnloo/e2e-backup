@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import { Document, isMap, isScalar, isSeq, LineCounter, parseDocument, Scalar, visit } from 'yaml';
 import { canonicalDigest } from '../internal/ids.ts';
 import { callDigest, contextFingerprint } from './identity.ts';
@@ -9,15 +8,14 @@ export const RECORDING_SUFFIX = '.replay.yaml';
 
 const MAX_SLUG_CHARS = 60;
 
-const EDIT_HEADER = '# Edit checks and steps here. Delete this file to record again.';
-const REVIEW_HEADER = '# Review only. Delete this file to record again.';
+const HEADER = '# Edit checks and steps here. Delete this file to record again.';
 const CHECKSUM_PREFIX = '# e2e-checksum: ';
 const CHECKSUM_LINE = /(?:^|\n)# e2e-checksum: ([a-f0-9]{64})[ \t]*(?:\n[ \t]*(?:#(?! e2e-checksum: )[^\n]*)?)*$/u;
 
 const LINE_ENDS_IN_WHITESPACE = /[ \t]$/mu;
 
 const SECTION_STARTS = new Set(['prompt', 'startPath', 'verify', 'steps', 'metadata']);
-const FIELDS = new Set(['format', 'test', 'target', 'actor', 'prompt', 'summary', 'startPath', 'endPath', 'truncated', 'steps', 'verify', 'metadata']);
+const FIELDS = new Set(['format', 'test', 'target', 'actor', 'prompt', 'summary', 'startPath', 'endPath', 'steps', 'verify', 'metadata', 'truncated']);
 
 export interface ParsedRecording {
   readonly keyHash: unknown;
@@ -26,10 +24,10 @@ export interface ParsedRecording {
 }
 
 export function serializeRecording(keyHash: string, entry: TraceEntry, prompt?: string): string | undefined {
-  const { recordedFor, recordedBy, keyedBy, assertionDigest, summary, actions, startPath, endPath, truncated, verify, executor: _executor, ...unknown } = entry.payload;
+  const { recordedFor, recordedBy, keyedBy, assertionDigest, summary, actions, startPath, endPath, verify, executor: _executor, ...unknown } = entry.payload;
   if (Object.keys(unknown).length) return undefined;
   const assertion = assertionDigest !== undefined;
-  if (assertion && (actions.length || truncated !== undefined)) return undefined;
+  if (assertion && actions.length) return undefined;
   const document = {
     format: entry.schemaVersion,
     test: recordingTitle(recordedFor),
@@ -39,7 +37,6 @@ export function serializeRecording(keyHash: string, entry: TraceEntry, prompt?: 
     summary: assertion ? undefined : summary,
     startPath,
     endPath,
-    truncated,
     verify,
     steps: assertion ? undefined : actions,
     metadata: {
@@ -71,12 +68,8 @@ export function serializeRecording(keyHash: string, entry: TraceEntry, prompt?: 
       if (typeof value === 'string' && value.includes('\n') && LINE_ENDS_IN_WHITESPACE.test(value)) scalar.type = Scalar.QUOTE_DOUBLE;
     },
   });
-  const header = assertion || verify.length === 0 || actions.some((action) => 'derived' in action) ? REVIEW_HEADER : EDIT_HEADER;
-  const body = `${header}\n\n${yaml.toString({ lineWidth: 0, minContentWidth: 0, doubleQuotedMinMultiLineLength: Infinity })}\n`;
-  const text = `${body}${CHECKSUM_PREFIX}${canonicalDigest(plain)}\n`;
-  const parsed = parseYaml(text);
-  if ('reason' in parsed || isEdited(text, parsed.value) || !isDeepStrictEqual(parsed.value, plain)) return undefined;
-  return text;
+  const body = `${HEADER}\n\n${yaml.toString({ lineWidth: 0, minContentWidth: 0, doubleQuotedMinMultiLineLength: Infinity })}\n`;
+  return `${body}${CHECKSUM_PREFIX}${canonicalDigest(plain)}\n`;
 }
 
 export function parseRecording(source: string): ParsedRecording | { readonly reason: string } {
@@ -176,7 +169,7 @@ function normalizeLineEndings(text: string): string {
 
 export function recordingTitle(source: ActionTrace['recordedFor']): string | undefined {
   if (!source) return undefined;
-  if ('callDigest' in source) return source.testId.replace(/\p{Cc}/gu, ' ');
+  if (!('instructionDigest' in source)) return source.testId.replace(/\p{Cc}/gu, ' ');
   return source.testId.split('::').map((part, index) => {
     try {
       return (index === 0 ? part : decodeURIComponent(part)).replace(/\p{Cc}/gu, ' ');

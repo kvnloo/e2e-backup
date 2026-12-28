@@ -22,7 +22,6 @@ steps:
       role: radio
       name: Medium
       testId: size-medium
-      selector: id=size-medium
 
   - name: tap
     summary: tap checkbox "Cheese"
@@ -30,7 +29,6 @@ steps:
       role: checkbox
       name: Cheese
       testId: topping-cheese
-      selector: id=topping-cheese
 
   - name: tap
     summary: tap checkbox "Olives"
@@ -38,14 +36,12 @@ steps:
       role: checkbox
       name: Olives
       testId: topping-olives
-      selector: id=topping-olives
 
   - name: tap
     summary: tap switch "rush-delivery"
     target:
       role: switch
       testId: rush-delivery
-      selector: id=rush-delivery
 
   - name: tap
     summary: tap textbox "Ring the doorbell twice"
@@ -53,7 +49,6 @@ steps:
       role: textbox
       testId: delivery-notes
       placeholder: Ring the doorbell twice
-      selector: id=delivery-notes
 
   - name: dismissKeyboard
     summary: dismiss the keyboard
@@ -64,7 +59,6 @@ steps:
       role: other
       name: Place order
       testId: place-order
-      selector: id=place-order
 
 metadata:
   key: 713b01f6474b7565a5836794bcc210f227fae0fb45d9347181e4e1544e8e995e
@@ -75,4 +69,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 36ce9d5bc114a45869f4fe0574edf7c49c9883f9c23d3eef4bb63bbef4046c45
+# e2e-checksum: 88ef64e72cde509955727579cb240d75c884cd63b7fd49832a5930c7ee2c15fe

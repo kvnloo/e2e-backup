@@ -22,7 +22,6 @@ steps:
     target:
       role: scroll-view
       name: Pull down to refresh and reveal your reward
-    spans: 0.8673
 
   - name: tap
     summary: tap other "Claim reward"
@@ -30,8 +29,6 @@ steps:
       role: other
       name: Claim reward
       testId: claim-button
-      selector: id=claim-button
-      twinsWithoutTestId: true
 
 metadata:
   key: 285b4f3a766332a5c3fc7083f7bb3798d0d9efa3034be7812b9ac91d876e8c64
@@ -42,4 +39,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 319de53a179c997d3c86bde30a1d5d5c71f5af7df36a422be26c3fe2aa6c98ac
+# e2e-checksum: 0ceb2855bba171ed7bdfa06ee8b4dc5d1519b2d06082d4aa1901a1bbcfb4c6e5

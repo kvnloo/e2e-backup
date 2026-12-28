@@ -17,12 +17,14 @@ verify:
 
 steps:
   - name: scrollUntil
-    summary: scroll down on scroll-view until "Accept terms" shows (1 screen)
+    summary: scroll down on scroll-view (1 of 1) until "Accept terms" shows (1 screen)
     text: Accept terms
     direction: down
     target:
       role: scroll-view
-    spans: 0.8673
+      position:
+        index: 0
+        of: 1
 
   - name: scroll
     summary: scroll down on scroll-view (1 of 1)
@@ -32,8 +34,15 @@ steps:
       position:
         index: 0
         of: 1
-    times: 2
-    spans: 0.8673
+
+  - name: scroll
+    summary: scroll down on scroll-view (1 of 1)
+    direction: down
+    target:
+      role: scroll-view
+      position:
+        index: 0
+        of: 1
 
   - name: tap
     summary: tap other "Accept terms"
@@ -41,7 +50,6 @@ steps:
       role: other
       name: Accept terms
       testId: accept-terms
-      selector: id=accept-terms
 
   - name: tap
     summary: tap other "Continue"
@@ -49,7 +57,6 @@ steps:
       role: other
       name: Continue
       testId: continue-button
-      selector: id=continue-button
 
 metadata:
   key: 75091c2fc03700265914f5f30acabd2c842a84d5b118090b7304043fcf2d0bb2
@@ -60,4 +67,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: ae6991c88fbe80e38463e851586f4f5901edf7ed3dd814da187c8e54aad9e666
+# e2e-checksum: e420a70dae467db5657e05a976750e7d6696b49c84a3741744e7785df04f14a8

@@ -124,10 +124,10 @@ export function keyContext(key: TraceKeyContext): TraceKeyContext {
 
 export function callDigest(step: ActionTrace['recordedFor']): string | undefined {
   if (!step) return undefined;
-  if ('callDigest' in step) return step.callDigest ?? undefined;
-  const { testId, targetId, callIndex, agent, actor, identityDigest } = step;
+  if (step.callDigest !== undefined || !('instructionDigest' in step)) return step.callDigest ?? undefined;
+  const { testId, targetId, callIndex, agent, actor } = step;
   if (step.paramsDigest === undefined || callIndex === undefined || agent === undefined) return undefined;
-  return canonicalDigest([testId, targetId, step.instructionDigest, step.paramsDigest, callIndex, agent, identityDigest ?? null, actor ?? null]);
+  return canonicalDigest([testId, targetId, step.instructionDigest, step.paramsDigest, callIndex, agent, null, actor ?? null]);
 }
 
 export function contextFingerprint(context: ActionTrace['keyedBy']): string | undefined {

@@ -22,7 +22,6 @@ steps:
       role: other
       name: Hold me
       testId: long-press-target
-      selector: id=long-press-target
 
   - name: swipeAt
     summary: Swipe left across the card
@@ -56,7 +55,6 @@ steps:
       role: other
       name: Double-tap me
       testId: double-tap-target
-      selector: id=double-tap-target
 
 metadata:
   key: f514b70be1f98407cdc5089030d24ffd1fa498c2e6ba33cf42131d6725224be7
@@ -67,4 +65,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 8bb25f1375b186ad416ee613f9f2f61afd2c17470348716ec28ad2e5f8fb46ba
+# e2e-checksum: 263fbcacca7f25d8b2e90e8949dd0306ceb14b6d405399523eab7847687573fc

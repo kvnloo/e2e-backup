@@ -22,7 +22,6 @@ steps:
     direction: down
     target:
       testId: feed
-    spans: 0.3083
 
   - name: tap
     summary: tap button "Claim"
@@ -40,4 +39,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: d86eb76f32d87376bad86ceeb64457b97624df3325bf72b6ff65fabc74f2d018
+# e2e-checksum: 2042ff0f6ae4e6f0c301c1ba4494c3cd44e3d8dba51ec30f7a4bf240de689707

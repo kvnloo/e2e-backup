@@ -22,7 +22,6 @@ steps:
       role: group
       name: Hold me
       testId: long-press-target
-      selector: id=long-press-target
       within: Step 1 of 3
 
   - name: swipeAt
@@ -51,7 +50,6 @@ steps:
       role: group
       name: Double-tap me
       testId: double-tap-target
-      selector: id=double-tap-target
       within: Step 3 of 3
 
 metadata:
@@ -63,4 +61,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 875e5cc3e219bceff0b17e105726c22a63336d66893ebbfab4a773967889d3b4
+# e2e-checksum: 0c222cb4e5a137a71b1df987fa1a1eb70e7caa5038edf16bdfd54db4901567a2

@@ -13,20 +13,15 @@ export function withinParts(within: string): readonly string[] {
   }
 }
 
-function firstLeaf(node: RedactedNode, skipButtons: boolean, except?: string): RedactedNode | undefined {
+export function firstLeafText(node: RedactedNode, skipButtons = false, except?: string): string | undefined {
   for (const child of node.children ?? []) {
     if (child.states?.hidden || child.ref.id === except || (skipButtons && child.role === 'button')) continue;
     const own = (child.children?.length ?? 0) === 0 ? (child.text ?? child.name ?? '').trim() : '';
-    if (own !== '') return child;
-    const deeper = firstLeaf(child, skipButtons, except);
+    if (own !== '') return own;
+    const deeper = firstLeafText(child, skipButtons, except);
     if (deeper !== undefined) return deeper;
   }
   return undefined;
-}
-
-export function firstLeafText(node: RedactedNode, skipButtons = false, except?: string): string | undefined {
-  const leaf = firstLeaf(node, skipButtons, except);
-  return (leaf?.text ?? leaf?.name)?.trim();
 }
 
 function contains(node: RedactedNode, id: string): boolean {
@@ -57,18 +52,13 @@ export function enclosingRow(id: string, nodes: ReadonlyMap<string, RedactedNode
   return undefined;
 }
 
-interface RowButton {
-  readonly id: string;
-  readonly label: string;
-}
-
-function rowButtons(row: RedactedNode, except?: string): RowButton[] {
-  const buttons: RowButton[] = [];
+function rowButtons(row: RedactedNode, except: string): string[] {
+  const buttons: string[] = [];
   const visit = (node: RedactedNode) => {
     if (node.states?.hidden || node.ref.id === except) return;
     if (node.role === 'button') {
       const label = ownLabel(node) ?? firstLeafText(node);
-      if (label) buttons.push({ id: node.ref.id, label });
+      if (label && /[\p{L}\p{N}]/u.test(label)) buttons.push(label);
     } else {
       node.children?.forEach(visit);
     }
@@ -77,57 +67,18 @@ function rowButtons(row: RedactedNode, except?: string): RowButton[] {
   return buttons;
 }
 
-function identifyingButtons(buttons: readonly RowButton[]): string[] {
-  return buttons.map(({ label }) => label).filter((label) => /[\p{L}\p{N}]/u.test(label));
+export function rowTitle(row: RedactedNode): string | undefined {
+  const heading = row.role === 'article' ? sectionHeading(row) : undefined;
+  return heading ?? firstLeafText(row, true);
 }
 
-function identifiedByTitle(row: RedactedNode, buttons: readonly string[], except?: string): boolean {
-  return buttons.length > MAX_ROW_BUTTONS || (row.role === 'article' && sectionHeading(row, except) !== undefined);
-}
-
-export function rowTitle(row: RedactedNode, except?: string): string | undefined {
-  const heading = row.role === 'article' ? sectionHeading(row, except) : undefined;
-  return heading ?? firstLeafText(row, true, except);
-}
-
-export function rowLabel(row: RedactedNode, except: string | undefined, leaf: string | undefined, groups: readonly string[] = []): string | undefined {
+export function rowLabel(row: RedactedNode, except: string, leaf: string | undefined, groups: readonly string[]): string | undefined {
   const name = groups.length || !leaf ? ownLabel(row) : undefined;
-  const buttons = identifyingButtons(rowButtons(row, except));
-  const labels = [...groups, ...(identifiedByTitle(row, buttons, except) ? [] : buttons), leaf, name].filter(Boolean);
+  const buttons = rowButtons(row, except);
+  const titled = buttons.length > MAX_ROW_BUTTONS || (row.role === 'article' && sectionHeading(row, except) !== undefined);
+  const labels = [...groups, ...(titled ? [] : buttons), leaf, name].filter(Boolean);
   const label = labels.length > 1 ? JSON.stringify(labels) : labels[0];
   return label && collapseText(label);
-}
-
-export function resultScopeLabel(parent: RedactedNode, resultId?: string): string | undefined {
-  if (parent.role === 'row' || parent.role === 'listitem' || parent.role === 'article') {
-    return rowLabel(parent, resultId, rowTitle(parent, resultId));
-  }
-  const label = ownLabel(parent);
-  return label && collapseText(label);
-}
-
-export function priorScopeLabel(parent: RedactedNode): string | undefined {
-  return resultScopeLabel(parent, firstLeaf(parent, true)?.ref.id);
-}
-
-export function scopeBeforeTap(before: RedactedNode, after: RedactedNode, tapped: string, priorResult: string | undefined, result: string): string | undefined {
-  if (before.role !== after.role || !['row', 'listitem', 'article'].includes(before.role ?? '')) return undefined;
-  const prior = rowButtons(before, priorResult);
-  const index = prior.findIndex((button) => button.id === tapped);
-  if (index < 0) return undefined;
-  const next = rowButtons(after, result);
-  if (next.length === prior.length) next.splice(index, 1);
-  prior.splice(index, 1);
-  const leaf = rowTitle(after, result);
-  const kept = identifyingButtons(prior);
-  const shown = identifyingButtons(next);
-  const titled = identifiedByTitle(before, kept, priorResult) && identifiedByTitle(after, shown, result);
-  if (!titled && (kept.length !== shown.length || kept.some((label, i) => label !== shown[i]))) return undefined;
-  if (!leaf && (ownLabel(before) !== ownLabel(after) || (!kept.length && !ownLabel(after)))) return undefined;
-  if (rowTitle(before, priorResult) !== leaf) {
-    if (priorResult !== undefined || rowTitle(before, firstLeaf(before, true)?.ref.id) !== leaf) return undefined;
-  }
-  return rowLabel(before, priorResult, leaf);
 }
 
 export function ownLabel(node: RedactedNode): string | undefined {

@@ -19,7 +19,22 @@ steps:
   - name: scroll
     summary: scroll down
     direction: down
-    times: 5
+
+  - name: scroll
+    summary: scroll down
+    direction: down
+
+  - name: scroll
+    summary: scroll down
+    direction: down
+
+  - name: scroll
+    summary: scroll down
+    direction: down
+
+  - name: scroll
+    summary: scroll down
+    direction: down
 
   - name: tap
     summary: tap group "Accept terms" in "Deterministic agreement paragraph 8 of …"
@@ -27,7 +42,6 @@ steps:
       role: group
       name: Accept terms
       testId: accept-terms
-      selector: id=accept-terms
       within: Deterministic agreement paragraph 8 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.
 
   - name: tap
@@ -36,7 +50,6 @@ steps:
       role: group
       name: Continue
       testId: continue-button
-      selector: id=continue-button
 
 metadata:
   key: 17659c568cb9a693a7cba142d20fb1b1552cc141f166c7bdb35cbaf9239a17b6
@@ -47,4 +60,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: be87b539d5adc03004fccef91bb52aeff6d7c662b422e65df66210fbb1d82b04
+# e2e-checksum: 0793d9310574c553ba5afb4c1fb058c4f487468f369c86765bc27c73e7c8525a

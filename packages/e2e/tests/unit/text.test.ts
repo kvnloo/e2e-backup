@@ -1,6 +1,6 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { bound, boundIsAmbiguous, compareText, compileTextMatcher, matchesText, normalizeRegexpFlags, normalizeText, toTextPattern } from '@e2e-dev/core/lib/internal/text';
+import { bound, compareText, compileTextMatcher, matchesText, normalizeRegexpFlags, normalizeText, toTextPattern } from '@e2e-dev/core/lib/internal/text';
 
 describe('normalizeText', () => {
   it('trims and collapses unicode whitespace runs to one ASCII space', () => {
@@ -96,16 +96,5 @@ describe('bound', () => {
     expect(bound('abcdefghij', 5)).toBe('abcd…');
     expect(bound(`abc😀def`, 5)).toBe('abc…');
     expect(bound(`ab😀def`, 5)).toBe('ab😀…');
-  });
-});
-
-describe('boundIsAmbiguous', () => {
-  it('holds for text bound cuts and for text that ends like one of its cuts, and for nothing else', () => {
-    expect(boundIsAmbiguous('abcdef', 5)).toBe(true);
-    expect(boundIsAmbiguous('abcd…', 5)).toBe(true);
-    expect(boundIsAmbiguous('abc…', 5)).toBe(true);
-    expect(boundIsAmbiguous('abcde', 5)).toBe(false);
-    expect(boundIsAmbiguous('ab…', 5)).toBe(false);
-    expect(boundIsAmbiguous('loading…', 300)).toBe(false);
   });
 });

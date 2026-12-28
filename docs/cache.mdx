@@ -185,6 +185,9 @@ await expect(screen.getByRole('heading', { name })).toBeVisible();
 
 Use `unique()` for values you enter into fields. Use plain params for
 choices and targets so a new plan or row gets a new recording.
+If the app puts a new id in the URL or a test ID on every run, replay stops
+where the recording relies on it. Seed a fixed record, or drive that part
+with `screen` calls.
 See [fresh input limits](/reference/agent#unique).
 
 For preview URLs that change on every deploy, set a stable
@@ -214,9 +217,10 @@ model calls:
 
 ## How a replay works
 
-1. **Check the starting screen** to make sure the app is on the same route.
+1. **Check the starting screen** to make sure the app is on the same URL path.
 2. **Replay each recorded action** using the target saved in the recording.
-   e2e waits for controls to appear and stops if a match is ambiguous.
+   e2e waits for controls to appear and stops if nothing matches exactly or
+   a match is ambiguous.
 3. **Run the replay checks.** If the result already shows before the next
    action, e2e stops before dispatching it. An alert seen during recording can appear again before the same action. A new or changed alert stops replay. After the final action, every check must pass.
 4. **Finish with zero model calls**, or hand off to the agent with a
@@ -231,32 +235,28 @@ checks async content, use `agent.waitFor` instead of `agent.assert`.
 
 <Accordion title="How replay matches points, drags, and retries">
 A tap, hover, or drag at a point recorded inside a control waits until the
-point lands inside that control on screen. A drag that waits for one end
-stops if a control named like the other end appears meanwhile, or leaves
-while the recorded point has to pick between them. A drag with an ambiguous
-drop point stops even while a source already on screen is still loading
-(hidden, without a box, or out of view). A source not on screen yet still
-waits.
+point lands inside that control on screen. Replay doesn't scroll to look for
+it. A drag waits for both ends to be on screen together.
 
-Once replay matches a control by test ID, it keeps that ID while waiting or
-retrying the action. A same-named replacement without that ID can't take its
-place. Retries also check the control's observed role, name, placeholder, and
-input purpose, including details absent from the recording. If the control had
-a test ID and same-named controls were on screen, the retry needs that test ID
-too.
+When identical controls have no test ID, the recording stores which one was
+used and how many there were, such as the second of three. Replay stops if
+the count changes.
+
+Retries find the control again with the same recorded target. They also check
+its observed role, name, text, test ID, placeholder, and input purpose, so a
+replacement that differs in any of them can't take its place.
 </Accordion>
 
-<Accordion title="What counts as the same route">
-A route includes the origin, path, and query parameters, ignoring dynamic
-IDs, tokens, timestamps, and fragments. For example,
-`/orders/42?t=1727780000` and `/orders/7?t=1727780999` match as the same
-route, while `?tab=notes` vs `?tab=billing` or `/products/a` vs
-`/products/b` are treated as different routes.
+<Accordion title="What counts as the same URL path">
+The path, query, and fragment must match exactly, including the order of
+query parameters. A step recorded on `/orders/42` doesn't replay on
+`/orders/7`, and one recorded on `/?amount=5` doesn't replay on
+`/?amount=5000`.
 
-Pages on your app's own origin are compared by path only, so recordings work
-across preview URLs that share an `appIdentity` and `environment`.
+Pages on your app's own origin are compared without the origin, so recordings
+work across ports and preview URLs that share an `appIdentity` and
+`environment`. Pages on any other origin must match that origin too.
 </Accordion>
-
 
 ## Why a step was not replayed
 
@@ -270,20 +270,15 @@ Each `act` step includes cache details in the
 | `missed` | `missed` | Called the model from the start, or failed under [`--strict-cache`](#fail-on-a-stale-recording). |
 
 When a step misses or hands off, the trace shows the reason and which action
-stopped. A `truncated` recording never replays, so the default reporter
-also says so on the step's line, on every run until the step changes:
-
-```text
-   ✓ adds a note > agent.act "Add a note to the first row" 9.41s · 3 model calls · not replayed: truncated
-```
+stopped.
 
 | Reason | What happened | What to do |
 | --- | --- | --- |
 | `no-entry` | No recording matches this step and params. | The next verified pass will record it. |
 | `retry` | Retries skip replay and call the model (unless `--strict-cache` is on). | Nothing. |
 | `invalid-entry` | The recording is unreadable, incompatible, or cannot safely use the current inputs. | Check the step detail. For a `unique()` conflict, use distinct field values and plain params for targets. Clear unreadable recordings with `npx e2e cache clear`. |
-| `truncated` | Recording hit a size or action limit ([see below](#limits-and-gaps)). | Split the step into smaller goals, or pass secrets as `Secret` handles. |
-| `wrong-context` | App started on a different route than recorded. | Open the same screen before the step. |
+| `truncated` | The engine couldn't read the whole screen ([see below](#limits-and-gaps)). | Narrow the view, for example by filtering a large table. |
+| `wrong-context` | App started on a different URL path than recorded. | Open the same screen before the step. |
 | `target-not-found` | A recorded control didn't appear within 15 seconds. For a tap, hover, or drag at a recorded point, that includes a control that stayed hidden or outside the viewport. | If the UI changed, the next passing run updates the cache. Give unnamed controls labels or put them in named containers. |
 | `target-ambiguous` | Multiple controls matched where the recording expected one (or the count of matching controls changed). | Give repeated controls distinct names or use unique test data. |
 | `gap` | An action can't be replayed safely ([see below](#limits-and-gaps)). | Let the agent handle it, or pass stable values via `params`. |
@@ -310,11 +305,12 @@ bunx e2e run --no-cache
 
 ### Limits and gaps
 
-A recording is marked `truncated` if a step took more than 50 actions, typed
-a string longer than 4,096 characters (or a registered secret directly),
+e2e doesn't save a recording if a step took more than 50 actions, used
+text or a URL longer than 4,096 characters (or a registered secret directly),
 interacted with a control that had no usable description, or acted inside a
 container whose identifying label exceeds 300 characters or includes a
-secret the run learned after reading the screen.
+secret the run learned after reading the screen. Split the step into smaller
+goals, or pass secrets as `Secret` handles.
 
 If the engine cuts off the accessibility tree, e2e skips recording the
 step. The missing part could hide a duplicate target or an error alert.
@@ -406,16 +402,12 @@ verify:
 | `testId`, `role`, or `text` | How to find the element. Use exactly one. |
 | `name` | Accessible name, only together with `role`. Required for a `visible` role check. |
 | `withinTestId` | Test ID of a parent to search inside. |
-| `withinLabel` | Identifying text of that parent (requires `withinTestId`). This protects results in rows whose IDs get reused. |
-| `beforeLabel` | The same row before its button changed (requires `withinLabel`). Replay uses this label only to detect an outcome that already happened. |
 | `check` | `visible`, `hidden`, `checked`, `unchecked`, `exact`, `contains`, `value`, or `count`. On a `testId` element that has text or a value, `visible` can't be the only outcome check. e2e writes only `exact`, `checked`, and `unchecked` in assertion recordings. |
 | `expected` | The text for `exact` and `contains`, the field value for `value`, or a whole number in quotes for `count`. |
 
-A row button can change or disappear after a tap, even if you confirm in
-a dialog. When `Pay` becomes `Receipt`, replay checks the row title and
-other buttons before and after the change.
-If the row already shows `Paid` before the tap, replay stops even if
-the button still says `Pay`.
+To check a result inside a row, give the row a test ID that belongs to its
+record, such as `order-123`. A test ID that moves to another record when the
+list changes can point the check at the wrong row.
 
 Use `exact` for a result message. A stable test ID can show either
 "Paid" or "Declined", and `contains` can match "Not paid". Use `contains`
@@ -451,9 +443,6 @@ back to visible text if there is no name. Either source can supply the same
 label. If the ID moves from `Pay` to `Refund`, replay stops. Replay also checks
 any recorded input placeholder and row or dialog scope, including on a retry
 after the control is replaced.
-If an unlabelled wrapper carries the ID and its only child is a button,
-e2e can use the wrapper ID to find that button. Replay stops if a second
-button appears inside the wrapper.
 
 If each order has a `Delete` button, the target can identify both the row
 and the button.
@@ -475,14 +464,10 @@ This catches a control that keeps its ID when a different document opens.
 Without a stable ID, e2e can use the control's role and name or visible text.
 
 For later actions in a step, `onPath` records where the agent saw the
-control. Replay waits for that location before acting. A return to the
-starting page must match this run's starting location. After an explicit
-navigation, replay uses the recorded path even if it was also the starting
-page. Other intermediate paths must match exactly. If the page never appears, the agent can
-continue from the current page. Strict mode stops before the action.
-If the app generates a new order URL every run,
-split creation and payment into separate steps and verify the order
-before paying.
+control. Replay waits for that exact path before acting. If the page never
+appears, the agent can continue from the current page. Strict mode stops
+before the action. If the app generates a new order URL every run, pay for a
+seeded order with a fixed URL instead.
 
 The `verify` checks are independent of the action target. A stable ID can
 identify where to click, but the result still has to match the checks.
@@ -597,7 +582,7 @@ CI=1 bunx e2e run --strict-cache
 | Replays whole | Passes, no model call. |
 | Stopped matching the app, or its cache key changed | Fails with `REPLAY_STALE`. |
 | Doesn't exist, or the store can't be read | Fails with `REPLAY_MISSING`. |
-| Has a `gap` or is `truncated` ([Limits and gaps](#limits-and-gaps)) | Fails with `REPLAY_MISSING`. |
+| Has a `gap`, or the screen can't be read in full ([Limits and gaps](#limits-and-gaps)) | Fails with `REPLAY_MISSING`. |
 | Stops at a read-only [project tool](/tools#cached-runs) that threw, changed output, or returned uncacheable output | Fails with `REPLAY_MISSING`. |
 
 Both failures exit 2 without a retry, and strict mode never writes or
@@ -614,8 +599,9 @@ To record a missing step or refresh a stale one:
    `cache.strict` off if your config sets it).
 2. Commit the new or updated cache file.
 
-A step with a `gap` or `truncated` recording can't run under strict mode
-however often you record it. Pass the value it types through `params`, split
+A step with a `gap`, or one that goes over a
+[recording limit](#limits-and-gaps), can't run under strict mode however
+often you record it. Pass the value it types through `params`, split
 it into smaller goals, or drive that part with `screen` calls.
 
 The same goes for a step that's never saved: one without valid replay checks,

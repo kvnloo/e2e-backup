@@ -1184,8 +1184,9 @@ export interface CacheConfig {
    * that no longer replays (a control not found or ambiguous, a rejected
    * action, an end state that did not come back, the app on another
    * screen, an unreadable entry) fails with `REPLAY_STALE`. A step the
-   * cache does not cover (never recorded, a `gap` or `truncated`
-   * recording, an unreadable store) fails with `REPLAY_MISSING`. Retries
+   * cache does not cover (never recorded, a `gap` recording, a screen the
+   * engine cannot read in full, an unreadable store) fails with
+   * `REPLAY_MISSING`. Retries
    * replay too, and the run never writes or deletes an entry, whatever
    * the mode. `agent.assert` reuses a matching recording and calls its
    * judge on a miss; `waitFor` and `extract` always call their model.

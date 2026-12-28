@@ -47,7 +47,6 @@ describe('relocation by placeholder', () => {
     expect(relocateDescriptor(descriptor, twins)).toEqual({
       kind: 'failed',
       failure: 'target-ambiguous',
-      candidates: ['m1', 'm2'],
     });
   });
 });

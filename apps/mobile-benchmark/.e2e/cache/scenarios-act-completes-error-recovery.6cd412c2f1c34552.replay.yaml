@@ -22,7 +22,6 @@ steps:
       role: other
       name: Retry
       testId: retry-button
-      selector: id=retry-button
 
   - name: tap
     summary: tap other "Delete draft"
@@ -30,7 +29,6 @@ steps:
       role: other
       name: Delete draft
       testId: delete-draft
-      selector: id=delete-draft
 
   - name: tap
     summary: tap other "Delete"
@@ -38,7 +36,6 @@ steps:
       role: other
       name: Delete
       testId: confirm-delete
-      selector: id=confirm-delete
 
 metadata:
   key: 6cd412c2f1c345526ec37f15cf29d37e152fc8f1c195667fd4207325b7ec6284
@@ -49,4 +46,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 39a89fc5b2dbb40553ae677180e0758fa0b2beab239a874d0a0bafb3fb09b778
+# e2e-checksum: c0933387dadc2f46d06a692f27f78f916bd2b069e0565d0e8cd74a65c3d55f34
