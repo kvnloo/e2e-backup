@@ -1,6 +1,7 @@
 import { jsonSchema, type Tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { AgentError } from '@e2e-dev/core/lib/agent/error';
 import { loadAiSdk } from '@e2e-dev/core/lib/agent/ai-sdk';
 import { createGrammarTools } from '@e2e-dev/core/lib/agent/primitives';
 import { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
@@ -279,6 +280,85 @@ describe('invokeTool', () => {
     expect(failed.content.some((part) => part.type === 'image')).toBe(true);
     expect(failedCauses).toHaveLength(1);
     expect(observeCalls.at(-1)?.pixels).toBe(true);
+  });
+
+  it('propagates a post-focus observation failure from activate without retrying observe or calling onActionFailed', async () => {
+    const { context: base } = fakeExecutorContext();
+    const observeError = new TestError('ACTION_FAILED', 'screen read failed after focus');
+    const observe = vi.fn(async () => {
+      throw observeError;
+    });
+    const onActionFailed = vi.fn();
+    const focus = vi.fn(async () => undefined);
+    const { tools } = createSessionCatalog({
+      context: { ...base, observe },
+      screen: new ScreenPresenter(),
+      locator: {
+        readAllNow: async () => [],
+        operation: () => ({ signal: extra.signal, timeoutMs: 5_000, origin: 'test' }),
+        forAgent: () => ({ readAllNow: async () => [] }),
+      },
+      session: {
+        artifacts: {},
+        windows: {
+          addressable: true,
+          list: async () => ({ screens: [{ id: 'w-1', title: 'Notes' }], primaryId: 'w-1', activeId: 'w-1' }),
+          focus,
+        },
+      },
+      tools: {},
+      redaction: { redact: (text) => text, redactCut: (text) => text },
+      projectRoot: '/project',
+      recorder: undefined,
+      onActionFailed,
+      warn: () => undefined,
+    });
+    await expect(invokeTool('activate', tools['activate']!, {}, extra)).rejects.toBe(observeError);
+    expect(focus).toHaveBeenCalledOnce();
+    expect(observe).toHaveBeenCalledOnce();
+    expect(onActionFailed).not.toHaveBeenCalled();
+  });
+
+  it('rethrows a runtime hard stop during activate recovery observation while falling back to the failure lead on ordinary observation errors', async () => {
+    const { context: base } = fakeExecutorContext();
+    let observeFailure: unknown = new AgentError('CANCELLED', 'step cancelled during recovery');
+    const observe = vi.fn(async () => {
+      throw observeFailure;
+    });
+    const onActionFailed = vi.fn();
+    const { tools } = createSessionCatalog({
+      context: { ...base, observe },
+      screen: new ScreenPresenter(),
+      locator: {
+        readAllNow: async () => [],
+        operation: () => ({ signal: extra.signal, timeoutMs: 5_000, origin: 'test' }),
+        forAgent: () => ({ readAllNow: async () => [] }),
+      },
+      session: {
+        artifacts: {},
+        windows: {
+          addressable: true,
+          list: async () => ({ screens: [{ id: 'w-1', title: 'Notes' }], primaryId: 'w-1', activeId: 'w-1' }),
+          focus: async () => {
+            throw new TestError('ACTION_FAILED', 'window focus denied');
+          },
+        },
+      },
+      tools: {},
+      redaction: { redact: (text) => text, redactCut: (text) => text },
+      projectRoot: '/project',
+      recorder: undefined,
+      onActionFailed,
+      warn: () => undefined,
+    });
+    await expect(invokeTool('activate', tools['activate']!, {}, extra)).rejects.toBe(observeFailure);
+    expect(onActionFailed).not.toHaveBeenCalled();
+
+    observeFailure = new Error('transient observe error');
+    const fallback = await invokeTool('activate', tools['activate']!, {}, extra);
+    expect(fallback.isError).toBe(true);
+    expect(fallback.content).toEqual([{ type: 'text', text: 'activate failed: ACTION_FAILED: window focus denied' }]);
+    expect(onActionFailed).toHaveBeenCalledOnce();
   });
 
   it('lets a tool failure propagate with its code, for the host to render', async () => {

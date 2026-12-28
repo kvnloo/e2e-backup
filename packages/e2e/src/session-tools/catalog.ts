@@ -206,6 +206,7 @@ function activateTool(
         const base = locator.operation();
         return call.abortSignal === undefined ? base : { ...base, signal: AbortSignal.any([base.signal, call.abortSignal]) };
       };
+      let lead: string;
       try {
         const listed = await windows.list(op());
         const target = listed.activeId ?? listed.primaryId ?? listed.screens[0]?.id;
@@ -216,21 +217,22 @@ function activateTool(
         const title = listed.screens.find((item) => item.id === target)?.title;
         const baseLead = title !== undefined && title !== '' ? `Activated window ${JSON.stringify(title)}.` : 'Activated the window.';
         const note = options.lines?.noLine('activate', 'foreground activation has no test equivalent');
-        const lead = note === undefined ? baseLead : `${baseLead}\n${note}`;
-        return { screen: await present(lead), [FAILED_TOOL_OUTPUT]: false };
+        lead = note === undefined ? baseLead : `${baseLead}\n${note}`;
       } catch (cause) {
         if (isRuntimeHardStop(cause)) throw cause;
         const detail = codedMessage(cause);
-        const lead = `activate failed: ${options.formatError === undefined ? detail : options.formatError(detail)}`;
+        const failedLead = `activate failed: ${options.formatError === undefined ? detail : options.formatError(detail)}`;
         let reobserved: ScreenOutput;
         try {
-          reobserved = await present(lead);
-        } catch {
-          reobserved = lead;
+          reobserved = await present(failedLead);
+        } catch (recoveryError) {
+          if (isRuntimeHardStop(recoveryError)) throw recoveryError;
+          reobserved = failedLead;
         }
         options.onActionFailed?.(cause);
         return { screen: reobserved, [FAILED_TOOL_OUTPUT]: true };
       }
+      return { screen: await present(lead), [FAILED_TOOL_OUTPUT]: false };
     },
     toModelOutput: ({ output }: { readonly output: { readonly screen: ScreenOutput; readonly [FAILED_TOOL_OUTPUT]: boolean } }) => {
       if (typeof output.screen === 'string') {
