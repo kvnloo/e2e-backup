@@ -5,6 +5,11 @@ import type { SessionGateway } from '../session-tools/surface.ts';
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 const BEFORE_CALL = /[A-Za-z0-9_$.]/;
 const WORD_CHAR = /[A-Za-z0-9]/;
+const REGEX_BEFORE_INVALID = /[A-Za-z0-9_$/.'")\]]/;
+const REGEX_DELIMITER_BEFORE = /[(,:=[{]/;
+const REGEX_FIRST_INVALID = /[/*\r\n]/;
+const REGEX_FLAG = /[dgimsuvy]/;
+const REGEX_AFTER_INVALID = /[A-Za-z0-9_$/]/;
 
 interface Cursor {
   readonly text: string;
@@ -24,9 +29,9 @@ export function formatEngineOptionHints(
   let last = 0;
   let index = 0;
   while (index < text.length) {
-    const quotedEnd = quotedSpanEnd(text, index);
-    if (quotedEnd !== undefined) {
-      index = quotedEnd;
+    const skippedEnd = quotedSpanEnd(text, index) ?? regexSpanEnd(text, index);
+    if (skippedEnd !== undefined) {
+      index = skippedEnd;
       continue;
     }
     if (index === 0 || !BEFORE_CALL.test(text[index - 1]!)) {
@@ -66,6 +71,57 @@ function quotedSpanEnd(text: string, start: number): number | undefined {
       continue;
     }
     if (ch === quote) return index;
+  }
+  return undefined;
+}
+
+function regexSpanEnd(text: string, start: number): number | undefined {
+  if (text[start] !== '/') return undefined;
+  if (start > 0 && REGEX_BEFORE_INVALID.test(text[start - 1]!)) return undefined;
+  const first = text[start + 1];
+  if (first === undefined || REGEX_FIRST_INVALID.test(first)) return undefined;
+  let before = start - 1;
+  while (before >= 0 && (text[before] === ' ' || text[before] === '\t')) before -= 1;
+  const afterDelimiter = before < 0 || REGEX_DELIMITER_BEFORE.test(text[before]!);
+  if (!afterDelimiter && /\s/.test(first)) return undefined;
+  let index = start + 1;
+  let inClass = false;
+  let lastWasSpace = false;
+  while (index < text.length) {
+    const ch = text[index]!;
+    index += 1;
+    if (ch === '\n' || ch === '\r') return undefined;
+    if (ch === '\\') {
+      if (index >= text.length) return undefined;
+      const escaped = text[index]!;
+      if (escaped === '\n' || escaped === '\r') return undefined;
+      index += 1;
+      lastWasSpace = false;
+      continue;
+    }
+    if (ch === '[' && !inClass) {
+      inClass = true;
+      lastWasSpace = false;
+      continue;
+    }
+    if (ch === ']' && inClass) {
+      inClass = false;
+      lastWasSpace = false;
+      continue;
+    }
+    if (ch === '/' && !inClass) {
+      if (!afterDelimiter && lastWasSpace) return undefined;
+      const flags = new Set<string>();
+      while (index < text.length && REGEX_FLAG.test(text[index]!)) {
+        const flag = text[index]!;
+        if (flags.has(flag)) return undefined;
+        flags.add(flag);
+        index += 1;
+      }
+      if (index < text.length && REGEX_AFTER_INVALID.test(text[index]!)) return undefined;
+      return index;
+    }
+    lastWasSpace = /\s/.test(ch);
   }
   return undefined;
 }

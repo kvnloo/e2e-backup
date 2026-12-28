@@ -104,6 +104,36 @@ describe('formatEngineOptionHints', () => {
     );
   });
 
+  it('leaves regex locator literals untouched while still translating genuine hints alongside slashes and paths', () => {
+    expect(
+      formatEngineOptionHints(
+        'LOCATOR_NOT_FOUND: getByText(/desktop({ attach: true })/) matched 0 nodes',
+        desktop,
+        'desktop',
+      ),
+    ).toBe('LOCATOR_NOT_FOUND: getByText(/desktop({ attach: true })/) matched 0 nodes');
+
+    expect(
+      formatEngineOptionHints(
+        'getByRole("button", name: /a\\/b [c/d] desktop({ attach: true })/gi) matched 0 nodes; open with desktop({ attach: true })',
+        desktop,
+        'desktop',
+      ),
+    ).toBe(
+      'getByRole("button", name: /a\\/b [c/d] desktop({ attach: true })/gi) matched 0 nodes; open with {"engine": {"package": "@e2e-dev/desktop", "options": {"attach": true}}}',
+    );
+
+    expect(
+      formatEngineOptionHints(
+        'cannot read /Users/me/app (a / b); open with desktop({ attach: true }) or /tmp/out (c / d)',
+        desktop,
+        'desktop',
+      ),
+    ).toBe(
+      'cannot read /Users/me/app (a / b); open with {"engine": {"package": "@e2e-dev/desktop", "options": {"attach": true}}} or /tmp/out (c / d)',
+    );
+  });
+
   it('decodes standard string escapes and scientific numbers faithfully into valid JSON', () => {
     const escaped = formatEngineOptionHints(
       'kiosk({ workspace: "D:\\\\Apps\\u0020and\\u0020Tools", waitMs: 1e3 })',
