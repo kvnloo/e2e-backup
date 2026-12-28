@@ -496,18 +496,43 @@ describe('app.menu.click()', () => {
       origin: 'test',
       settle: 80,
     });
-    const testStart = Date.now();
-    await testRun.menu.click(['View', 'Scientific']);
-    expect(Date.now() - testStart).toBeLessThan(60);
-
+    let agentClicked!: () => void;
+    const onAgentClick = new Promise<void>((resolve) => {
+      agentClicked = resolve;
+    });
     const agentRun = await openDesktop({
-      scenario: { menuLevel: [menuLevels([BAR])], menuClick: [{ ok: true, data: {} }] },
+      scenario: {
+        menuLevel: [menuLevels([BAR])],
+        menuClick: [
+          () => {
+            agentClicked();
+            return { ok: true, data: {} };
+          },
+        ],
+      },
       origin: 'agent',
       settle: 80,
     });
-    const agentStart = Date.now();
-    await agentRun.menu.click(['View', 'Scientific']);
-    expect(Date.now() - agentStart).toBeGreaterThanOrEqual(70);
+
+    vi.useFakeTimers();
+    try {
+      await testRun.menu.click(['View', 'Scientific']);
+      expect(testRun.fake.of('menuClick')).toHaveLength(1);
+      expect(vi.getTimerCount()).toBe(0);
+
+      let agentSettled = false;
+      const agentClick = agentRun.menu.click(['View', 'Scientific']).then(() => {
+        agentSettled = true;
+      });
+      await onAgentClick;
+      await vi.advanceTimersByTimeAsync(79);
+      expect(agentSettled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await agentClick;
+      expect(agentSettled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('waits on a slow menu read without spurious failure when within budget', async () => {
