@@ -53,7 +53,6 @@ const read = (node: Fake): SemanticNode => ({
 interface Harness {
   readonly tools: ToolSet;
   readonly resolves: () => number;
-  /** The probe options passed to each `resolve` call. */
   readonly resolveOptions: () => readonly ({ readonly retry?: boolean } | undefined)[];
   readonly lines: SessionTestLines;
   readonly context: StepExecutorContext;
@@ -67,9 +66,7 @@ async function harness(options: {
   readonly actions?: Partial<ExecutorActions>;
   readonly tree?: boolean;
   readonly resolve?: TestLineOptions['resolve'];
-  /** Whether each observation reports `truncated: true`, read anew for each. */
   readonly truncated?: () => boolean;
-  /** Optional error thrown by `resolve` to simulate a failing live probe. */
   readonly resolveError?: () => Error | undefined;
   readonly hasAgent?: boolean;
   readonly tabs?: () => ExecutorObservation['tabs'];
@@ -567,7 +564,6 @@ describe('SessionTestLines', () => {
     );
     expect(session.resolveOptions()).toEqual([{ retry: false }, { retry: false }, { retry: false }]);
 
-    // Once a whole observation arrives, normal race-retry behavior resumes.
     truncated = false;
     failure = undefined;
     await session.context.observe();

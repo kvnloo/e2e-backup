@@ -91,7 +91,6 @@ interface ScreenEntry {
 interface Screen {
   readonly nodes: ReadonlyMap<string, ScreenEntry>;
   readonly redacted: ReadonlyMap<string, RedactedNode>;
-  /** Whether the observation that produced this screen was truncated. */
   readonly truncated: boolean;
 }
 
@@ -477,7 +476,6 @@ export class SessionTestLines {
   }
 
   private async resolve(source: LocatorExpression, { id, framePath }: ExecutorNode): Promise<readonly SemanticNode[]> {
-    // On a truncated observation, run one live probe without retrying stale reads so stalled desktop snapshots do not block the action.
     const probe = this.screen?.truncated === true ? { retry: false } : undefined;
     if (framePath === undefined || framePath.length === 0) return this.options.resolve(source, probe);
     const nodes = await this.options.resolve({ kind: 'custom', type: 'observedTarget', value: [id, ...framePath], source }, probe);

@@ -906,7 +906,9 @@ impl Walk {
             Some(Err(error)) if !roles::large(role) => read_all_children(MAX_CHILDREN, || Err(error)),
             _ => {
                 let read_all = || match element.attribute("AXChildren") {
-                    Ok(Value::Array(items)) => Ok(items.into_iter().filter_map(|item| if let Value::Element(element) = item { Some(element) } else { None }).collect()),
+                    Ok(Value::Array(items)) => {
+                        Ok(items.into_iter().filter_map(|item| if let Value::Element(element) = item { Some(element) } else { None }).collect())
+                    }
                     Ok(_) => Ok(Vec::new()),
                     Err(error) => Err(error),
                 };
