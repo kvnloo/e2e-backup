@@ -454,7 +454,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       loadConfig: async (configPath) => {
         const config = resolveConfig(
           {
-            targets: [{ name: 'kiosk', engine: createFakeEngine({ platform: 'kiosk' }).engine, app: FAKE_APP }],
+            targets: [{ name: 'kiosk', engine: createFakeEngine({ platform: 'kiosk' }).engine }],
             credentials: { admin: { username: 'admin', password: 'kiosk-pw' } },
           } as never,
           { projectRoot: dir, env: {}, configPath },
@@ -477,7 +477,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
               await finish.promise;
             },
           });
-          return resolveConfig({ targets: [{ engine: fake.engine, app: FAKE_APP }] } as never, { projectRoot: dir, env: {} });
+          return resolveConfig({ targets: [{ engine: fake.engine }] } as never, { projectRoot: dir, env: {} });
         }
         const fake = createFakeEngine({
           platform: 'kiosk',
@@ -512,7 +512,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
             };
           },
         });
-        return resolveConfig({ targets: [{ engine: fake.engine, app: FAKE_APP }] } as never, { projectRoot: dir, env: {} });
+        return resolveConfig({ targets: [{ engine: fake.engine }] } as never, { projectRoot: dir, env: {} });
       },
       env: {},
       headed: false,
@@ -526,7 +526,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     );
 
     const projectSession = sessionId(await isolated.open({}));
-    const adhocSession = sessionId(await isolated.open({ engine: '@acme/probe', app: FAKE_APP }));
+    const adhocSession = sessionId(await isolated.open({ engine: '@acme/probe' }));
     expect(errors['load']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
     expect(errors['start']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
     expect(errors['open']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
@@ -555,7 +555,6 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(projectHelper.isError).not.toBe(true);
     expect(projectHelper.content.map((part) => ('text' in part ? part.text : '')).join('\n')).toContain('"admin"');
 
-    // Background work spawned by a project config session's run_code loses credential access once the project session closes.
     const bgSlot = Symbol.for('e2e.test.bg-secret-check');
     const closeGate = gate();
     let afterCloseResult: unknown;
@@ -587,11 +586,10 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       await isolated.close('done', adhocSession);
       expect(errors['dispose']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
 
-      // Cancelling an ad-hoc startup dispatches abort listeners inside the ad-hoc session's empty registry.
       abortStarted = gate();
       abortFinish = gate();
       const cancelRequest = new AbortController();
-      const cancelledOpen = isolated.open({ engine: '@acme/cancel-probe', app: FAKE_APP }, cancelRequest.signal);
+      const cancelledOpen = isolated.open({ engine: '@acme/cancel-probe' }, cancelRequest.signal);
       await abortStarted.promise;
       cancelRequest.abort();
       await expect(cancelledOpen).rejects.toMatchObject({ code: 'CANCELLED' });
