@@ -351,7 +351,7 @@ pub fn mouse_down(x: f64, y: f64, button: &str, holder: u32, input_id: Option<u3
         go("mouse down")?;
         // Every new button press verifies target window and sheet ownership so a second button cannot land on an overlay window.
         if let Some(target) = target.as_ref() {
-            window_takes_point(target, point.0, point.1)?;
+            window_takes_point(target, point.0, point.1, "press")?;
         }
         // Hold the tracker lock across the final cancel check, HID post, and state update so a concurrent release never
         // observes an empty tracker right before a timed-out press posts.

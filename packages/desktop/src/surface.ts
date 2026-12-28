@@ -1173,7 +1173,7 @@ export class DesktopSurface {
     let freshSource: NodeBinding | undefined;
     for (;;) {
       sourceRead = await this.capture(operation, windowId, false, !source.interactive, source.offscreenItems);
-      if (sourceRead?.cutShort === true) throw partialRead(`whether node ${source.id} is still on screen`);
+      if (sourceRead?.cutShort === true) throw partialRead(`whether node ${source.id} is still on screen`, sourceRead.timedOut);
       if (sourceRead?.truncated === true) {
         throw new EngineError('NODE_STALE', `the window was read only in part (it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises, or holds more than the ${MAX_SNAPSHOT_NODES} elements it reads), so what is at the center of node ${source.id} cannot be told`, { retryable: true });
       }
@@ -1206,7 +1206,7 @@ export class DesktopSurface {
     if (other !== undefined) throw notActionable(`a ${other.role ?? 'control'} is at the center of node ${source.id}, so a drag there would press it; act on that control instead`);
     const sameRead = source.interactive === target.interactive && source.offscreenItems === target.offscreenItems;
     const targetRead = sameRead ? sourceRead : await this.capture(operation, windowId, false, !target.interactive, target.offscreenItems);
-    if (targetRead?.cutShort === true) throw partialRead(`whether node ${target.id} is still on screen`);
+    if (targetRead?.cutShort === true) throw partialRead(`whether node ${target.id} is still on screen`, targetRead.timedOut);
     if (targetRead === undefined) throw new EngineError('NODE_STALE', `node ${target.id} (${target.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
     const freshTarget = [...targetRead.bindings.values()].find((candidate) => sameNode(candidate, target));
     if (freshTarget === undefined) throw new EngineError('NODE_STALE', `node ${target.id} (${target.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
@@ -1221,40 +1221,49 @@ export class DesktopSurface {
 
   private async dragNode(source: NodeBinding, targetRef: NodeRef, where: CallWindow, operation: EngineCall): Promise<void> {
     const target = this.binding(targetRef, where);
-    if (source.ref !== undefined && target.ref !== undefined) {
-      await this.refCommand('dragTo', source, operation, { targetRef: target.ref });
-      return;
-    }
-    if (source.windowId === undefined) throw notActionable(`node ${source.id} (${source.role ?? 'unknown'}) has no box on screen to drag`);
-    if (target.windowId === undefined) throw notActionable(`node ${target.id} (${target.role ?? 'unknown'}) has no box on screen to drop onto`);
-    if (source.windowId !== target.windowId) throw notActionable('cannot drag between nodes in different windows when one has no control reference');
-    if (source.states?.hidden === true) throw notActionable(`node ${source.id} is not on screen; scroll it into view first`);
-    if (target.states?.hidden === true) throw notActionable(`node ${target.id} is not on screen; scroll it into view first`);
-    let measured = await this.measureDragEndpoints(source, target, source.windowId, operation);
-    this.points.taken(where, { id: source.windowId, sheet: measured.sheet });
-    const resolved = await this.resolvePointWindow(undefined, 'drag', operation);
-    const geometryChanged = !sameRect(measured.sourceWindow, resolved.bounds) || !sameRect(measured.targetWindow, resolved.bounds);
-    if (resolved.refocused || geometryChanged) {
-      measured = await this.measureDragEndpoints(source, target, source.windowId, operation);
-      const change = sheetChange(resolved.sheetNow, measured.sheet);
-      if (change !== undefined) {
-        throw notActionable(`${change} while re-measuring the drag, and the drag could land on something else; observe again`);
+    await this.runPointer(async () => {
+      await this.drainPendingHeld(operation.signal, operation.timeoutMs);
+      this.ensureNoHeldButtons('dragTo');
+      if (source.ref !== undefined && target.ref !== undefined) {
+        this.invalidatePointerPosition();
+        await this.refCommand('dragTo', source, operation, { targetRef: target.ref });
+        return;
       }
-      if (!sameRect(measured.sourceWindow, resolved.bounds) || !sameRect(measured.targetWindow, resolved.bounds)) {
-        throw new EngineError('NODE_STALE', 'the window moved or changed size while re-measuring the drag; observe again', { retryable: true });
+      if (source.windowId === undefined) throw notActionable(`node ${source.id} (${source.role ?? 'unknown'}) has no box on screen to drag`);
+      if (target.windowId === undefined) throw notActionable(`node ${target.id} (${target.role ?? 'unknown'}) has no box on screen to drop onto`);
+      if (source.windowId !== target.windowId) throw notActionable('cannot drag between nodes in different windows when one has no control reference');
+      if (source.states?.hidden === true) throw notActionable(`node ${source.id} is not on screen; scroll it into view first`);
+      if (target.states?.hidden === true) throw notActionable(`node ${target.id} is not on screen; scroll it into view first`);
+      let measured = await this.measureDragEndpoints(source, target, source.windowId, operation);
+      this.points.taken(where, { id: source.windowId, sheet: measured.sheet });
+      const resolved = await this.resolvePointWindow(undefined, 'drag', operation);
+      const geometryChanged = !sameRect(measured.sourceWindow, resolved.bounds) || !sameRect(measured.targetWindow, resolved.bounds);
+      if (resolved.refocused || geometryChanged) {
+        measured = await this.measureDragEndpoints(source, target, source.windowId, operation);
+        const change = sheetChange(resolved.sheetNow, measured.sheet);
+        if (change !== undefined) {
+          throw notActionable(`${change} while re-measuring the drag, and the drag could land on something else; observe again`);
+        }
+        if (!sameRect(measured.sourceWindow, resolved.bounds) || !sameRect(measured.targetWindow, resolved.bounds)) {
+          throw new EngineError('NODE_STALE', 'the window moved or changed size while re-measuring the drag; observe again', { retryable: true });
+        }
       }
-    }
-    checkPointsInWindow([measured.from, measured.to], resolved.bounds, 'drag');
-    await this.dispatchDrag(measured.from, measured.to, resolved, operation, measured.sourceRef === undefined, measured.sourceRef, measured.targetRef);
+      checkPointsInWindow([measured.from, measured.to], resolved.bounds, 'drag');
+      await this.dispatchDrag(measured.from, measured.to, resolved, operation, measured.sourceRef === undefined, measured.sourceRef, measured.targetRef);
+    }, operation.signal, 'dragTo');
   }
 
   async performAt(point: ViewportPoint, action: PointerAction, context: EngineCall): Promise<void> {
     this.requireApp();
     if (action.kind === 'dragTo') {
       const operation = withDeadline(context);
-      const resolved = await this.resolvePointWindow([point, action.target], 'drag', operation);
-      await this.dispatchDrag(point, action.target, resolved, operation, false);
-      await this.settle(operation);
+      await this.runPointer(async () => {
+        await this.drainPendingHeld(operation.signal, operation.timeoutMs);
+        this.ensureNoHeldButtons(action.kind);
+        const resolved = await this.resolvePointWindow([point, action.target], 'drag', operation);
+        await this.dispatchDrag(point, action.target, resolved, operation, false);
+        await this.settle(operation);
+      }, operation.signal, action.kind);
       return;
     }
     await this.pointerAt(point, action, context, false);

@@ -1839,4 +1839,35 @@ describe('DesktopSurface: drag', () => {
       expect(events).toEqual(['down', 'cancel', 'up']);
     }
   });
+
+  it('refuses dragTo while a mouse button is held down and invalidates cached screen.mouse position after dragging', async () => {
+    const placed = windows(() => [{ id: 'w-8032', is_focused: true, bounds: { x: 100, y: 200, width: 400, height: 300 } }]);
+    const { surface, fake, byTestId } = await launched({ listWindows: [placed] }, { options: { physicalInput: true } });
+    await surface.mouseMove(40, 40, undefined, operation());
+    await surface.mouseDown('left', operation());
+    await expect(surface.perform(byTestId('username'), { kind: 'dragTo', target: byTestId('sign-in') }, operation())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/mouse button is held down/),
+    });
+    await expect(surface.performAt({ x: 20, y: 20 }, { kind: 'dragTo', target: { x: 80, y: 80 } }, operation())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/mouse button is held down/),
+    });
+    expect(fake.of('act')).toHaveLength(0);
+    expect(fake.of('drag')).toHaveLength(0);
+
+    await surface.mouseUp('left', operation());
+    await surface.perform(byTestId('username'), { kind: 'dragTo', target: byTestId('sign-in') }, operation());
+    await expect(surface.mouseDown('left', operation())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/screen\.mouse\.move/),
+    });
+
+    await surface.mouseMove(40, 40, undefined, operation());
+    await surface.performAt({ x: 20, y: 20 }, { kind: 'dragTo', target: { x: 80, y: 80 } }, operation());
+    await expect(surface.mouseDown('left', operation())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/screen\.mouse\.move/),
+    });
+  });
 });
