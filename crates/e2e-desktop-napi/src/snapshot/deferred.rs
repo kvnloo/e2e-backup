@@ -132,9 +132,13 @@ impl Walk {
         }
     }
 
-    /// Whether the read since `mark` was cut short: by the node budget, the deadline, or an element that did not answer.
+    /// Whether the read since `mark` was cut short: by the node budget, the deadline, an element that did not answer, or a structural subtree cut.
     fn cut_since(&self, mark: &Mark) -> bool {
-        self.truncated != mark.truncated || self.timed_out != mark.timed_out || self.complete != mark.complete || self.lost != mark.lost
+        self.truncated != mark.truncated
+            || self.timed_out != mark.timed_out
+            || self.complete != mark.complete
+            || self.lost != mark.lost
+            || self.subtree_cut != mark.subtree_cut
     }
 
     /// Takes back everything read since `mark`: its refs, its text, the lists found in it, and what it cut.
