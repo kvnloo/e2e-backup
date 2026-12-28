@@ -2150,6 +2150,33 @@ describe('projectSnapshot', () => {
                 },
               ],
             },
+            {
+              role: 'table',
+              name: 'UnnamedColWithOverlappingNarrowAction',
+              children: [
+                { role: 'column', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                { role: 'button', name: 'Add', ref_id: '@s6:on1', bounds: { x: 0, y: 20, width: 40, height: 18 } },
+                {
+                  role: 'row',
+                  children: [{ role: 'textfield', ref_id: '@s6:onc1', value: 'Alpha', bounds: { x: 0, y: 40, width: 150, height: 18 } }],
+                },
+              ],
+            },
+            {
+              role: 'table',
+              name: 'UnnamedColWithSingletonSortHeader',
+              children: [
+                { role: 'column', bounds: { x: 0, y: 20, width: 150, height: 20 } },
+                {
+                  role: 'group',
+                  children: [{ role: 'button', name: 'Name', ref_id: '@s6:os1', bounds: { x: 0, y: 20, width: 150, height: 18 } }],
+                },
+                {
+                  role: 'row',
+                  children: [{ role: 'textfield', ref_id: '@s6:osc1', value: 'Alpha', bounds: { x: 0, y: 40, width: 150, height: 18 } }],
+                },
+              ],
+            },
           ],
         },
       },
@@ -2177,6 +2204,12 @@ describe('projectSnapshot', () => {
     ]);
     expect(all(edgeTables[5]!).find((node) => node.role === 'row')?.children?.map((cell) => [cell.value, cell.attributes?.['column']])).toEqual([
       ['Alpha', undefined],
+    ]);
+    expect(all(edgeTables[6]!).find((node) => node.role === 'row')?.children?.map((cell) => [cell.value, cell.attributes?.['column']])).toEqual([
+      ['Alpha', undefined],
+    ]);
+    expect(all(edgeTables[7]!).find((node) => node.role === 'row')?.children?.map((cell) => [cell.value, cell.attributes?.['column']])).toEqual([
+      ['Alpha', 'Name'],
     ]);
   });
 
@@ -2250,6 +2283,36 @@ describe('projectSnapshot', () => {
                 },
               ],
             },
+            {
+              role: 'table',
+              name: 'PartialHeaderRejectedSpan',
+              children: [
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'column', name: 'Name', bounds: { x: 0, y: 0, width: 100, height: 20 } },
+                    { role: 'column', name: 'Metric' },
+                    { role: 'column', name: 'Status', bounds: { x: 200, y: 0, width: 100, height: 20 } },
+                  ],
+                },
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'cell', name: 'Safari', bounds: { x: 0, y: 20, width: 100, height: 20 } },
+                    { role: 'cell', name: 'Overview', bounds: { x: 0, y: 20, width: 300, height: 20 } },
+                    { role: 'cell', name: 'Running', bounds: { x: 200, y: 20, width: 100, height: 20 } },
+                  ],
+                },
+                {
+                  role: 'row',
+                  children: [
+                    { role: 'cell', name: 'Mail' },
+                    { role: 'cell', name: 'Partial', bounds: { x: 60, y: 40, width: 100, height: 20 } },
+                    { role: 'cell', name: 'Idle', bounds: { x: 200, y: 40, width: 100, height: 20 } },
+                  ],
+                },
+              ],
+            },
           ],
         },
       },
@@ -2272,6 +2335,18 @@ describe('projectSnapshot', () => {
     expect(shiftedRow?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
       ['4.8', '% CPU'],
       ['Safari', undefined],
+    ]);
+    const rejectedSpanRow = tables[3]?.children?.[1];
+    expect(rejectedSpanRow?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      ['Safari', 'Name'],
+      ['Overview', undefined],
+      ['Running', 'Status'],
+    ]);
+    const rejectedPartialOverlapRow = tables[3]?.children?.[2];
+    expect(rejectedPartialOverlapRow?.children?.map((cell) => [cell.name, cell.attributes?.['column']])).toEqual([
+      ['Mail', 'Name'],
+      ['Partial', undefined],
+      ['Idle', 'Status'],
     ]);
   });
 
@@ -2504,6 +2579,31 @@ describe('projectSnapshot', () => {
       { forObservation: true },
     );
     expect(rtlSummary.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['מעבד:', '12%', 'זיכרון:', '4 GB']);
+
+    const scrambledRtlSummary = projectSnapshot(
+      {
+        snapshot_id: 's6b',
+        tree: {
+          role: 'window',
+          name: 'RTL',
+          children: [
+            {
+              role: 'group',
+              name: 'Summary',
+              children: [
+                { role: 'statictext', value: '4 GB', bounds: { x: 240, y: 40, width: 40, height: 14 } },
+                { role: 'statictext', value: 'מעבד:', bounds: { x: 300, y: 20, width: 45, height: 14 } },
+                { role: 'statictext', value: '12%', bounds: { x: 240, y: 20, width: 40, height: 14 } },
+                { role: 'statictext', value: 'זיכרון:', bounds: { x: 300, y: 40, width: 45, height: 14 } },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    expect(scrambledRtlSummary.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['4 GB', 'מעבד:', '12%', 'זיכרון:']);
 
     const tallHeadingBesidePairs = projectSnapshot(
       {

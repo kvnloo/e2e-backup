@@ -1304,12 +1304,13 @@ function extractColumnHeaders(children: readonly RawNode[], isConcealed: (entry:
       for (const button of buttons) {
         if (headerBottom !== undefined && button.bounds.y >= headerBottom) continue;
         const horizontalOverlap = Math.min(right, button.bounds.x + button.bounds.width) - Math.max(left, button.bounds.x);
-        if (horizontalOverlap <= 0) continue;
+        if (horizontalOverlap < header.bounds.width * 0.5) continue;
         const verticalOverlap =
           headerBottom === undefined
             ? 0
             : Math.max(0, Math.min(headerBottom, button.bounds.y + button.bounds.height) - Math.max(header.bounds.y, button.bounds.y));
         if (verticalOverlap === 0 && !validatedStripSet.has(button)) continue;
+        if (rowSummary.rowCellSpans.length > 0 && !spansAlignedCell(button, rowSummary.rowCellSpans)) continue;
         const distance = Math.abs(button.bounds.y - header.bounds.y);
         const better =
           bestName === undefined ||
@@ -1367,6 +1368,7 @@ function mapRowCells(children: readonly RawNode[], columns: readonly ColumnHeade
   if (candidates.length === 0) return matched;
 
   const matchedColumnIndex = new Map<number, number>();
+  const rejectedGeometric = new Set<number>();
   if (columns.some((column) => hasHorizontalSpan(column.bounds))) {
     for (let index = 0; index < candidates.length; index += 1) {
       const candidate = candidates[index]!;
@@ -1400,6 +1402,8 @@ function mapRowCells(children: readonly RawNode[], columns: readonly ColumnHeade
         matchedColumnIndex.set(index, bestColumnIndex);
         const name = columns[bestColumnIndex]?.name;
         if (name !== undefined) matched.set(candidate, name);
+      } else if (bestColumnIndex !== undefined) {
+        rejectedGeometric.add(index);
       }
     }
   }
@@ -1414,7 +1418,7 @@ function mapRowCells(children: readonly RawNode[], columns: readonly ColumnHeade
     }
     if (positionallyConsistent) {
       for (let index = 0; index < candidates.length; index += 1) {
-        if (matchedColumnIndex.has(index)) continue;
+        if (matchedColumnIndex.has(index) || rejectedGeometric.has(index)) continue;
         const candidate = candidates[index]!;
         const column = columns[index]!;
         if (hasHorizontalSpan(candidate.bounds) && hasHorizontalSpan(column.bounds)) continue;
@@ -1475,13 +1479,17 @@ function isVisualReadingOrder(nodes: readonly BoundedNode[]): boolean {
   return true;
 }
 
+function hasRtlScript(nodes: readonly BoundedNode[]): boolean {
+  for (const node of nodes) {
+    const text = shownText(node);
+    if (text !== undefined && RTL_SCRIPT.test(text)) return true;
+  }
+  return false;
+}
+
 function isRtlReadingOrder(nodes: readonly BoundedNode[]): boolean {
   let rows = 1;
-  let hasRtlText = false;
-  for (let index = 0; index < nodes.length; index += 1) {
-    const text = shownText(nodes[index]!);
-    if (text !== undefined && RTL_SCRIPT.test(text)) hasRtlText = true;
-    if (index === 0) continue;
+  for (let index = 1; index < nodes.length; index += 1) {
     const prev = nodes[index - 1]!.bounds;
     const curr = nodes[index]!.bounds;
     if (sameVisualRow(prev, curr)) {
@@ -1492,7 +1500,7 @@ function isRtlReadingOrder(nodes: readonly BoundedNode[]): boolean {
       rows += 1;
     }
   }
-  return hasRtlText || rows >= 2;
+  return rows >= 2;
 }
 
 function isColumnMajorOrder(nodes: readonly BoundedNode[]): boolean {
@@ -1517,16 +1525,19 @@ function isColumnMajorOrder(nodes: readonly BoundedNode[]): boolean {
 
 function orderStaticSummaryChildren(nodes: readonly RawNode[]): readonly RawNode[] {
   if (nodes.length < 2) return nodes;
+  const bounded: BoundedNode[] = [];
   const texts: { readonly node: BoundedNode; readonly index: number }[] = [];
   const images: { readonly node: BoundedNode; readonly index: number }[] = [];
   for (let index = 0; index < nodes.length; index += 1) {
     const node = nodes[index]!;
     if (!isStaticSummaryChild(node)) return nodes;
+    bounded.push(node);
     if (TEXT_ROLES.has(node.role)) texts.push({ node, index });
     else images.push({ node, index });
   }
   const textNodes = texts.map((entry) => entry.node);
-  if (texts.length < 2 || isVisualReadingOrder(textNodes) || isRtlReadingOrder(textNodes) || isColumnMajorOrder(textNodes)) {
+  if (texts.length < 2 || hasRtlScript(bounded)) return nodes;
+  if (isVisualReadingOrder(textNodes) || isRtlReadingOrder(textNodes) || isColumnMajorOrder(textNodes)) {
     return nodes;
   }
 
