@@ -227,11 +227,11 @@ describe('ScreenPresenter', () => {
         },
         dispose: async () => undefined,
       };
-      // Arbitrary platform label verifies core reads EngineScreens.screenKind rather than branching on platform names.
       return defineEngine({
         name: 'custom-engine',
         version: '0.0.0',
         platform: 'custom-platform',
+        appIdentity: () => 'custom-app',
         start: async () => ({ launch: async () => handle, dispose: async () => undefined }),
       });
     };

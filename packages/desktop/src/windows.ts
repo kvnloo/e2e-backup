@@ -66,7 +66,6 @@ function attachedSheetIds(
     visiting.add(window.id);
     const parentDepth = retainedDepth(parent) ?? 0;
     visiting.delete(window.id);
-    // snapshot.rs starts the retained window at level 1 and stops descending at level >= max_depth, so a child's own controls are read only while cumulative depth + 1 < maxDepth.
     const total = parentDepth + (window.parent_depth ?? 1);
     const withinDepth = maxDepth === undefined || total + 1 < maxDepth || (window.parent_depth === undefined && parentDepth === 0);
     const result = withinDepth ? total : undefined;
@@ -198,7 +197,6 @@ export class OpenWindows {
     for (const id of this.ranks.keys()) if (!open.has(id)) this.ranks.delete(id);
     const fresh = topLevel.filter((window) => !this.ranks.has(window.id)).toSorted((a, b) => Number(a.id) - Number(b.id) || 0);
     for (const window of fresh) this.ranks.set(window.id, (this.rank += 1));
-    // Track launch-window closure from the raw window listing so temporary attachment never invalidates `FIRST_SCREEN`.
     if (this.first !== undefined && !rawOpen.has(this.first)) {
       this.missingFirst = this.first;
       this.first = undefined;

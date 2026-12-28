@@ -49,7 +49,6 @@ export interface StepCacheOptions {
   readonly redactCut: (text: string) => string;
   readonly maxActions: number;
   readonly step: Readonly<TraceStep>;
-  /** Screen terminology for recorded `switchTab`/`closeTab` summaries (`tab` or `window`). */
   readonly screenKind?: ScreenKind;
 }
 

@@ -82,11 +82,6 @@ export function reportsScreenChange(text: string): boolean {
 
 export interface ScreenPresenterOptions {
   readonly fold?: { readonly more: string } | undefined;
-  /**
-   * What an open screen is called in headers and multi-screen notices (`tab`
-   * for browser targets, `window` for desktop and Electron targets). Defaults
-   * to `'tab'`.
-   */
   readonly screenKind?: ScreenKind | undefined;
 }
 
