@@ -243,7 +243,6 @@ export function compileTextMatcher(
   }
   const foldLower = (text: string): string => {
     const folded = read(text).toLowerCase();
-    // Lowercasing can yield a non-NFC sequence (e.g. Greek `ΜΑΪ́ΟΥ` -> `μαΐου`), so re-compose under NFC mode.
     return normalizeUnicode && hasNonAscii(folded) ? folded.normalize('NFC') : folded;
   };
   if (!pattern.exact) {

@@ -383,8 +383,6 @@ function compileKindMatcher(
       return (node) => node.value !== undefined && matches(node.value);
     }
     case 'testId': {
-      // DOM-backed engines (`textQuery: 'text'`, such as Electron) read `testId` from a DOM
-      // attribute (`data-testid`), where distinct NFC/NFD spellings identify separate elements.
       const matches = compileTextMatcher(
         query.value,
         textQuery === 'text' ? { mode: 'equals', normalize: true, normalizeUnicode: false } : undefined,

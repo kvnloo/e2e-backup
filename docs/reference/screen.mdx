@@ -52,8 +52,8 @@ NFC-normalized text, normalizing literal non-NFC characters in its source
 NFC. On the web engine,
 exact string `getByLabel` and `getByDisplayValue` normalize Unicode to NFC,
 while `getByRole`, `getByText`, `getByPlaceholder`, substring or `RegExp`
-`getByLabel`, and `filter({ hasText })` delegate to Playwright and compare
-Unicode code points as written.
+`getByLabel`, and `filter({ hasText, hasNotText })` match in the web engine and
+compare Unicode code points as written.
 
 Every query accepts `visible: true`; see
 [Hidden duplicates](#hidden-duplicates).

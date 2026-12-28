@@ -13,18 +13,17 @@ const APPLE_ACCOUNT_NFD_NBSP = `Apple\u00A0${'계정'.normalize('NFD')}`;
 const MACBOOK_NFC = 'MacBook Pro 16';
 const MACBOOK_NBSP = 'MacBook\u00A0Pro 16';
 
-/** Builds a minimal semantic node for locator resolution tests. */
 function node(id: string, fields: Omit<SemanticNode, 'ref'>): SemanticNode {
   return { ref: { id, revision: '' }, ...fields };
 }
 
-/** Builds an in-memory windowed engine serving the given screens and semantic tree. */
 function windowedEngine(screens: EngineScreen[], tree: readonly SemanticNode[]) {
   const byId = new Map(screens.map((screen) => [screen.id, screen]));
   return defineEngine({
     name: 'unicode-fake',
     version: '1.0.0',
     platform: 'macos',
+    appIdentity: () => 'unicode-fake',
     start: async () => ({
       launch: async () => ({
         observe: async () => ({
@@ -52,7 +51,6 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
   it('distinguishes raw NFD from NFC and preserves NFD in normalizeText', () => {
     expect(UNTITLED_NFD).not.toBe(UNTITLED_NFC);
     expect(SETTINGS_NFD).not.toBe(SETTINGS_NFC);
-    // normalizeText collapses whitespace without rewriting Unicode normalization form.
     expect(normalizeText(` ${UNTITLED_NFD} `)).toBe(UNTITLED_NFD);
     expect(normalizeText(APPLE_ACCOUNT_NFD_NBSP)).toBe(`Apple ${'계정'.normalize('NFD')}`);
   });
@@ -76,9 +74,7 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     const contains = { mode: 'contains', normalize: true } as const;
     expect(compareText(SETTINGS_NFD, toTextPattern('누르기 속도'), contains)).toBe(true);
     expect(compareText(APPLE_ACCOUNT_NFD_NBSP, toTextPattern('Apple 계정'), contains)).toBe(true);
-    // Latin NFD combining mark vs NFC uppercase with ignoreCase.
     expect(compareText('cafe\u0301', toTextPattern('CAFÉ'), { mode: 'equals', normalize: true, ignoreCase: true })).toBe(true);
-    // Greek uppercase whose lowercase decomposes (`ΜΑΪ́ΟΥ` -> `μαΐου`) still matches canonically equivalent lowercase.
     const greekUpper = 'Μαΐου'.normalize('NFD').toUpperCase();
     const greekLowerNfd = 'Μαΐου'.normalize('NFD').toLowerCase();
     expect(matchesText(greekUpper, toTextPattern(greekLowerNfd, { exact: false }))).toBe(true);
@@ -97,18 +93,14 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     expect(compileTextMatcher(toTextPattern(/손쉬운 사용/))(SETTINGS_NFD)).toBe(true);
     expect(compileTextMatcher(toTextPattern(/^Apple 계정$/))(APPLE_ACCOUNT_NFD_NBSP)).toBe(true);
     expect(compileTextMatcher(toTextPattern(/^MacBook Pro 16$/))(MACBOOK_NBSP)).toBe(true);
-    // NFD RegExp against NFC and NFD candidates.
     const nfdRegex = new RegExp(`^${UNTITLED_NFD}$`);
     expect(compileTextMatcher(toTextPattern(nfdRegex))(UNTITLED_NFC)).toBe(true);
     expect(compileTextMatcher(toTextPattern(nfdRegex))(UNTITLED_NFD)).toBe(true);
-    // A combining mark immediately after `\s` must not compose into `\ś`.
     const escaped = compileTextMatcher(toTextPattern(new RegExp('^a\\s\u0301b$')));
     expect(escaped('a \u0301b')).toBe(true);
     expect(escaped('aśb')).toBe(false);
 
-    // Quantifiers, character classes, lookaheads, and named capture backreferences stay intact.
     const combiningAcute = '\u0301';
-    // `b` + U+0301 has no precomposed NFC form, so the combining mark remains distinct after NFC normalization.
     const optionalCombining = compileTextMatcher(toTextPattern(new RegExp(`^Cab${combiningAcute}?$`, 'u')));
     expect(optionalCombining('Cab')).toBe(true);
     expect(optionalCombining(`Cab${combiningAcute}`)).toBe(true);
@@ -130,7 +122,6 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     expect(namedBackref('aa')).toBe(true);
     expect(namedBackref('ab')).toBe(false);
 
-    // Negated RegExps test only the NFC-normalized string so NFD/NFC inputs are not falsely accepted.
     const negativeLookahead = compileTextMatcher(toTextPattern(new RegExp(`^(?!Cafe${combiningAcute}$).+$`, 'u')));
     expect(negativeLookahead(`Cafe${combiningAcute}`)).toBe(false);
     expect(negativeLookahead('Café')).toBe(false);
@@ -146,7 +137,6 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     expect(negatedHangul('한글')).toBe(false);
     expect(negatedHangul('abc')).toBe(true);
 
-    // Non-quantifier literal `{...}` does not block NFC normalization, while numeric quantifiers still protect their atom.
     const literalBraceKorean = compileTextMatcher(toTextPattern(new RegExp('^무제{version}$'.normalize('NFD'))));
     expect(literalBraceKorean('무제{version}')).toBe(true);
     const literalBraceLatin = compileTextMatcher(toTextPattern(new RegExp(`^Cafe${combiningAcute}{draft}$`)));
@@ -157,7 +147,6 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     const cafeNumericQuantifier = compileTextMatcher(toTextPattern(new RegExp(`^Cafe${combiningAcute}{2}$`, 'u')));
     expect(cafeNumericQuantifier('CaféCafé')).toBe(false);
 
-    // Under NFC normalization, candidates are tested only in NFC form; raw mode keeps decomposed code points intact.
     const raw = { mode: 'equals', normalize: false } as const;
     expect(compileTextMatcher(toTextPattern(new RegExp('^cafe\\u0301$', 'u')))('cafe\u0301')).toBe(false);
     expect(compareText('cafe\u0301', toTextPattern(new RegExp('^cafe\\u0301$', 'u')), raw)).toBe(true);
@@ -199,37 +188,29 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     await using context = await launch(engine);
     const { screen } = context;
 
-    // getByRole (NFC query against NFD+NBSP, NFD query against NFC, RegExp)
     expect(await screen.getByRole('button', { name: APPLE_ACCOUNT_NFC }).count()).toBe(1);
     expect(await screen.getByRole('button', { name: /^Apple 계정$/ }).count()).toBe(1);
     expect(await screen.getByRole('button', { name: saveNfd }).count()).toBe(1);
     expect(await screen.getByRole('listitem', { name: MACBOOK_NFC }).count()).toBe(1);
 
-    // getByText (NFC query against NFD, exact and non-exact, RegExp)
     expect(await screen.getByText(SETTINGS_NFC).count()).toBe(1);
     expect(await screen.getByText('손쉬운 사용', { exact: false }).count()).toBe(1);
     expect(await screen.getByText(/^누르기 속도/).count()).toBe(1);
 
-    // getByLabel
     expect(await screen.getByLabel(UNTITLED_NFC).count()).toBe(1);
     expect(await screen.getByLabel(APPLE_ACCOUNT_NFC).count()).toBe(1);
 
-    // getByPlaceholder
     expect(await screen.getByPlaceholder('검색어 입력').count()).toBe(1);
     expect(await screen.getByPlaceholder(/^검색어 입력$/).count()).toBe(1);
 
-    // getByTestId
     expect(await screen.getByTestId('항목 선택').count()).toBe(1);
     expect(await screen.getByTestId(/^항목 선택$/).count()).toBe(1);
 
-    // getByDisplayValue
     expect(await screen.getByDisplayValue('저장된 값').count()).toBe(1);
 
-    // filter({ hasText, hasNotText })
     expect(await screen.getByRole('button').filter({ hasText: APPLE_ACCOUNT_NFC }).count()).toBe(1);
     expect(await screen.getByRole('button').filter({ hasNotText: APPLE_ACCOUNT_NFC }).count()).toBe(1);
 
-    // Raw values remain preserved on textContent(), allTextContents(), inputValue(), and screen.title().
     expect(await screen.getByText(SETTINGS_NFC).textContent()).toBe(SETTINGS_NFD);
     expect(await screen.getByText(SETTINGS_NFC).allTextContents()).toEqual([SETTINGS_NFD]);
     expect(await screen.getByLabel(UNTITLED_NFC).inputValue()).toBe(valueNfd);
@@ -255,7 +236,6 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     const macbook = await context.waitForScreen({ title: MACBOOK_NFC });
     expect(await macbook.title()).toBe(MACBOOK_NBSP);
 
-    // Vice versa: NFD query matching an NFC window title, plus RegExp matching NFD/NBSP titles.
     const settings = await context.waitForScreen({ title: SETTINGS_NFD });
     expect(await settings.title()).toBe(SETTINGS_NFC);
 
@@ -266,7 +246,6 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     expect(await context.screens({ title: UNTITLED_NFC })).toEqual([untitled]);
     expect(await context.screens({ title: APPLE_ACCOUNT_NFC })).toEqual([apple]);
     expect(await context.screens({ title: /^MacBook Pro/ })).toEqual([macbook]);
-    // Negated RegExp matchers exclude NFD/NBSP titles rather than matching raw titles before normalization.
     expect(await context.screens({ title: /^(?!무제 7$).+/ })).toEqual([apple, macbook, settings]);
     expect(await context.waitForScreen({ title: /^(?!무제 7$).+/ })).toBe(apple);
   });
@@ -287,11 +266,9 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     const exactRegexp = await context.waitForScreen({ title: /^Quarterly Report$/u });
     expect(await exactRegexp.title()).toBe('Quarterly Report');
 
-    // URL filter still constrains the verbatim pass so a non-matching URL falls back to the matching normalized window.
     const urlFiltered = await context.waitForScreen({ title: /^Quarterly Report$/u, url: /\/nbsp$/ });
     expect(await urlFiltered.title()).toBe('Quarterly\u00A0Report');
 
-    // Negated matchers exclude whitespace/NBSP-equivalent titles in both screens() and waitForScreen().
     const notQuarterly = await context.screens({ title: /^(?!Quarterly Report$).+/ });
     expect(await Promise.all(notQuarterly.map((screen) => screen.title()))).toEqual(['Report  Q1 ']);
     const waitedNotQuarterly = await context.waitForScreen({ title: /^(?!Quarterly Report$).+/ });
@@ -304,11 +281,9 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     const byString = { kind: 'query', query: { kind: 'testId', value: toTextPattern('café') } } as const;
     const byRegexp = { kind: 'query', query: { kind: 'testId', value: toTextPattern(/^café$/u) } } as const;
 
-    // DOM-backed engines (such as Electron) keep distinct data-testid spellings separate.
     expect(resolveExpression(byString, [nfcBtn, nfdBtn], { textQuery: 'text' }).map((m) => m.ref.id)).toEqual(['btn-nfc']);
     expect(resolveExpression(byRegexp, [nfcBtn, nfdBtn], { textQuery: 'text' }).map((m) => m.ref.id)).toEqual(['btn-nfc']);
 
-    // Native accessibility trees (desktop, mobile) normalize Unicode NFC on testId.
     expect(resolveExpression(byString, [nfcBtn, nfdBtn]).map((m) => m.ref.id)).toEqual(['btn-nfc', 'btn-nfd']);
   });
 });
