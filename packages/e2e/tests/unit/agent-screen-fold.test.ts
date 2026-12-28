@@ -98,11 +98,9 @@ describe('foldListing', () => {
     ].join('\n');
     expect(foldListing(listNav20).text).toBe(listNav20);
 
-    // Over 30 items still folds.
     const hugeTree = foldListing(['#w1 window "Files"', ' #o1 tree', ...sidebarItems(31)].join('\n'));
     expect(hugeTree.text.split('\n')).toContain('  … 23 more treeitems like these (69 lines folded)');
 
-    // Wide multi-cell outline rows (like Activity Monitor's 10-cell process rows) still fold at 12.
     const processRows = Array.from({ length: 20 }, (_row, index) => [
       `  #p${String(index)} treeitem`,
       ...Array.from({ length: 10 }, (_cell, col) => `   #p${String(index)}c${String(col)} textbox column="Col ${String(col)}" value="v${String(index)}"`),
@@ -110,7 +108,6 @@ describe('foldListing', () => {
     const activityMonitor = foldListing(['#w1 window "Activity Monitor"', ' #o1 tree', ...processRows].join('\n'));
     expect(activityMonitor.text.split('\n')).toContain('  … 12 more treeitems like these (132 lines folded)');
 
-    // Identical unnamed treeitems still fold at 12, even with distinct testid attributes.
     const unnamedTree = foldListing(['#w1 window "Tree"', ' #o1 tree', ...Array.from({ length: 20 }, (_, index) => `  #u${String(index)} treeitem`)].join('\n'));
     expect(unnamedTree.text.split('\n')).toContain('  … 12 more treeitems like these (12 lines folded)');
 
@@ -119,7 +116,6 @@ describe('foldListing', () => {
     );
     expect(testIdOnlyTree.text.split('\n')).toContain('  … 12 more treeitems like these (12 lines folded)');
 
-    // Web <nav> lists stay unfolded up to 30 items, while ordinary <main> content feeds still fold at 12 so trailing controls stay visible.
     const webNav20 = [
       '#d1 document "App"',
       ' #n1 navigation "Primary"',
@@ -142,7 +138,6 @@ describe('foldListing', () => {
     expect(dashboard.text.split('\n')).toContain('  #apply button "Apply filters"');
     expect(dashboard.text.split('\n')).toContain('   … 14 more listitems like these (42 lines folded)');
 
-    // Mobile screen -> application -> window -> list -> listitem is NOT a depth-0 desktop window, so mobile content lists still fold at 12.
     const mobileSection = (prefix: string): string[] => [
       `   #${prefix}c list "Section ${prefix}"`,
       ...Array.from(
@@ -157,7 +152,6 @@ describe('foldListing', () => {
     expect(mobileApp.text.split('\n')).toContain('   #trade button "Trade"');
     expect(mobileApp.text.split('\n')).toContain('    … 13 more listitems like these (52 lines folded)');
 
-    // Multiple compact web <main> trees and multiple desktop trees cannot exceed the shared nav budget or hide trailing controls.
     const permTree = (prefix: string): string[] => [
       `  #${prefix}t tree "Permissions ${prefix}"`,
       ...Array.from(
@@ -173,7 +167,6 @@ describe('foldListing', () => {
     const desktopMultiTrees = foldListing(['#w1 window "Admin"', ' #g1 group', ...permTree('a'), ...permTree('b'), ...permTree('c'), '  #apply button "Apply filters"'].join('\n'));
     expect(desktopMultiTrees.text.split('\n')).toContain('  #apply button "Apply filters"');
 
-    // Four-column desktop outline rows (5 lines each) are tabular data, not navigation sidebars, so they fold at 12 and preserve trailing controls.
     const fourColRows = Array.from({ length: 24 }, (_row, index) => [
       `  #f${String(index)} treeitem`,
       `   #f${String(index)}a textbox column="Job" value="job-${String(index)}"`,
@@ -189,7 +182,6 @@ describe('foldListing', () => {
     expect(jobOutline.text.split('\n')).toContain('  … 16 more treeitems like these (80 lines folded)');
     expect(jobOutline.text.split('\n')).toContain(' #apply button "Apply filters"');
 
-    // Expanding a single-column sidebar category whose nested treeitem/row carries its own cell does not count as a multi-column row.
     const expandedSidebar = [
       '#w1 window "Notes"',
       ' #o1 tree "Sidebar"',

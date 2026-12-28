@@ -186,19 +186,14 @@ const MAX_LANDMARK_DEPTH = 4;
 const MAX_CONTENT_SIG_NODES = 32;
 const MAX_CONTENT_SIG_DEPTH = 4;
 
-/** Raw roles of containers whose rows align cells under `columnheader` nodes. */
 const TABLE_ROLES = new Set(['table', 'grid', 'outline', 'tree']);
 
-/** Raw roles of rows whose direct cell children map to enclosing column headers. */
 const ROW_ROLES = new Set(['row', 'treeitem']);
 
-/** Raw roles of column header nodes inside a table, grid, or outline. */
 const COLUMN_HEADER_ROLES = new Set(['column', 'columnheader']);
 
-/** Raw roles that may sit between a table/outline and its rows without starting a new table. */
 const TABLE_WRAPPER_ROLES = new Set(['group', 'rowgroup', 'scrollarea']);
 
-/** Raw roles that are never data cells of a row (nested rows, headers, chrome, wrappers). */
 const NON_CELL_ROLES = new Set([
   'row',
   'treeitem',
@@ -216,10 +211,8 @@ const NON_CELL_ROLES = new Set([
   'tree',
 ]);
 
-/** Raw roles of containers whose non-interactive static text children may be reordered into visual reading order. */
 const SUMMARY_GROUP_ROLES = new Set(['group', 'region', 'status']);
 
-/** One column header extracted from a table, grid, or outline. */
 interface ColumnHeader {
   readonly name: string | undefined;
   readonly bounds: Rect | undefined;
@@ -502,7 +495,6 @@ export interface ProjectOptions {
   readonly minimized?: boolean;
   readonly interactive?: boolean;
   readonly offscreenItems?: boolean;
-  /** Enrich observations with table `column` attributes and visual row-band summary order (never enabled for `locate()`). */
   readonly forObservation?: boolean;
   readonly origin?: Rect;
   readonly onLookAlike?: (identity: string, nthGroup?: string) => void;
@@ -970,7 +962,6 @@ function hasElided(node: RawNode): boolean {
   return (node.elided ?? 0) > 0 || (node.children ?? []).some(hasElided);
 }
 
-/** Raw roles of containers whose children represent data rows/cells/controls rather than a column header label. */
 const HEADER_EXCLUDED_ROLES = new Set([
   'row',
   'treeitem',
@@ -986,12 +977,10 @@ const HEADER_EXCLUDED_ROLES = new Set([
   'tree',
 ]);
 
-/** Whether a node carries horizontal bounds that can be aligned against column headers. */
 function hasHorizontalSpan(bounds: Rect | undefined): bounds is Rect {
   return bounds !== undefined && bounds.width > 0;
 }
 
-/** Collects visible child text without trimming so core's secret ledger can redact exact whitespace-padded secrets before display. */
 function rawContentText(node: RawNode, isConcealed: (entry: RawNode) => boolean): string | undefined {
   const texts: string[] = [];
   const collect = (parent: RawNode): void => {
@@ -1006,23 +995,14 @@ function rawContentText(node: RawNode, isConcealed: (entry: RawNode) => boolean)
   return label(texts.join(' '));
 }
 
-/** Whether a container may wrap column headers without starting a nested table. */
 function isHeaderContainer(node: RawNode): boolean {
   return node.role === 'group' || node.role === 'row' || transparent(node);
 }
 
 interface ExtractedColumnHeader extends ColumnHeader {
-  /** Fallback text from a single ambiguous statictext child inside an unnamed column, used only if no sibling header button resolves it. */
   readonly fallbackText?: string | undefined;
 }
 
-/**
- * Extracts an explicit header control (`columnheader` or a single non-row
- * `button`) or a single fallback static-text leaf from inside a column header
- * node, ignoring data cells, rows, inputs, and controls inside the data-row
- * region (macOS `AXColumn` often exposes all data cells/buttons in the column
- * as `AXChildren`).
- */
 function headerChildLabel(
   node: RawNode,
   isConcealed: (entry: RawNode) => boolean,
@@ -1085,13 +1065,11 @@ function headerChildLabel(
   return undefined;
 }
 
-/** Validates a column header label without trimming or collapsing whitespace so core's secret ledger can redact exact matches before display. */
 function normalizeColumnName(value: string | undefined): string | undefined {
   if (value === undefined || value.trim() === '' || value.length > OBSERVED_NAME_LIMIT) return undefined;
   return value;
 }
 
-/** One extracted column header, keeping unnamed slots in order so positional fallback stays aligned. */
 function toColumnHeader(node: RawNode, isConcealed: (entry: RawNode) => boolean, dataRowTop: number | undefined): ExtractedColumnHeader {
   if (isConcealed(node)) return { name: undefined, bounds: undefined };
   const ownName = normalizeColumnName(label(node.name));
@@ -1101,7 +1079,6 @@ function toColumnHeader(node: RawNode, isConcealed: (entry: RawNode) => boolean,
   return { name, bounds, ...(childHeader?.fallbackText === undefined ? {} : { fallbackText: childHeader.fallbackText }) };
 }
 
-/** Whether a node or its direct header wrappers contain column header roles (so a header row is not treated as a data row). */
 function containsColumnHeaders(node: RawNode): boolean {
   for (const child of node.children ?? []) {
     if (COLUMN_HEADER_ROLES.has(child.role)) return true;
@@ -1110,7 +1087,6 @@ function containsColumnHeaders(node: RawNode): boolean {
   return false;
 }
 
-/** Collects `column`/`columnheader` nodes under a table's visible header group, header row, or transparent wrapper without crossing into nested tables. */
 function collectHeaderNodes(
   node: RawNode,
   out: ExtractedColumnHeader[],
@@ -1133,7 +1109,6 @@ interface DataRowBoundsSummary {
   readonly rowCellSpans: readonly (readonly { readonly left: number; readonly right: number }[])[];
 }
 
-/** Vertical span and sample cell intervals of visible data rows inside a table/outline, walking supported wrappers and transparent cell wrappers. */
 function dataRowBoundsSummary(children: readonly RawNode[], isConcealed: (entry: RawNode) => boolean): DataRowBoundsSummary {
   let hasDataRows = false;
   let minRowTop: number | undefined;
@@ -1186,7 +1161,6 @@ interface HeaderButton {
   readonly fromHeaderGroup: boolean;
 }
 
-/** Collects visible header button labels (such as AppKit `NSTableHeaderView` sort buttons) above data rows, excluding inline-row and footer buttons. */
 function collectHeaderButtons(
   children: readonly RawNode[],
   isConcealed: (entry: RawNode) => boolean,
@@ -1221,7 +1195,6 @@ function collectHeaderButtons(
   return buttons;
 }
 
-/** How many distinct cells in a visible row have a distinct button in `strip` as their best horizontal overlap match. */
 function alignedCellCount(strip: readonly HeaderButton[], rowCellSpans: readonly (readonly { readonly left: number; readonly right: number }[])[]): number {
   let bestCount = 0;
   for (const cells of rowCellSpans) {
@@ -1250,7 +1223,6 @@ function alignedCellCount(strip: readonly HeaderButton[], rowCellSpans: readonly
   return bestCount;
 }
 
-/** Whether a lone header-button candidate spans at least half the width of an aligned visible cell. */
 function spansAlignedCell(
   button: HeaderButton,
   rowCellSpans: readonly (readonly { readonly left: number; readonly right: number }[])[],
@@ -1266,13 +1238,6 @@ function spansAlignedCell(
   return false;
 }
 
-/**
- * Picks the disjoint horizontal header strip of buttons immediately above the
- * data rows when `AXColumn` nodes are absent, unnamed without bounds, or
- * partially pruned in interactive snapshots. Evaluates all candidate strips
- * against row cell geometry so action toolbars above the header do not override
- * the real sort-button strip.
- */
 function headersFromButtons(buttons: readonly HeaderButton[], summary: DataRowBoundsSummary): readonly HeaderButton[] {
   if (!summary.hasDataRows || buttons.length === 0) return [];
   const rows: HeaderButton[][] = [];
@@ -1299,16 +1264,12 @@ function headersFromButtons(buttons: readonly HeaderButton[], summary: DataRowBo
     if (sorted.length < minCount) continue;
     const aligned = alignedCellCount(sorted, summary.rowCellSpans);
     if (summary.rowCellSpans.length > 0) {
-      // Every candidate strip must align distinct buttons with distinct cells (at least 2 for multi-button strips),
-      // so two narrow action buttons sitting above a single wide column are not mistaken for column headers.
       if (aligned < Math.min(2, sorted.length)) continue;
-      // A lone grouped button must span at least half of an aligned cell's width so a narrow action button is not mistaken for a column header.
       if (sorted.length === 1 && !spansAlignedCell(sorted[0]!, summary.rowCellSpans)) continue;
     } else if (!allGrouped) {
       continue;
     }
     const y = sorted.reduce((sum, button) => sum + centerY(button.bounds), 0) / sorted.length;
-    // Prefer the strip immediately above the data rows (largest y), breaking ties by wider cell alignment.
     if (bestStrip === undefined || y > bestStrip.y || (y === bestStrip.y && aligned > bestStrip.aligned)) {
       bestStrip = { buttons: sorted, aligned, y };
     }
@@ -1316,15 +1277,6 @@ function headersFromButtons(buttons: readonly HeaderButton[], summary: DataRowBo
   return bestStrip?.buttons ?? [];
 }
 
-/**
- * Extracts ordered column headers from a table, grid, or outline's raw children
- * (directly, as macOS `AXOutline` lists `AXColumn` at the end, or inside a
- * visible header `group`/`row`). When `AXColumn` nodes carry bounds without
- * titles, aligns them with visible header buttons (`NSTableHeaderView` sort
- * buttons), ranking vertical overlap ahead of group membership; when `AXColumn`
- * nodes are pruned or lack bounds/names, recovers headers from the aligned
- * header button strip immediately above the data rows.
- */
 function extractColumnHeaders(children: readonly RawNode[], isConcealed: (entry: RawNode) => boolean): readonly ColumnHeader[] {
   const rowSummary = dataRowBoundsSummary(children, isConcealed);
   const headers: ExtractedColumnHeader[] = [];
@@ -1357,7 +1309,6 @@ function extractColumnHeaders(children: readonly RawNode[], isConcealed: (entry:
           headerBottom === undefined
             ? 0
             : Math.max(0, Math.min(headerBottom, button.bounds.y + button.bounds.height) - Math.max(header.bounds.y, button.bounds.y));
-        // A button that does not vertically overlap the column header must belong to the validated cell-aligned header strip.
         if (verticalOverlap === 0 && !validatedStripSet.has(button)) continue;
         const distance = Math.abs(button.bounds.y - header.bounds.y);
         const better =
@@ -1376,7 +1327,6 @@ function extractColumnHeaders(children: readonly RawNode[], isConcealed: (entry:
     }
   }
 
-  // Only after sibling header buttons had their chance, apply single-text fallback for unnamed columns (e.g. UIA HeaderItem).
   for (let index = 0; index < headers.length; index += 1) {
     const header = headers[index]!;
     if (header.name === undefined && header.fallbackText !== undefined) {
@@ -1389,7 +1339,6 @@ function extractColumnHeaders(children: readonly RawNode[], isConcealed: (entry:
     return strip;
   }
 
-  // Partial interactive pruning: merge strip buttons covering pruned AXColumns in horizontal column order.
   if (strip.length > 0 && headers.some((header) => hasHorizontalSpan(header.bounds))) {
     const merged: ColumnHeader[] = [...headers];
     for (const entry of strip) {
@@ -1412,14 +1361,6 @@ function extractColumnHeaders(children: readonly RawNode[], isConcealed: (entry:
   return headers;
 }
 
-/**
- * Maps a row or outline item's direct cell children to their column header
- * names: by largest horizontal bounds overlap covering at least half the cell's
- * width when both carry positive width (skipping multi-column spanning cells),
- * then falling back to column index for cells where at least one side lacks
- * bounds whenever cell count equals header count and geometric matches agree
- * with positional indices.
- */
 function mapRowCells(children: readonly RawNode[], columns: readonly ColumnHeader[]): ReadonlyMap<RawNode, string> {
   const matched = new Map<RawNode, string>();
   const candidates = children.filter((child) => !NON_CELL_ROLES.has(child.role));
@@ -1476,7 +1417,6 @@ function mapRowCells(children: readonly RawNode[], columns: readonly ColumnHeade
         if (matchedColumnIndex.has(index)) continue;
         const candidate = candidates[index]!;
         const column = columns[index]!;
-        // Both sides carry horizontal bounds and did not overlap: the cell sits outside this column.
         if (hasHorizontalSpan(candidate.bounds) && hasHorizontalSpan(column.bounds)) continue;
         if (column.name !== undefined) matched.set(candidate, column.name);
       }
@@ -1488,7 +1428,6 @@ function mapRowCells(children: readonly RawNode[], columns: readonly ColumnHeade
 
 type BoundedNode = RawNode & { readonly bounds: Rect };
 
-/** Whether a node is a non-interactive static display leaf with a non-empty on-screen box. */
 function isStaticSummaryChild(node: RawNode): node is BoundedNode {
   return (
     node.ref_id === undefined &&
@@ -1504,15 +1443,12 @@ function isStaticSummaryChild(node: RawNode): node is BoundedNode {
   );
 }
 
-/** RTL script characters (Hebrew, Arabic, Syriac, Thaana, NKo) used to recognize intentional single-row RTL layouts. */
 const RTL_SCRIPT = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
 
-/** Vertical midpoint of a rectangle. */
 function centerY(rect: Rect): number {
   return rect.y + rect.height / 2;
 }
 
-/** Whether two boxes share one visual row (comparable height, at least half the shorter height overlaps vertically, and aligned midpoints). */
 function sameVisualRow(a: Rect, b: Rect): boolean {
   const minHeight = Math.min(a.height, b.height);
   const maxHeight = Math.max(a.height, b.height);
@@ -1521,13 +1457,11 @@ function sameVisualRow(a: Rect, b: Rect): boolean {
   return overlap >= minHeight * 0.5 && Math.abs(centerY(a) - centerY(b)) <= minHeight * 0.5;
 }
 
-/** Whether two boxes share one vertical column (horizontal overlap at least half the narrower box's width). */
 function sameVisualColumn(a: Rect, b: Rect): boolean {
   const overlap = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
   return overlap >= Math.min(a.width, b.width) * 0.5;
 }
 
-/** Whether bounded children already sit in top-to-bottom, left-to-right visual reading order. */
 function isVisualReadingOrder(nodes: readonly BoundedNode[]): boolean {
   for (let index = 1; index < nodes.length; index += 1) {
     const prev = nodes[index - 1]!.bounds;
@@ -1541,7 +1475,6 @@ function isVisualReadingOrder(nodes: readonly BoundedNode[]): boolean {
   return true;
 }
 
-/** Whether bounded children already sit in top-to-bottom, right-to-left visual reading order (RTL locales). */
 function isRtlReadingOrder(nodes: readonly BoundedNode[]): boolean {
   let rows = 1;
   let hasRtlText = false;
@@ -1562,7 +1495,6 @@ function isRtlReadingOrder(nodes: readonly BoundedNode[]): boolean {
   return hasRtlText || rows >= 2;
 }
 
-/** Whether bounded children already sit in top-to-bottom, left-to-right column-major order (e.g. stat tiles or multi-column text). */
 function isColumnMajorOrder(nodes: readonly BoundedNode[]): boolean {
   let columnLeft = nodes[0]!.bounds.x;
   let columnRight = columnLeft + nodes[0]!.bounds.width;
@@ -1583,15 +1515,6 @@ function isColumnMajorOrder(nodes: readonly BoundedNode[]): boolean {
   return true;
 }
 
-/**
- * Reorders a non-interactive static-text summary group into top-to-bottom,
- * left-to-right visual reading order when accessibility order scrambles labels
- * and values (such as Activity Monitor's CPU footer). Text nodes alone decide
- * whether reordering is needed and form the visual row bands so a tall icon or
- * heading cannot collapse multiple rows together. Leaves interactive
- * containers, non-leaf headings, unbounded children, and already-ordered
- * (LTR row, RTL row, or column-major) groups untouched.
- */
 function orderStaticSummaryChildren(nodes: readonly RawNode[]): readonly RawNode[] {
   if (nodes.length < 2) return nodes;
   const texts: { readonly node: BoundedNode; readonly index: number }[] = [];
