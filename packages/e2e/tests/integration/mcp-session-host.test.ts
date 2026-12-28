@@ -606,6 +606,84 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     }
   });
 
+  it('scopes ad-hoc tool cancellation callbacks away from a coexisting project session\'s credentials', async () => {
+    const started = gate();
+    const aborted = gate();
+    let abortLookup: { readonly username?: string; readonly code?: string } | undefined;
+    const isolated = new SessionHost({
+      locateConfig: (requested) => path.join(dir, requested ?? 'e2e.config.ts'),
+      loadConfig: async (configPath) => {
+        const config = resolveConfig(
+          {
+            targets: [{ name: 'kiosk', engine: createFakeEngine({ platform: 'kiosk' }).engine }],
+            credentials: { admin: { username: 'admin', password: 'kiosk-pw' } },
+          } as never,
+          { projectRoot: dir, env: {}, configPath },
+        );
+        return { ...config, configPath };
+      },
+      loadEngineConfig: async () => {
+        const fake = createFakeEngine({
+          platform: 'kiosk',
+          extend: () => () => ({
+            agentTools: {
+              wait_for_cancel: defineTool(
+                {
+                  description: 'Wait until cancelled and probe credentials in the abort listener.',
+                  inputSchema: z.object({}),
+                  execute: async (_input, { abortSignal }) => {
+                    abortSignal?.addEventListener(
+                      'abort',
+                      () => {
+                        try {
+                          abortLookup = { username: credentials.user('admin').username };
+                        } catch (cause) {
+                          const code = cause instanceof Error && 'code' in cause ? String(cause.code) : undefined;
+                          abortLookup = code === undefined ? {} : { code };
+                        }
+                        aborted.open();
+                      },
+                      { once: true },
+                    );
+                    started.open();
+                    await aborted.promise;
+                    return 'done';
+                  },
+                },
+                { mutates: false },
+              ),
+            },
+          }),
+        });
+        return resolveConfig({ targets: [{ engine: fake.engine }] } as never, { projectRoot: dir, env: {} });
+      },
+      env: {},
+      headed: false,
+      log: (level, message) => logs.push(`${level}: ${message}`),
+      maxSessions: 2,
+    });
+
+    try {
+      await isolated.open({});
+      const adhocSession = sessionId(await isolated.open({ engine: '@acme/cancel-tool' }));
+      expect(credentials.user('admin').username).toBe('admin');
+
+      const cancel = new AbortController();
+      const pending = isolated.call(adhocSession, 'wait_for_cancel', {}, { signal: cancel.signal });
+      await started.promise;
+      cancel.abort();
+      await aborted.promise;
+      const { result, errorCode } = await pending;
+      expect(result.isError).toBe(true);
+      expect(errorCode).toBe('CANCELLED');
+      expect(abortLookup).toEqual({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
+      expect(credentials.user('admin').username).toBe('admin');
+    } finally {
+      aborted.open();
+      await isolated.closeAll('done');
+    }
+  });
+
   it.each([
     [{ engine: '@acme/kiosk', target: 'kiosk' }, 'target names part of a config file'],
     [{ engine: '@acme/kiosk', config: 'e2e.config.ts' }, 'config names part of a config file'],

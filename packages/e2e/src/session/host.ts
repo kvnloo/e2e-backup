@@ -235,7 +235,7 @@ export class SessionHost {
         ended = live.commands.signal.reason;
       });
     } finally {
-      cleanupErrors = await live.owner.close().finally(reportEnd);
+      cleanupErrors = await this.withSessionSecrets(live, () => live.owner.close()).finally(reportEnd);
     }
     const lines = [`Session ${live.id} closed (${reason}); ${live.actions} tool calls ran.`];
     if (saved !== undefined) lines.push(saved);
@@ -478,17 +478,19 @@ export class SessionHost {
         }
       }
       const ran = await owner.test?.run();
-      const interactive = openInteractiveSession(
-        attempt.agentRuntime,
-        sessionSecretParams(config),
-        ttlMs,
-        {
-          runId: attempt.runId,
-          attemptId: attempt.attemptId,
-          deadline: attempt.budget.deadline,
-          reopenHint: this.hints.reopenHint,
-          onWork: this.options.trackWork,
-        },
+      const interactive = scoped(() =>
+        openInteractiveSession(
+          attempt.agentRuntime,
+          sessionSecretParams(config),
+          ttlMs,
+          {
+            runId: attempt.runId,
+            attemptId: attempt.attemptId,
+            deadline: attempt.budget.deadline,
+            reopenHint: this.hints.reopenHint,
+            onWork: this.options.trackWork,
+          },
+        ),
       );
       commands = interactive;
       const screen = sessionScreen();
@@ -574,7 +576,7 @@ export class SessionHost {
       opening.removeEventListener('abort', cancel);
 
       await scoped(() => commands?.close().catch((error: unknown) => this.log('warning', errorMessage(error))));
-      for (const error of await owner?.close() ?? []) {
+      for (const error of (await scoped(() => owner?.close())) ?? []) {
         this.log('warning', `cleanup after a failed open: ${error.code}: ${error.message}`);
       }
 
@@ -591,7 +593,11 @@ export class SessionHost {
   private endOnItsOwn(live: Session, why: string, endedBy: SessionEndedBy): void {
     if (!this.sessions.isLive(live.id)) return;
     this.log('warning', `session ${live.id} ended: ${why}`);
-    this.close(why, live.id, endedBy).catch((cause: unknown) => this.log('error', `closing session ${live.id} failed: ${errorMessage(cause)}`));
+    const close = (): void => {
+      this.close(why, live.id, endedBy).catch((cause: unknown) => this.log('error', `closing session ${live.id} failed: ${errorMessage(cause)}`));
+    };
+    if (live.kind === 'standalone') this.withSessionSecrets(live, close);
+    else close();
   }
 
   private recorder(id: string, config: ResolvedConfig, attempt: AutomationSession): SessionRecorder | undefined {
@@ -728,7 +734,9 @@ export class SessionHost {
     live.lastActivityAt = new Date().toISOString();
     if (live.idleTimer !== undefined) clearTimeout(live.idleTimer);
     const idleMs = this.options.idleMs ?? SESSION_IDLE_MS;
-    live.idleTimer = setTimeout(() => this.endOnItsOwn(live, `idle for ${Math.round(idleMs / 60_000)} minutes`, 'idle'), idleMs);
+    live.idleTimer = this.withSessionSecrets(live, () =>
+      setTimeout(() => this.endOnItsOwn(live, `idle for ${Math.round(idleMs / 60_000)} minutes`, 'idle'), idleMs),
+    );
     live.idleTimer.unref();
   }
 
@@ -739,9 +747,30 @@ export class SessionHost {
   private run<T>(live: LiveSession, name: string, body: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
     this.touch(live);
     live.actions += 1;
-    return this.withSessionSecrets(live, () =>
-      live.commands.run(name, (callSignal) => this.withSessionSecrets(live, () => body(callSignal)), signal),
-    );
+    if (!live.scopedSecrets || signal === undefined) {
+      return this.withSessionSecrets(live, () =>
+        live.commands.run(name, (callSignal) => this.withSessionSecrets(live, () => body(callSignal)), signal),
+      );
+    }
+    const scoped = new AbortController();
+    const relay = (): void => {
+      this.withSessionSecrets(live, () => scoped.abort(signal.reason));
+    };
+    if (signal.aborted) {
+      relay();
+    } else {
+      signal.addEventListener('abort', relay, { once: true });
+    }
+    try {
+      return this.withSessionSecrets(live, () =>
+        live.commands.run(name, (callSignal) => this.withSessionSecrets(live, () => body(callSignal)), scoped.signal),
+      ).finally(() => {
+        signal.removeEventListener('abort', relay);
+      });
+    } catch (cause) {
+      signal.removeEventListener('abort', relay);
+      throw cause;
+    }
   }
 }
 
