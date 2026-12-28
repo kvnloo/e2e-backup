@@ -140,6 +140,7 @@ describe('desktop()', () => {
       await expect(Promise.resolve().then(() => engine.provision?.({} as never))).rejects.toMatchObject(unsupported);
       await expect(Promise.resolve().then(() => engine.start!({} as never))).rejects.toMatchObject(unsupported);
       await expect(Promise.resolve().then(() => engine.listApps?.({ signal }))).rejects.toMatchObject(unsupported);
+      await expect(Promise.resolve().then(() => desktop.listApps({ signal }))).rejects.toMatchObject(unsupported);
       await expect(engine.doctor?.({} as never)).resolves.toEqual([{ id: 'platform', status: 'fail', message: unsupported.message }]);
     });
   });
@@ -157,7 +158,7 @@ describe('desktop()', () => {
         failure('ACTION_NOT_SUPPORTED', 'not_delivered', 'listing installed apps is supported on macOS only'),
       ],
     });
-    const engine = defineDesktop(resolveOptions({}), 'macos', () => fake);
+    const engine = defineDesktop(resolveOptions({}), 'macos', () => fake, { bundleId: 'com.example.app' });
     await expect(engine.listApps!({ signal })).resolves.toEqual([
       { bundleId: 'com.apple.calculator', name: 'Calculator', localizedName: '계산기', appPath: '/System/Applications/Calculator.app', running: false },
       { bundleId: 'com.apple.finder', name: 'Finder', appPath: '/System/Library/CoreServices/Finder.app', running: true },

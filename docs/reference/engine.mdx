@@ -679,9 +679,12 @@ export interface EngineDoctorCheck {
 
 Discovers installed and running apps this engine can drive without calling
 `provision` or `start`. Called by [`e2e mcp`'s `list_apps`](/reference/mcp#list_apps)
-tool. Keep it read-only: never launch, install, or attach to an app. Honor
-`signal` and reject with `CANCELLED` when it aborts; reject with
-`UNSUPPORTED_CAPABILITY` on platforms where discovery is unavailable.
+tool. An engine factory that requires `app` in its options can also attach
+`listApps` directly on the factory function so `list_apps {engine: "<pkg>"}`
+can discover apps before an `app` is chosen. Keep it read-only: never launch,
+install, or attach to an app. Honor `signal` and reject with `CANCELLED` when
+it aborts; reject with `UNSUPPORTED_CAPABILITY` on platforms where discovery is
+unavailable.
 
 ```ts
 export interface EngineListAppsOptions {

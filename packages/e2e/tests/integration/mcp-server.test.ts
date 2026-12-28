@@ -666,7 +666,6 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
   });
 
   it('discovers installed and running apps through list_apps without opening a session', async () => {
-    // In a project with e2e.config.ts, list_apps {engine} refuses with the same config-file guard as open_session {engine}.
     const refusedInProject = await invoke('list_apps', { engine: '@e2e-dev/web' });
     expect(refusedInProject.isError).toBe(true);
     expect(refusedInProject.text).toContain('INVALID_ARGUMENT');
@@ -678,6 +677,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
         name: 'discover',
         version: '1.0.0',
         platform: 'macos',
+        appIdentity: () => 'discover',
         listApps: async () => [
           { bundleId: 'com.apple.finder', name: 'Finder', appPath: '/System/Library/CoreServices/Finder.app', running: true },
           { bundleId: 'com.apple.calculator', name: 'Calculator', localizedName: '계산기', appPath: '/System/Applications/Calculator.app', running: false },

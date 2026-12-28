@@ -134,7 +134,7 @@ open_session {target: "web", headed: true}
 Lists installed and currently running apps that an engine can drive, without
 opening a session or launching any app. Returns each app's display name,
 localized name when different, bundle ID, and `[running]` marker so you can
-pass `app: {bundleId: "<id>"}` to `open_session`. Like `open_session {engine}`,
+pass `{app: {bundleId: "<id>"}}` in `engine.options` to `open_session`. Like `open_session {engine}`,
 it runs only where the project has no `e2e.config.*` file and carries the same
 non-read-only, open-world tool hints.
 

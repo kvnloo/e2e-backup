@@ -130,7 +130,6 @@ export class FakeDriver implements DesktopDriver {
     return this.answer('reopen', [pid, started, inputId, timeoutMs], ok({ sent: false, window: true }));
   }
 
-  /** No installed apps unless the scenario scripts some. */
   listApps(): Promise<Envelope<readonly RawApp[]>> {
     return this.answer('listApps', [], ok([]));
   }

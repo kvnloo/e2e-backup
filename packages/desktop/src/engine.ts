@@ -6,6 +6,8 @@ import {
   revocableHandle,
   rejectUnknownOptions,
   type Engine,
+  type EngineDiscoveredApp,
+  type EngineListAppsOptions,
   type EngineSessionHandle,
   type LocatorActionKind,
   type PointerActionKind,
@@ -23,7 +25,6 @@ const ACTIONS: readonly LocatorActionKind[] = ['tap', 'secondaryTap', 'fill', 'c
 const PHYSICAL_ACTIONS: readonly LocatorActionKind[] = [...ACTIONS, 'doubleTap', 'hover'];
 const PHYSICAL_POINTER_ACTIONS: readonly PointerActionKind[] = ['tap', 'doubleTap', 'secondaryTap', 'hover'];
 
-/** Time budget for discovering installed and running desktop apps via the native driver. */
 const LIST_APPS_TIMEOUT_MS = 15_000;
 
 /** One desktop context. Its operations fail with `INVALID_STATE` after disposal. */
@@ -36,15 +37,52 @@ export type DesktopHandle = EngineSessionHandle<DesktopExtension>;
  */
 export interface DesktopEngine<Platform extends string = string> extends Engine<undefined, Platform, DesktopExtension> {}
 
+/** The `desktop()` factory, with read-only app discovery attached for `list_apps` before an `app` is chosen. */
+export interface DesktopFactory {
+  (options: DesktopOptions): DesktopEngine<DesktopPlatform>;
+  /** Lists installed and currently running desktop apps without opening a session. */
+  readonly listApps: (options: EngineListAppsOptions) => Promise<readonly EngineDiscoveredApp[]>;
+}
+
+async function listDesktopApps(
+  loadDriver: () => DesktopDriver,
+  checkHost: boolean,
+  { signal }: EngineListAppsOptions,
+): Promise<readonly EngineDiscoveredApp[]> {
+  if (checkHost) requireSupportedOS();
+  const driver = loadDriver();
+  const apps = await callDriver(() => driver.listApps(), {
+    label: 'listApps',
+    input: false,
+    signal,
+    timeoutMs: LIST_APPS_TIMEOUT_MS,
+  }).catch((cause: unknown) => {
+    throw translate(cause, 'listApps', false);
+  });
+  return apps.map((entry) => ({
+    bundleId: entry.bundleId,
+    name: entry.name,
+    ...(entry.localizedName === undefined ? {} : { localizedName: entry.localizedName }),
+    appPath: entry.appPath,
+    running: entry.running,
+  }));
+}
+
 /**
  * Drives one app on this machine, one context at a time. The platform
  * is the host OS (`macos` or `windows`). A config can load on any OS,
  * but preparation rejects an unsupported host before the first test.
  */
-export function desktop(options: DesktopOptions): DesktopEngine<DesktopPlatform> {
-  const platform = hostPlatform() ?? 'macos';
-  return defineDesktop(resolveOptions(options), platform, loadNativeDriver, validateDesktopApp(options?.app, platform), true);
-}
+export const desktop: DesktopFactory = Object.assign(
+  function desktop(options: DesktopOptions): DesktopEngine<DesktopPlatform> {
+    const platform = hostPlatform() ?? 'macos';
+    return defineDesktop(resolveOptions(options), platform, loadNativeDriver, validateDesktopApp(options?.app, platform), true);
+  },
+  {
+    listApps: (options: EngineListAppsOptions): Promise<readonly EngineDiscoveredApp[]> =>
+      listDesktopApps(loadNativeDriver, true, options),
+  },
+);
 
 export function defineDesktop(
   resolved: ResolvedDesktopOptions,
@@ -62,25 +100,7 @@ export function defineDesktop(
       checkHost && hostPlatform() === undefined
         ? [{ id: 'platform', status: 'fail' as const, message: unsupportedPlatform() }]
         : await new DesktopSurface(resolved, platform, loadDriver).doctor({ ...doctorOptions, app }),
-    listApps: async ({ signal }) => {
-      if (checkHost) requireSupportedOS();
-      const driver = loadDriver();
-      const apps = await callDriver(() => driver.listApps(), {
-        label: 'listApps',
-        input: false,
-        signal,
-        timeoutMs: LIST_APPS_TIMEOUT_MS,
-      }).catch((cause: unknown) => {
-        throw translate(cause, 'listApps', false);
-      });
-      return apps.map((entry) => ({
-        bundleId: entry.bundleId,
-        name: entry.name,
-        ...(entry.localizedName === undefined ? {} : { localizedName: entry.localizedName }),
-        appPath: entry.appPath,
-        running: entry.running,
-      }));
-    },
+    listApps: (options) => listDesktopApps(loadDriver, checkHost, options),
     async provision() {
       if (checkHost) requireSupportedOS();
       loadDriver();

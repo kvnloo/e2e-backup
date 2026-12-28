@@ -46,7 +46,6 @@ function listAppsSpec(host: SessionHost): McpToolSpec {
         .optional()
         .describe('When true, list only currently running apps'),
     }).strict(),
-    // Loads caller-named packages and invokes factory exports before inspecting the returned engine, so it shares open_session's approval boundary.
     readOnly: false,
     openWorld: true,
     call: async (args, extra) => textResult(await host.listApps(args, extra.signal)),

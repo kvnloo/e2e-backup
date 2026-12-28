@@ -5,7 +5,7 @@
  */
 
 export { desktop } from './engine.ts';
-export type { DesktopEngine, DesktopHandle } from './engine.ts';
+export type { DesktopEngine, DesktopFactory, DesktopHandle } from './engine.ts';
 /** The engine factory again, as the default export: what `e2e mcp` calls when `open_session` names this package as its `engine`. */
 export { desktop as default } from './engine.ts';
 export type { DesktopAppOptions, DesktopOptions, DesktopPlatform } from './options.ts';

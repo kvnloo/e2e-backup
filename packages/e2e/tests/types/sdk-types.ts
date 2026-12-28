@@ -248,7 +248,7 @@ disposeOptions.timeoutMs satisfies number | undefined;
 ({
   name: 'toy', version: '1.0.0', platform: 'macos', appIdentity: () => 'toy',
   listApps: async ({ signal }: EngineListAppsOptions): Promise<readonly EngineDiscoveredApp[]> => {
-    void signal;
+    signal.aborted;
     return [{ bundleId: 'com.apple.calculator', name: 'Calculator', localizedName: '계산기', appPath: '/System/Applications/Calculator.app', running: false }];
   },
 }) satisfies ToyEngine;

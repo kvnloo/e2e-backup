@@ -39,6 +39,8 @@ export function userEnginesDir(): string {
   return path.join(os.homedir(), '.e2e', 'engines');
 }
 
+export type DiscoveryEngine = Pick<Engine, 'name' | 'listApps'>;
+
 export async function loadEngine(ref: FactoryRef, lookup: EngineLookup, caller?: string): Promise<Engine> {
   const engine = await callFactory(ref, lookup, 'engine', caller);
   if (isEngine(engine)) return engine;
@@ -46,7 +48,44 @@ export async function loadEngine(ref: FactoryRef, lookup: EngineLookup, caller?:
   throw new ConfigurationError('INVALID_CONFIG', `${describe(ref)} did not return an engine; ${problem}`);
 }
 
-async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine' | 'option', caller?: string): Promise<unknown> {
+export async function loadAppDiscovery(ref: FactoryRef, lookup: EngineLookup): Promise<DiscoveryEngine> {
+  const factory = await resolveFactory(ref, lookup, 'engine', 'list_apps');
+  const attached = (factory as { readonly listApps?: unknown }).listApps;
+  if (ref.options === undefined && typeof attached === 'function') {
+    const engineName = factory.name || ref.package;
+    return {
+      name: engineName,
+      listApps: (options) => (attached as NonNullable<Engine['listApps']>).call(factory, options),
+    };
+  }
+  const options = ref.options === undefined ? undefined : await resolveEntries(ref.options, lookup, APP_KEY, 'list_apps');
+  let engine: unknown;
+  try {
+    engine = await factory(options);
+  } catch (cause) {
+    if (
+      (ref.options === undefined || !Object.hasOwn(ref.options, 'app')) &&
+      MISSING_APP_ERROR.test(errorMessage(cause))
+    ) {
+      if (typeof attached !== 'function') {
+        throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `engine "${factory.name || ref.package}" (${ref.package}) does not support listing apps`, { cause });
+      }
+      throw new ConfigurationError('INVALID_ARGUMENT', `list_apps: ${describe(ref)} needs the app under test when options are passed, or omit options to list apps`, { cause });
+    }
+    if (isE2EError(cause)) throw cause;
+    throw new ConfigurationError('INVALID_CONFIG', `${describe(ref)} refused its options: ${errorMessage(cause)}`, { cause });
+  }
+  if (isEngine(engine)) return engine;
+  const problem = isRecord(engine) ? engineProblem(engine) : 'it must return an Engine with name, version, platform, and appIdentity';
+  throw new ConfigurationError('INVALID_CONFIG', `${describe(ref)} did not return an engine; ${problem}`);
+}
+
+async function resolveFactory(
+  ref: FactoryRef,
+  lookup: EngineLookup,
+  role: 'engine' | 'option',
+  caller?: string,
+): Promise<(options: unknown) => unknown> {
   const gateway = lookup.gateway ?? 'mcp';
   const hints = sessionHints(gateway);
   const action = caller ?? hints.openName;
@@ -77,9 +116,16 @@ async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine'
       `${describe(ref)} (${entry}) is not a function, so there is nothing to call; ${others}. Name one with export, or declare the target in an e2e.config.ts`,
     );
   }
+  return factory as (options: unknown) => unknown;
+}
+
+async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine' | 'option', caller?: string): Promise<unknown> {
+  const gateway = lookup.gateway ?? 'mcp';
+  const hints = sessionHints(gateway);
+  const factory = await resolveFactory(ref, lookup, role, caller);
   const options = ref.options === undefined ? undefined : await resolveEntries(ref.options, lookup, APP_KEY, caller);
   try {
-    return await (factory as (options: unknown) => unknown)(options);
+    return await factory(options);
   } catch (cause) {
     if (
       role === 'engine' &&
