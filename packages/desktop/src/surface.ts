@@ -152,13 +152,6 @@ function isDisambiguatedKey(childKey: string): boolean {
   );
 }
 
-/**
- * Anchors a declared `app.openFiles` entry against `projectRoot`. On POSIX,
- * avoids lexically collapsing `..` segments so the OS resolves symlinks before
- * parent traversal (e.g. `fixtures/current/../doc.txt`). On Windows, uses
- * Win32 path resolution against `projectRoot` and refuses drive-relative paths
- * targeting a different drive.
- */
 function anchorOpenFile(projectRoot: string, entry: string): string {
   if (process.platform === 'win32') {
     if (/^[a-zA-Z]:(?![\\/])/.test(entry)) {
@@ -174,12 +167,6 @@ function anchorOpenFile(projectRoot: string, entry: string): string {
   return `${base}${entry}`;
 }
 
-/**
- * Resolves one `app.openFiles` entry on disk, verifies it is a regular file or
- * directory, and verifies read access without blocking on special files such as
- * FIFOs. Fails with `ENGINE_FAILURE`, distinguishing missing paths from
- * unsupported or inaccessible ones.
- */
 async function resolveOpenFile(projectRoot: string, entry: string): Promise<string> {
   const target = anchorOpenFile(projectRoot, entry);
   try {
@@ -190,16 +177,13 @@ async function resolveOpenFile(projectRoot: string, entry: string): Promise<stri
         throw new EngineError('ENGINE_FAILURE', `app.openFiles path ${target} is not a regular file or directory`, { retryable: false });
       }
       if (info.isFile()) {
-        // On Windows `access(R_OK)` ignores ACLs; opening a read handle checks real read access.
         const handle = await openFile(resolved, constants.O_RDONLY);
         await handle.close();
       } else {
-        // Opening the directory checks Windows ACL directory-listing access.
         const dir = await opendir(resolved);
         await dir.close();
       }
     } else {
-      // `O_NONBLOCK` prevents blocking indefinitely on a FIFO before checking the opened descriptor's type.
       const handle = await openFile(resolved, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
       try {
         const info = await handle.stat();
@@ -494,7 +478,6 @@ export class DesktopSurface {
       for (const entry of app.openFiles) {
         if (info.signal.aborted) break;
         const check = this.resolveFile(info.projectRoot, entry);
-        // Drop a late rejection if doctor is cancelled while the fs lookup is still pending.
         check.catch(() => undefined);
         let onAbort: (() => void) | undefined;
         const cancelled = new Promise<typeof aborted>((resolve) => {
@@ -586,7 +569,6 @@ export class DesktopSurface {
       }
       return resolved;
     })();
-    // Drop a late rejection from a stalled fs call after timeout or cancellation.
     work.catch(() => undefined);
     let timer: NodeJS.Timeout | undefined;
     let onAbort: (() => void) | undefined;

@@ -41,9 +41,9 @@ describe('DesktopSurface: launching', () => {
       message: expect.stringContaining(`${path.join(directory, 'missing.png')} does not exist`),
     });
     expect(fake.of('launch')).toEqual([]);
-    const failed = await surface.doctor({ projectRoot: directory, app: { declared: { bundleId: 'com.apple.Preview', openFiles: ['missing.png'] } }, signal });
+    const failed = await surface.doctor({ projectRoot: directory, app: { bundleId: 'com.apple.Preview', openFiles: ['missing.png'] }, signal });
     expect(failed).toContainEqual({ id: 'open-files', status: 'fail', message: expect.stringContaining('missing.png') });
-    const passed = await surface.doctor({ projectRoot: directory, app: { declared: { bundleId: 'com.apple.Preview', openFiles: ['present.png'] } }, signal });
+    const passed = await surface.doctor({ projectRoot: directory, app: { bundleId: 'com.apple.Preview', openFiles: ['present.png'] }, signal });
     expect(passed).toContainEqual({ id: 'open-files', status: 'pass', message: '1 file to open on launch' });
   });
 
@@ -66,7 +66,7 @@ describe('DesktopSurface: launching', () => {
       { projectRoot: directory, app: { bundleId: 'com.apple.TextEdit', openFiles: [relativeEntry, absoluteEntry] }, observe: false },
     );
     expect(last<{ openFiles?: string[] }>(fake, 'launch')?.openFiles).toEqual([realpathSync(doc), realpathSync(doc)]);
-    const checked = await surface.doctor({ projectRoot: directory, app: { declared: { bundleId: 'com.apple.TextEdit', openFiles: [relativeEntry, absoluteEntry] } }, signal });
+    const checked = await surface.doctor({ projectRoot: directory, app: { bundleId: 'com.apple.TextEdit', openFiles: [relativeEntry, absoluteEntry] }, signal });
     expect(checked).toContainEqual({ id: 'open-files', status: 'pass', message: '2 files to open on launch' });
   });
 
@@ -87,7 +87,7 @@ describe('DesktopSurface: launching', () => {
       { projectRoot: directory, app: { bundleId: 'com.apple.TextEdit', openFiles: [entry] }, observe: false },
     );
     expect(last<{ openFiles?: string[] }>(fake, 'launch')?.openFiles).toEqual([realpathSync(doc)]);
-    const checked = await surface.doctor({ projectRoot: directory, app: { declared: { bundleId: 'com.apple.TextEdit', openFiles: [entry] } }, signal });
+    const checked = await surface.doctor({ projectRoot: directory, app: { bundleId: 'com.apple.TextEdit', openFiles: [entry] }, signal });
     expect(checked).toContainEqual({ id: 'open-files', status: 'pass', message: '1 file to open on launch' });
   });
 
@@ -110,10 +110,10 @@ describe('DesktopSurface: launching', () => {
       });
       expect(fake.of('launch')).toEqual([]);
 
-      const doctorBlocked = await surface.doctor({ projectRoot: directory, app: { declared: { bundleId: 'com.apple.TextEdit', openFiles: ['blocked.txt'] } }, signal });
+      const doctorBlocked = await surface.doctor({ projectRoot: directory, app: { bundleId: 'com.apple.TextEdit', openFiles: ['blocked.txt'] }, signal });
       expect(doctorBlocked).toContainEqual({ id: 'open-files', status: 'fail', message: expect.stringMatching(/blocked\.txt cannot be accessed/) });
 
-      const doctorLocked = await surface.doctor({ projectRoot: directory, app: { declared: { bundleId: 'com.apple.TextEdit', openFiles: ['locked/doc.txt'] } }, signal });
+      const doctorLocked = await surface.doctor({ projectRoot: directory, app: { bundleId: 'com.apple.TextEdit', openFiles: ['locked/doc.txt'] }, signal });
       expect(doctorLocked).toContainEqual({ id: 'open-files', status: 'fail', message: expect.stringMatching(/doc\.txt cannot be accessed/) });
       expect(doctorLocked.find((check) => check.id === 'open-files')?.message).not.toContain('does not exist');
     } finally {
@@ -133,7 +133,7 @@ describe('DesktopSurface: launching', () => {
       message: expect.stringMatching(/pipe\.txt is not a regular file or directory/),
     });
     expect(fake.of('launch')).toEqual([]);
-    const checked = await surface.doctor({ projectRoot: directory, app: { declared: { bundleId: 'com.apple.TextEdit', openFiles: ['pipe.txt'] } }, signal });
+    const checked = await surface.doctor({ projectRoot: directory, app: { bundleId: 'com.apple.TextEdit', openFiles: ['pipe.txt'] }, signal });
     expect(checked).toContainEqual({ id: 'open-files', status: 'fail', message: expect.stringMatching(/pipe\.txt is not a regular file or directory/) });
   });
 
@@ -157,17 +157,15 @@ describe('DesktopSurface: launching', () => {
       const pendingOpen = surface.openApp({ ...operation(), signal: controller.signal, timeoutMs: 5_000 }, true);
       setTimeout(() => controller.abort(), 50);
       await expect(pendingOpen).rejects.toMatchObject({ code: 'CANCELLED' });
-      // Cancelling must release the lifecycle queue immediately instead of blocking subsequent close().
       const closeStarted = Date.now();
       await surface.close(signal, 1_000);
       expect(Date.now() - closeStarted).toBeLessThan(500);
       expect(fake.of('launch')).toEqual([]);
 
-      // Doctor must also return promptly when its signal aborts during an in-flight lookup.
       const doctorAbort = new AbortController();
       const doctorStarted = Date.now();
       setTimeout(() => doctorAbort.abort(), 50);
-      const doctorChecks = await surface.doctor({ projectRoot: process.cwd(), app: { declared: { bundleId: 'com.apple.TextEdit', openFiles: ['slow.txt'] } }, signal: doctorAbort.signal });
+      const doctorChecks = await surface.doctor({ projectRoot: process.cwd(), app: { bundleId: 'com.apple.TextEdit', openFiles: ['slow.txt'] }, signal: doctorAbort.signal });
       expect(Date.now() - doctorStarted).toBeLessThan(500);
       expect(doctorChecks.find((check) => check.id === 'open-files')).toBeUndefined();
     } finally {
@@ -186,7 +184,7 @@ describe('DesktopSurface: launching', () => {
     writeFileSync(sibling, 'sibling');
     const { surface, fake } = await launched({}, { projectRoot: projectDir, app: { bundleId: 'com.apple.TextEdit', openFiles: ['doc.txt'] }, observe: false });
     expect(last<{ openFiles?: string[] }>(fake, 'launch')?.openFiles).toEqual([realpathSync(inside)]);
-    const checked = await surface.doctor({ projectRoot: projectDir, app: { declared: { bundleId: 'com.apple.TextEdit', openFiles: ['doc.txt'] } }, signal });
+    const checked = await surface.doctor({ projectRoot: projectDir, app: { bundleId: 'com.apple.TextEdit', openFiles: ['doc.txt'] }, signal });
     expect(checked).toContainEqual({ id: 'open-files', status: 'pass', message: '1 file to open on launch' });
   });
 
