@@ -1,0 +1,502 @@
+//! The accessibility tree, read from the Mac.
+//!
+//! CoreSimulator passes accessibility requests on to a bridge inside the simulator. One attribute of an app,
+//! `AXPAttributeUserTestingSnapshot`, makes the bridge take XCTest's own snapshot, so one request answers the whole tree
+//! and nothing has to be installed or started on the simulator.
+
+use super::device::{Device, SERVICE_STARTS, TICK, process_name};
+use super::objc::*;
+use super::tree::{Element, KEYBOARD_WINDOW, element_kind, kind};
+use crate::call::Call;
+use crate::types::*;
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, Imp, Method, Sel};
+use objc2::{msg_send, sel};
+use objc2_foundation::{NSArray, NSNumber, NSPoint, NSRect, NSString, NSValue};
+use std::sync::Once;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+const FRAMEWORK: &str = "/System/Library/PrivateFrameworks/AccessibilityPlatformTranslation.framework/AccessibilityPlatformTranslation";
+
+/// `AXPTranslatorRequest.requestType`. Type 11 crashes the bridge on iOS, so nothing may send it.
+mod request {
+    pub const APPLICATION: u64 = 1;
+    pub const ATTRIBUTE: u64 = 2;
+    pub const FRONTMOST: u64 = 4;
+}
+const USER_TESTING_SNAPSHOT: u64 = 52;
+
+/// XCTest's attribute numbers. UIKit works out visibility by hit testing every element, which takes seconds on a long
+/// list, so that one is never asked for.
+mod attribute {
+    pub const LABEL: i64 = 2001;
+    pub const FRAME: i64 = 2003;
+    pub const TRAITS: i64 = 2004;
+    pub const VALUE: i64 = 2006;
+    pub const ACTIVATION_POINT: i64 = 2007;
+    pub const CHILDREN: i64 = 5001;
+    pub const BASE_TYPE: i64 = 5004;
+    pub const IDENTIFIER: i64 = 5019;
+    /// Whether the app presents, pushes, or switches to a view controller, or goes back from one. Every element says the same.
+    pub const IN_TRANSITION: i64 = 5028;
+    pub const PLACEHOLDER: i64 = 5043;
+    /// Where the element is in the app's memory, which tells it from another that looks the same.
+    pub const ADDRESS: i64 = 5046;
+    pub const AUTOMATION_TYPE: i64 = 5058;
+    pub const ALL: [i64; 11] = [ADDRESS, AUTOMATION_TYPE, BASE_TYPE, LABEL, VALUE, IDENTIFIER, FRAME, ACTIVATION_POINT, TRAITS, PLACEHOLDER, IN_TRANSITION];
+}
+
+/// UIKit builds an element for every row of a table, on screen or not, so a very long list needs an end.
+const MAX_CHILDREN: u32 = 1000;
+const MAX_DEPTH: u32 = 250;
+
+/// How deep web pages and widgets inside one another are followed.
+const MAX_NESTING: u32 = 4;
+
+/// How long one request may take. The bridge drops some, as while an app launches, and never says so.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long the frontmost app may stay unknown before the bridge is taken for broken.
+const BRIDGE_PATIENCE: Duration = Duration::from_secs(2);
+
+pub struct Accessibility {
+    device: Device,
+    keys: Keys,
+    /// The bridge was ended once on this boot. If that did not help, another time will not either.
+    restarted: bool,
+}
+
+struct Keys {
+    attributes: Retained<NSString>,
+    children: Retained<NSString>,
+    element: Retained<NSString>,
+}
+
+pub struct App {
+    element: Id,
+    pub pid: i32,
+}
+
+pub struct Elements {
+    pub list: Vec<Element>,
+    /// Some element had more children, or was deeper, than was read.
+    pub truncated: bool,
+    pub keyboard_truncated: bool,
+}
+
+impl Accessibility {
+    pub fn connect(device: &Device) -> Outcome<Self> {
+        load(FRAMEWORK)?;
+        class(c"AXPTranslatorRequest")?;
+        drop_notifications();
+        if !responds(device.object(), sel!(sendAccessibilityRequestAsync:completionQueue:completionHandler:)) {
+            return Err(DriverFailure::engine("this version of CoreSimulator cannot read the accessibility tree").with_hint("install Xcode 26 or later"));
+        }
+        let keys = Keys {
+            attributes: ns("UIAccessibilitySnapshotKeyAttributes"),
+            children: ns("UIAccessibilitySnapshotKeyChildren"),
+            element: ns("UIAccessibilitySnapshotKeyElement"),
+        };
+        Ok(Self { device: device.clone(), keys, restarted: false })
+    }
+
+    /// Asks the bridge, and answers `None` when it had nothing to say.
+    fn request(&self, kind: u64, attribute: u64, on: Option<&AnyObject>, parameters: &AnyObject, call: &Call) -> Outcome<Option<Id>> {
+        call.check()?;
+        let (answered, answer) = mpsc::sync_channel::<Shared<Option<Id>>>(1);
+        guard("an accessibility request", || {
+            let on: *const AnyObject = on.map_or(NIL, |element| std::ptr::from_ref(element).cast_mut());
+            let on_answer = RcBlock::new(move |response: *mut AnyObject| {
+                let _ = answered.try_send(Shared(unsafe { Retained::retain(response) }));
+            });
+            unsafe {
+                let request: Id = msg_send![class(c"AXPTranslatorRequest")?, requestWithTranslation: on];
+                let _: () = msg_send![&*request, setRequestType: kind];
+                let _: () = msg_send![&*request, setAttributeType: attribute];
+                let _: () = msg_send![&*request, setParameters: parameters];
+                let _: () = msg_send![self.device.object(), sendAccessibilityRequestAsync: &*request, completionQueue: queue(), completionHandler: &*on_answer];
+            }
+            Ok(())
+        })?;
+        let asked = Instant::now();
+        let response = loop {
+            match answer.recv_timeout(TICK.min(call.remaining())) {
+                Ok(response) => break response.0,
+                Err(RecvTimeoutError::Timeout) if asked.elapsed() < PATIENCE => call.check()?,
+                Err(_) => break None,
+            }
+        };
+        let Some(response) = response else { return Ok(None) };
+        guard("an accessibility answer", || Ok(unsafe { msg_send![&*response, resultData] }))
+    }
+
+    /// The app in front, which is SpringBoard on the home screen and under a system alert. `None` while one app gives way to
+    /// another.
+    pub fn frontmost(&self, call: &Call) -> Outcome<Option<App>> {
+        let display = NSNumber::new_u32(0);
+        let element = self.request(request::FRONTMOST, 0, None, &dict(&[("displayId", &display)]), call)?;
+        let front = element.map(app).transpose()?;
+        if front.as_ref().and_then(|app| process_name(app.pid)).is_some_and(|name| serves_the_dock(&name)) {
+            return self.device.home_screen()?.map_or(Ok(None), |springboard| self.application(springboard, call));
+        }
+        Ok(front)
+    }
+
+    /// The app in front, waited for.
+    pub fn front(&mut self, call: &Call) -> Outcome<App> {
+        let started = Instant::now();
+        loop {
+            if let Some(app) = self.frontmost(call)? {
+                return Ok(app);
+            }
+            self.mend(started, call)?;
+            call.wait(Duration::from_millis(50)).map_err(|failure| match failure.code {
+                DriverErrorCode::Timeout => {
+                    DriverFailure { message: format!("{}: the simulator does not say which app is in front", failure.message), ..failure }
+                        .with_hint("restart the simulator")
+                }
+                _ => failure,
+            })?;
+        }
+    }
+
+    /// Restarts the bridge once it has named no app in front since `silent`, which no launch takes that long for. One that was
+    /// asked before SpringBoard was up, as right after a boot, answers nothing until then.
+    pub fn mend(&mut self, silent: Instant, call: &Call) -> Outcome<()> {
+        if self.restarted || silent.elapsed() <= BRIDGE_PATIENCE {
+            return Ok(());
+        }
+        self.restarted = self.device.end_service("com.apple.CoreSimulator.bridge", "CoreSimulatorBridge", call)?;
+        if self.restarted { call.wait(SERVICE_STARTS) } else { Ok(()) }
+    }
+
+    /// The app of a process, in front or not. `None` until it answers, which an app does from about its first frame on.
+    pub fn application(&self, pid: i32, call: &Call) -> Outcome<Option<App>> {
+        let element = self.request(request::APPLICATION, 0, None, &dict(&[("pid", &NSNumber::new_i32(pid))]), call)?;
+        Ok(element.map(app).transpose()?.filter(|app| app.pid == pid))
+    }
+
+    /// The whole tree of the app, web pages included. `None` when the app did not answer, as when its main thread is busy.
+    pub fn elements(&self, app: &App, max_children: Option<u32>, call: &Call) -> Outcome<Option<Elements>> {
+        let max_children = max_children.unwrap_or(MAX_CHILDREN).clamp(1, 100_000);
+        let Some(mut elements) = self.tree(&app.element, max_children, call)? else { return Ok(None) };
+        if elements.list.iter().any(is_remote) {
+            elements = self.with_remote(&app.element, elements, max_children, 0, call)?;
+        }
+        Ok(Some(elements))
+    }
+
+    /// Whether the app answers at all. Its main thread does that, so an app that is held up takes as long as it is.
+    pub fn answers(&self, app: &App, call: &Call) -> Outcome<bool> {
+        Ok(self.raw_tree(&app.element, &[attribute::BASE_TYPE], 0, 1, call)?.is_some())
+    }
+
+    fn raw_tree(&self, element: &AnyObject, attributes: &[i64], max_depth: u32, max_children: u32, call: &Call) -> Outcome<Option<Id>> {
+        let attributes: Vec<_> = attributes.iter().map(|attribute| NSNumber::new_i64(*attribute)).collect();
+        let attributes = NSArray::from_retained_slice(&attributes);
+        let depth = NSNumber::new_i32(max_depth as i32);
+        // One more than is wanted tells a full list from a cut one.
+        let children = NSNumber::new_i32(max_children as i32 + 1);
+        let options = dict(&[
+            ("attributes", &attributes),
+            ("maxDepth", &depth),
+            ("maxChildren", &children),
+            ("maxArrayCount", &children),
+            ("traverseFromParentsToChildren", &number(true)),
+        ]);
+        self.request(request::ATTRIBUTE, USER_TESTING_SNAPSHOT, Some(element), &dict(&[("parameter", &options)]), call)
+    }
+
+    fn tree(&self, element: &AnyObject, max_children: u32, call: &Call) -> Outcome<Option<Elements>> {
+        let Some(root) = self.raw_tree(element, &attribute::ALL, MAX_DEPTH, max_children, call)? else { return Ok(None) };
+        guard("reading the accessibility tree", || {
+            let mut read = Elements { list: Vec::with_capacity(256), truncated: false, keyboard_truncated: false };
+            if let Some(root) = as_dict(&root) {
+                self.flatten(root, 0, max_children as usize, false, &mut read);
+            }
+            Ok(Some(read).filter(|read| !read.list.is_empty()))
+        })
+    }
+
+    fn flatten(&self, from: &Dict, depth: u32, max_children: usize, in_keyboard: bool, into: &mut Elements) {
+        let mut in_keyboard = in_keyboard;
+        if let Some(attributes) = from.objectForKey(&self.keys.attributes)
+            && let Some(attributes) = as_dict(&attributes)
+        {
+            let element = element(attributes, depth);
+            in_keyboard |= element.class == KEYBOARD_WINDOW || element.kind == kind::KEYBOARD;
+            into.list.push(element);
+        }
+        let children = from.objectForKey(&self.keys.children);
+        let children = children.as_ref().and_then(|children| children.downcast_ref::<NSArray>());
+        let cut = depth + 1 >= MAX_DEPTH || children.is_some_and(|children| children.len() > max_children);
+        into.truncated |= cut;
+        into.keyboard_truncated |= cut && (depth <= 1 || in_keyboard);
+        let Some(children) = children else { return };
+        for child in children.iter().take(max_children) {
+            if let Some(child) = as_dict(&child) {
+                self.flatten(child, depth + 1, max_children, in_keyboard, into);
+            }
+        }
+    }
+
+    /// Puts what other processes draw under the elements that stand for it: a page is drawn by WebKit's own process, and its
+    /// element has to be asked for its tree in turn.
+    fn with_remote(&self, from: &AnyObject, elements: Elements, max_children: u32, nesting: u32, call: &Call) -> Outcome<Elements> {
+        // An element of the tree is no reference. Only the `children` attribute of its parent has one.
+        let Some(references) = self.raw_tree(from, &[attribute::CHILDREN, attribute::AUTOMATION_TYPE], MAX_DEPTH, max_children, call)? else {
+            return Ok(Elements { truncated: true, ..elements });
+        };
+        let mut remotes = Vec::new();
+        guard("reading the accessibility tree", || {
+            if let Some(references) = as_dict(&references) {
+                self.remote_references(references, max_children as usize, &mut remotes);
+            }
+            Ok(())
+        })?;
+        // The screen changed in between: the tree without the page is still true.
+        // The first element is `from` itself, whose references are of what is under it alone.
+        if remotes.len() != elements.list.iter().skip(1).filter(|element| is_remote(element)).count() {
+            return Ok(Elements { truncated: true, ..elements });
+        }
+        let mut remotes = remotes.into_iter();
+        let mut whole = Elements { list: Vec::with_capacity(elements.list.len() + 128), ..elements };
+        let mut web: Option<u32> = None;
+        for (at, element) in elements.list.into_iter().enumerate() {
+            web = web.filter(|depth| element.depth > *depth).or((element.kind == kind::WEB_VIEW).then_some(element.depth));
+            let (host, is_remote) = (element.frame, at > 0 && is_remote(&element));
+            let depth = element.depth;
+            whole.list.push(element);
+            let Some(reference) = is_remote.then(|| remotes.next()).flatten() else { continue };
+            let Some(mut inner) = self.tree(&reference, max_children, call)? else {
+                whole.truncated |= !process_name(process_of(&reference)?).is_some_and(|name| draws_drags(&name));
+                continue;
+            };
+            // WebKit reports where its elements are on the screen, but only from its second answer on: in the first, the page
+            // starts at zero. So does one that is scrolled just so far, and that one stays there.
+            let unplaced =
+                |inner: &Elements| (host.x, host.y) != (0.0, 0.0) && inner.list.get(2).is_some_and(|page| (page.frame.x, page.frame.y) == (0.0, 0.0));
+            for _ in 0..3 {
+                if web.is_none() || !unplaced(&inner) {
+                    break;
+                }
+                call.wait(Duration::from_millis(30))?;
+                if let Some(again) = self.tree(&reference, max_children, call)? {
+                    inner = again;
+                }
+            }
+            if inner.list.iter().skip(1).any(self::is_remote) {
+                inner = if nesting < MAX_NESTING {
+                    self.with_remote(&reference, inner, max_children, nesting + 1, call)?
+                } else {
+                    Elements { truncated: true, ..inner }
+                };
+            }
+            // Other processes report where their elements are in their own window.
+            let own_window = web.is_none() && inner.list.first().is_some_and(|root| root.frame.x == 0.0 && root.frame.y == 0.0);
+            let (dx, dy) = if own_window { (host.x, host.y) } else { (0.0, 0.0) };
+            whole.truncated |= inner.truncated;
+            whole.list.extend(inner.list.into_iter().skip(1).map(|mut element| {
+                element.depth += depth;
+                element.frame.x += dx;
+                element.frame.y += dy;
+                element
+            }));
+        }
+        Ok(whole)
+    }
+
+    /// References to the elements of other processes, in the order `flatten` lists them.
+    fn remote_references(&self, from: &Dict, max_children: usize, into: &mut Vec<Id>) {
+        let Some(children) = from.objectForKey(&self.keys.children) else { return };
+        let Some(children) = children.downcast_ref::<NSArray>() else { return };
+        let references = from.objectForKey(&self.keys.attributes);
+        let references = references.as_deref().and_then(as_dict).and_then(|attributes| attributes.objectForKey(&NSNumber::new_i64(attribute::CHILDREN)));
+        let references = references.as_deref().and_then(|references| references.downcast_ref::<NSArray>());
+        for (at, child) in children.iter().take(max_children).enumerate() {
+            let Some(child) = as_dict(&child) else { continue };
+            let automation = child.objectForKey(&self.keys.attributes);
+            let automation =
+                automation.as_deref().and_then(as_dict).and_then(|attributes| attributes.objectForKey(&NSNumber::new_i64(attribute::AUTOMATION_TYPE)));
+            if automation.is_some_and(|automation| element_kind(whole(&automation) as u16, 0, "") == kind::REMOTE)
+                && let Some(references) = references.filter(|references| at < references.len())
+                && let Some(reference) = as_dict(&references.objectAtIndex(at)).and_then(|reference| reference.objectForKey(&self.keys.element))
+            {
+                into.push(reference);
+            }
+            self.remote_references(child, max_children, into);
+        }
+    }
+}
+
+/// Makes this process drop what a simulator reports on its own, such as that another app came to the front.
+///
+/// CoreSimulator passes each report to `AXPTranslator`, which queues it for the main thread. Node never runs that queue, so
+/// every report would stay for good, with its data and the Mach voucher it came with: one more port for each app that is
+/// launched. Nothing here reads them, and neither framework has a switch for them.
+///
+/// The class belongs to the whole process, so this happens once, and holds for as long as the process runs.
+fn drop_notifications() {
+    static DROPPED: Once = Once::new();
+    extern "C-unwind" fn ignore(_: &AnyObject, _: Sel, _: u64, _: *mut AnyObject, _: *mut AnyObject) {}
+    DROPPED.call_once(|| {
+        let Ok(translator) = class(c"AXPTranslator") else { return };
+        // A version whose method is gone, or takes something else, keeps what it has: a leak is better than a crash.
+        let Some(handler) = translator.instance_method(sel!(handleNotification:data:associatedObject:)).filter(|method| takes_a_notification(method)) else {
+            return;
+        };
+        // SAFETY: `ignore` takes what the method was just seen to take, an integer and two objects, and answers nothing.
+        unsafe {
+            let ignore: Imp = std::mem::transmute(ignore as extern "C-unwind" fn(&AnyObject, Sel, u64, *mut AnyObject, *mut AnyObject));
+            handler.set_implementation(ignore);
+        }
+    });
+}
+
+/// Whether a method takes an unsigned 64-bit integer and two objects, and answers nothing.
+fn takes_a_notification(method: &Method) -> bool {
+    let takes = [c"@", c":", c"Q", c"@", c"@"];
+    *method.return_type() == *c"v"
+        && method.arguments_count() == takes.len()
+        && takes.iter().enumerate().all(|(at, wanted)| method.argument_type(at).is_some_and(|given| *given == **wanted))
+}
+
+fn is_remote(element: &Element) -> bool {
+    element.kind == kind::REMOTE
+}
+
+fn app(element: Id) -> Outcome<App> {
+    let pid = process_of(&element)?;
+    Ok(App { element, pid })
+}
+
+fn process_of(element: &AnyObject) -> Outcome<i32> {
+    guard("reading an element's process id", || Ok(unsafe { msg_send![element, pid] }))
+}
+
+fn whole(value: &AnyObject) -> i64 {
+    value.downcast_ref::<NSNumber>().map_or(0, |number| number.as_i64())
+}
+
+fn text(value: &AnyObject) -> String {
+    match value.downcast_ref::<NSString>() {
+        Some(text) => text.to_string(),
+        None => value.downcast_ref::<NSNumber>().map(|number| number.stringValue().to_string()).unwrap_or_default(),
+    }
+}
+
+fn rect(value: &AnyObject) -> Rect {
+    if value.downcast_ref::<NSValue>().is_none() || !responds(value, sel!(rectValue)) {
+        return Rect::default();
+    }
+    let NSRect { origin, size } = unsafe { msg_send![value, rectValue] };
+    // An element with no place on the screen is at infinity, which JSON has no word for.
+    if [origin.x, origin.y, size.width, size.height].iter().all(|side| side.is_finite()) {
+        Rect { x: origin.x, y: origin.y, width: size.width, height: size.height }
+    } else {
+        Rect::default()
+    }
+}
+
+fn point(value: &AnyObject) -> Option<Point> {
+    if value.downcast_ref::<NSValue>().is_none() || !responds(value, sel!(pointValue)) {
+        return None;
+    }
+    let NSPoint { x, y } = unsafe { msg_send![value, pointValue] };
+    Some(Point { x, y })
+}
+
+fn element(attributes: &Dict, depth: u32) -> Element {
+    let get = |attribute: i64| attributes.objectForKey(&NSNumber::new_i64(attribute));
+    let read = |attribute| get(attribute).map(|value| text(&value)).unwrap_or_default();
+    let traits = get(attribute::TRAITS).map_or(0, |value| whole(&value) as u64);
+    let class = read(attribute::BASE_TYPE);
+    let frame = get(attribute::FRAME).map(|value| rect(&value)).unwrap_or_default();
+    // One that has none, such as a menu's button, says that it is at zero.
+    let activation = get(attribute::ACTIVATION_POINT).and_then(|value| point(&value)).filter(|point| *point != Point::default() && frame.contains(*point));
+    Element {
+        depth,
+        kind: element_kind(get(attribute::AUTOMATION_TYPE).map_or(0, |value| whole(&value) as u16), traits, &class),
+        traits,
+        frame,
+        activation: activation.map(|point| Point { x: point.x - frame.x, y: point.y - frame.y }),
+        class,
+        label: read(attribute::LABEL),
+        identifier: read(attribute::IDENTIFIER),
+        value: read(attribute::VALUE),
+        placeholder: read(attribute::PLACEHOLDER),
+        address: read(attribute::ADDRESS),
+        in_transition: get(attribute::IN_TRANSITION).is_some_and(|value| whole(&value) == 1),
+    }
+}
+
+/// Whether a process draws what is being dragged. SpringBoard gives it the whole screen at all times, and it has no elements.
+fn draws_drags(process: &str) -> bool {
+    process == "druid"
+}
+
+/// Whether a process draws a part of the Dock. iPadOS names it as the app in front of the home screen, and its tree is empty.
+fn serves_the_dock(process: &str) -> bool {
+    process == "DockFolderViewService"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2::ClassType;
+    use objc2::rc::{Weak, autoreleasepool};
+    use objc2::runtime::AnyClass;
+    use objc2_foundation::{NSDictionary, NSObject, NSSize};
+
+    #[test]
+    fn a_notification_of_the_simulator_is_not_kept_for_a_main_queue_that_never_runs() {
+        load(FRAMEWORK).expect("part of macOS");
+        drop_notifications();
+        let data = NSObject::new();
+        let kept = Weak::from_retained(&data);
+        autoreleasepool(|_| unsafe {
+            let translator: Id = msg_send![class(c"AXPTranslator").expect("a class"), sharedInstance];
+            let _: () = msg_send![&*translator, handleNotification: 4u64, data: &*data, associatedObject: NIL];
+        });
+        drop(data);
+        assert!(kept.load().is_none(), "a block on the main queue still holds it");
+    }
+
+    #[test]
+    fn only_the_service_of_the_dock_gives_way_to_the_home_screen() {
+        assert!(serves_the_dock("DockFolderViewService"));
+        assert!(!["SpringBoard", "Preferences", "SafariViewService"].into_iter().any(serves_the_dock));
+    }
+
+    #[test]
+    fn an_activation_point_at_zero_is_none_also_in_a_frame_that_starts_there() {
+        let read = |x: f64, y: f64| {
+            let frame = NSValue::new(NSRect { origin: NSPoint { x: 0.0, y: 0.0 }, size: NSSize { width: 100.0, height: 40.0 } });
+            let keys = [attribute::FRAME, attribute::ACTIVATION_POINT].map(NSNumber::new_i64);
+            let values = [frame, NSValue::new(NSPoint { x, y })];
+            let attributes = NSDictionary::from_retained_objects(&[&*keys[0], &*keys[1]], &values);
+            let attributes: Retained<Dict> = unsafe { Retained::cast_unchecked(attributes) };
+            element(&attributes, 0).activation
+        };
+        assert_eq!([read(0.0, 0.0), read(20.0, 0.0), read(200.0, 0.0)], [None, Some(Point { x: 20.0, y: 0.0 }), None]);
+    }
+
+    #[test]
+    fn only_the_layer_of_a_drag_may_have_no_tree() {
+        assert!(draws_drags("druid"));
+        assert!(!["com.apple.WebKit.WebContent", "WidgetRenderer_Default"].into_iter().any(draws_drags));
+    }
+
+    #[test]
+    fn a_method_of_another_shape_is_not_taken_for_the_one_that_gets_notifications() {
+        load(FRAMEWORK).expect("part of macOS");
+        let method = |class: &'static AnyClass, name| class.instance_method(name).expect("a method");
+        let translator = class(c"AXPTranslator").expect("a class");
+        assert!(takes_a_notification(method(translator, sel!(handleNotification:data:associatedObject:))));
+        for name in [sel!(isEqual:), sel!(doesNotRecognizeSelector:), sel!(performSelector:withObject:withObject:)] {
+            assert!(!takes_a_notification(method(NSObject::class(), name)), "{name}");
+        }
+    }
+}

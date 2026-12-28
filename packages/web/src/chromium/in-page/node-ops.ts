@@ -614,9 +614,17 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     const root = rootNodeOf(target);
     return (isDocument(root) || isShadowRoot(root)) && root.activeElement === target;
   };
+  const takesOwnInput = (el: Element): boolean => isInput(el) || isTextArea(el) || ['IFRAME', 'FRAME', 'WEBVIEW'].includes(tagOf(el)) || (shadowOf(el)?.activeElement ?? null) !== null;
+  const focusInHost = (host: Element): boolean => {
+    if (holdsFocus(host)) return true;
+    const root = rootNodeOf(host);
+    const active = isDocument(root) || isShadowRoot(root) ? root.activeElement : null;
+    if (active === null || !isEditableEl(active) || takesOwnInput(active)) return false;
+    return editingHost(active) === host;
+  };
   const unfocusableHost = (host: Element): boolean => getComputedStyle(host).display === 'contents';
   const keepsInput = (host: Element): boolean => {
-    if (holdsFocus(host)) return true;
+    if (focusInHost(host)) return true;
     if (!unfocusableHost(host)) return false;
     const doc = ownerDocOf(host);
     if (!doc.hasFocus()) return false;
@@ -781,6 +789,27 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     style.contain !== 'none' || (style.containerType ?? 'normal').split(' ').some((type) => type !== 'normal' && type !== 'scroll-state');
   const bodyGivesOverflow = (rootStyle: CSSStyleDeclaration, bodyStyle: CSSStyleDeclaration): boolean =>
     rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible' && !contained(rootStyle) && !contained(bodyStyle);
+  const holdsFixed = (style: CSSStyleDeclaration): boolean => {
+    const changes = style.willChange.split(',').map((change) => change.trim());
+    if ([style.filter, style.backdropFilter].some((value) => value !== 'none') || changes.some((change) => change === 'filter' || change === 'backdrop-filter')) return true;
+    if (style.display === 'inline') return false;
+    return [style.transform, style.translate, style.rotate, style.scale, style.perspective].some((value) => value !== 'none') ||
+      /layout|paint|strict|content/.test(style.contain) ||
+      changes.some((change) => ['transform', 'translate', 'rotate', 'scale', 'perspective'].includes(change)) ||
+      style.contentVisibility !== 'visible';
+  };
+  const containsFrom = (position: string, style: CSSStyleDeclaration): boolean => (position === 'fixed' ? holdsFixed(style) : position !== 'absolute' || style.position !== 'static');
+  const clippingAncestors = (target: Element): ReadonlyArray<readonly [Element, CSSStyleDeclaration]> => {
+    const found: Array<readonly [Element, CSSStyleDeclaration]> = [];
+    let position = getComputedStyle(target).position;
+    for (let parent = inTopLayer(target) ? null : flatParent(target); parent !== null; parent = inTopLayer(parent) ? null : flatParent(parent)) {
+      const style = getComputedStyle(parent);
+      if (style.display === 'contents' || !containsFrom(position, style)) continue;
+      position = style.position;
+      found.push([parent, style]);
+    }
+    return found;
+  };
   const clippedRect = (
     target: Element,
     box: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number },
@@ -839,13 +868,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (within !== null) clip(within, getComputedStyle(within), true);
       return { left, top, right, bottom };
     }
-    let position = getComputedStyle(target).position;
-    for (let parent = inTopLayer(target) ? null : flatParent(target); parent !== null && position !== 'fixed'; parent = inTopLayer(parent) ? null : flatParent(parent)) {
-      const style = getComputedStyle(parent);
-      if (style.display === 'contents' || (position === 'absolute' && style.position === 'static')) continue;
-      position = style.position;
-      clip(parent, style);
-    }
+    for (const [parent, style] of clippingAncestors(target)) clip(parent, style);
     return { left, top, right, bottom };
   };
   const scrollChain = (target: Element): Element[] => {
@@ -853,10 +876,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     const doc = ownerDocOf(target);
     const root = doc.scrollingElement;
     let position = getComputedStyle(target).position;
-    for (let parent = inTopLayer(target) ? null : flatParent(target); parent !== null && position !== 'fixed'; parent = inTopLayer(parent) ? null : flatParent(parent)) {
+    for (let parent = inTopLayer(target) ? null : flatParent(target); parent !== null; parent = inTopLayer(parent) ? null : flatParent(parent)) {
       if (parent === doc.documentElement) break;
       const style = getComputedStyle(parent);
-      if (style.display === 'contents' || (position === 'absolute' && style.position === 'static')) continue;
+      if (style.display === 'contents' || !containsFrom(position, style)) continue;
       position = style.position;
       if (parent === root || (parent === doc.body && bodyGivesOverflow(getComputedStyle(doc.documentElement), style))) continue;
       if ([style.overflowX, style.overflowY].some((overflow) => overflow !== 'visible' && overflow !== 'clip')) chain.push(parent);
@@ -1148,9 +1171,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (took && !target.isConnected && doc.activeElement !== null && doc.activeElement !== doc.body) return 'replaced';
       live(false);
       const selectsUnfocused = allowUnfocusable && !field && !took && unfocusableHost(host);
-      if (!holdsFocus(host) && !selectsUnfocused) return 'lostFocus';
+      if (!focusInHost(host) && !selectsUnfocused) return 'lostFocus';
       if (field) return 'held';
-      if (!holdsFocus(host)) (doc.defaultView ?? window).focus();
+      if (!focusInHost(host)) (doc.defaultView ?? window).focus();
       const range = doc.createRange();
       range.selectNodeContents(target);
       const selection = doc.getSelection();
@@ -1353,26 +1376,33 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const guards = pressGuards();
       guards.get(element)?.stop();
       const types = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu'];
+      const moves = ['pointermove', 'mousemove'];
+      const readiness = (): Readiness => (isNativelyDisabled(labelled(element)) ? { ok: false, reason: 'it is disabled' } : ops.checkEnabled(false));
+      let enabled = readiness();
       const guard: { verdict: Readiness | undefined; blocked: number; readonly stop: () => void } = {
         verdict: undefined,
         blocked: 0,
         stop: () => {
+          for (const target of [view, element]) for (const type of moves) EventTarget.prototype.removeEventListener.call(target, type, approach);
           for (const type of types) EventTarget.prototype.removeEventListener.call(view, type, judge, true);
         },
+      };
+      const approach = (event: Event): void => {
+        if (event.isTrusted && guard.verdict === undefined && element.isConnected) enabled = readiness();
       };
       const judge = (event: Event): void => {
         if (!event.isTrusted) return;
         if (guard.verdict === undefined) {
           const { clientX, clientY } = event as MouseEvent;
-          let ready: Readiness = { ok: false, reason: 'it left the document' };
-          if (element.isConnected) ready = isNativelyDisabled(labelled(element)) ? { ok: false, reason: 'it is disabled' } : ops.checkEnabled(false);
-          guard.verdict = ready.ok ? hitTestFor(element, clientX, clientY) : ready;
+          const ready = element.isConnected ? enabled : { ok: false as const, reason: 'it left the document' };
+          guard.verdict = ready.ok && !event.composedPath().includes(element) ? hitTestFor(element, clientX, clientY) : ready;
         }
         if (guard.verdict.ok) return;
         if (event.type === 'pointerdown' || event.type === 'pointerup') guard.blocked += 1;
         event.preventDefault();
         event.stopImmediatePropagation();
       };
+      for (const target of [view, element]) for (const type of moves) EventTarget.prototype.addEventListener.call(target, type, approach);
       for (const type of types) EventTarget.prototype.addEventListener.call(view, type, judge, true);
       guards.set(element, guard);
       return element;
@@ -1559,6 +1589,19 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         const port = (at: Element | undefined): Element | null => at === undefined || at === root ? null : at;
         const [block, inline] = aligns(rect, port(chain[0]));
         scroll(target, block, rect, inline, 'nearest');
+        for (const [at, style] of clippingAncestors(target)) {
+          if (at === root) break;
+          if (!(at instanceof HTMLElement) || at.offsetWidth === 0 || at.offsetHeight === 0) continue;
+          const outer = elRect(at);
+          const shown = elRect(target);
+          const scaleX = outer.width / at.offsetWidth;
+          const scaleY = outer.height / at.offsetHeight;
+          const offset = (overflow: string, range: number, low: number, high: number, start: number, size: number): number =>
+            /hidden|auto|scroll|overlay/.test(overflow) && range > 0 && (high <= start || low >= start + size) ? (low + high - size) / 2 - start : 0;
+          const dx = offset(style.overflowX, at.scrollWidth - at.clientWidth, shown.left, shown.right, outer.left + at.clientLeft * scaleX, at.clientWidth * scaleX);
+          const dy = offset(style.overflowY, at.scrollHeight - at.clientHeight, shown.top, shown.bottom, outer.top + at.clientTop * scaleY, at.clientHeight * scaleY);
+          if (dx !== 0 || dy !== 0) at.scrollBy({ left: dx / scaleX, top: dy / scaleY, behavior: 'instant' });
+        }
         const settled = elRect(target);
         const [outerBlock, outerInline] = aligns(settled);
         const holds = chain.map((at) => {
@@ -1794,7 +1837,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (!initial.isConnected && doc.activeElement !== null && doc.activeElement !== doc.body) return { kind: 'replaced' };
       const target = live(false);
       const host = editingHost(target);
-      if (!(value === '' ? holdsFocus(host) : keepsInput(host))) return { kind: 'lostFocus' };
+      if (!(value === '' ? focusInHost(host) : keepsInput(host))) return { kind: 'lostFocus' };
       return { kind: 'insert' };
     },
     checkState(want) {
@@ -3469,16 +3512,16 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     const ownedHiddenFromName = (element: Element, style: CSSStyleDeclaration): boolean => hiddenFromName(element, style) || isAriaHidden(element);
     const rawAccTextOf = (el: Element, visited: Set<Element>, inReference = false, hiddenAllowed = false, embedded = false, fromContent = false, inDescription?: boolean): string => {
       if (skipForText(el) || visited.has(el)) return '';
-      visited.add(el);
       if (!inReference) {
         const refTargets = labelledByTargetsOf(el);
         if (refTargets.length > 0) {
           const refParts = refTargets
-            .map((node) => rawAccTextOf(node, visited, true, hiddenAllowed || isAriaHidden(node), false, false).trim())
+            .map((node) => rawAccTextOf(node, visited, true, hiddenAllowed || (node !== el && isAriaHidden(node)), false, false).trim())
             .filter(Boolean);
           if (refParts.length > 0) return refParts.join(' ');
         }
       }
+      visited.add(el);
       if ((embedded || inReference) && !labelledByTargetsOf(el).includes(el)) {
         const embeddedVal = embeddedControlValueOf(el, visited, inReference, hiddenAllowed);
         if (embeddedVal !== null) return embeddedVal;
@@ -3543,17 +3586,17 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
         );
         if (isTableOrNonContent) {
           if (visited.has(childEl)) return;
-          visited.add(childEl);
           let childLabel: string | null = null;
           const refTargets = inReference ? [] : labelledByTargetsOf(childEl);
           if (refTargets.length > 0) {
             const named = refTargets
               .filter((node) => !visited.has(node))
-              .map((node) => normalizeText(rawAccTextOf(node, visited, true, hiddenAllowed || isAriaHidden(node), false, false)))
+              .map((node) => normalizeText(rawAccTextOf(node, visited, true, hiddenAllowed || (node !== childEl && isAriaHidden(node)), false, false)))
               .filter(Boolean)
               .join(' ');
             if (named !== '') childLabel = named;
           }
+          visited.add(childEl);
           if (childLabel === null) {
             const childAriaLabel = getAttr(childEl, 'aria-label');
             if (childAriaLabel !== null && childAriaLabel.trim() !== '') childLabel = childAriaLabel;

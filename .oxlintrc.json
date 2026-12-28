@@ -28,6 +28,7 @@
     "examples/**",
     // Symlinks into .dev/skills, which is linted at its real path.
     ".claude/skills/babysit/**",
+    ".claude/skills/bug-bash/**",
     ".claude/skills/grill-me/**",
     ".claude/skills/pr-walkthrough/**",
     ".claude/skills/ship-pr/**",
@@ -88,7 +89,7 @@
   "jsPlugins": [{ "name": "e2e", "specifier": "./scripts/oxlint-plugin/index.ts" }],
   "overrides": [
     {
-      "files": ["packages/desktop/src/native.ts"],
+      "files": ["packages/desktop/src/native.ts", "packages/mobile-experimental/src/native.ts"],
       "rules": {
         // napi-rs emits both `?` and `| undefined` for optional native parameters.
         "typescript/no-duplicate-type-constituents": "off"
@@ -142,6 +143,8 @@
                   "@e2e-dev/web/*",
                   "@e2e-dev/mobile",
                   "@e2e-dev/mobile/*",
+                  "@e2e-dev/mobile-experimental",
+                  "@e2e-dev/mobile-experimental/*",
                   "@e2e-dev/desktop",
                   "@e2e-dev/desktop/*",
                   "@e2e-dev/electron",
@@ -171,6 +174,8 @@
                   "@e2e-dev/web/*",
                   "@e2e-dev/mobile",
                   "@e2e-dev/mobile/*",
+                  "@e2e-dev/mobile-experimental",
+                  "@e2e-dev/mobile-experimental/*",
                   "@e2e-dev/desktop",
                   "@e2e-dev/desktop/*",
                   "@e2e-dev/electron",
@@ -188,7 +193,7 @@
       }
     },
     {
-      "files": ["packages/web/src/**", "packages/mobile/src/**", "packages/desktop/src/**", "packages/electron/src/**"],
+      "files": ["packages/web/src/**", "packages/mobile/src/**", "packages/mobile-experimental/src/**", "packages/desktop/src/**", "packages/electron/src/**"],
       "rules": {
         "eslint/no-restricted-imports": [
           "error",
@@ -322,7 +327,7 @@
       }
     },
     {
-      "files": ["docs/examples/**", "apps/web-benchmark/app/src/Examples/**", "packages/desktop/src/native.ts"],
+      "files": ["docs/examples/**", "apps/web-benchmark/app/src/Examples/**", "packages/desktop/src/native.ts", "packages/mobile-experimental/src/native.ts", "packages/mobile-experimental/src/wire.ts"],
       "rules": {
         "e2e/no-comments": "off"
       }

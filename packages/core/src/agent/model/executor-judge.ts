@@ -45,7 +45,11 @@ export function createExecutorJudge(executor: AnsweringExecutor, attempt: Execut
         throw new AgentError('MODEL_PROVIDER_FAILED', `executor ${JSON.stringify(executor.name)} answered without text: answer() resolves with { text }`);
       }
       answered = { ...(named(answer.provider) ? { provider: answer.provider } : {}), ...(named(answer.modelId) ? { model: answer.modelId } : {}) };
-      return { value: parseValidated(call, answer.text), usage: usageOf(answer, inputBound), reasoning: answer.reasoning };
+      const usage = usageOf(answer, inputBound);
+      const validated = parseValidated(call, answer.text);
+      return validated.ok
+        ? { ok: true, value: validated.value, usage, reasoning: answer.reasoning }
+        : { ok: false, issue: validated.issue, rawText: answer.text === '' ? undefined : answer.text, usage, reasoning: answer.reasoning };
     },
   };
 }

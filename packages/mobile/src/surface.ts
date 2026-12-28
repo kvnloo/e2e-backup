@@ -37,7 +37,7 @@ import {
 } from '@e2e-dev/core/engine';
 import { obj } from './objects.ts';
 import type { MobileAppDeclaration } from './app.ts';
-import { afterCover, appNotInstalled, daemonRequestSent, densityUnknown, isAppNotRunning, isCoveredRefusal, isDensityUnknown, isIncompleteAndroidCapture, isNoActiveRecording, isNoSession, isProviderRefusal, isSessionAlreadyActive, isSnapshotPresentationFailure, isUnreadableCapture, ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING, refusedSwipePath, runCommand, staleOr, translateError } from './errors.ts';
+import { afterCover, appNotInstalled, daemonRequestSent, densityUnknown, dismissalRefused, isAppNotRunning, isCoveredRefusal, isDensityUnknown, isIncompleteAndroidCapture, isKeyboardStatusUnavailable, isNoActiveRecording, isNoSession, isProviderRefusal, isSessionAlreadyActive, isSnapshotPresentationFailure, isUnreadableCapture, ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING, refusedSwipePath, runCommand, staleOr, translateError } from './errors.ts';
 import { pointerInteraction, DEFAULT_LONG_PRESS_MS, MAX_TAP_COUNT } from './actions.ts';
 import { resolveExpression } from './locate.ts';
 import { stopProviderRecording, type ProviderRecording } from './provider-recording.ts';
@@ -46,7 +46,9 @@ import {
   isWithin,
   keyboardElementsTop,
   keyboardBand,
+  keyboardOnScreen,
   mayTakeText,
+  menuTriggerOf,
   projectSnapshot,
   ROOT_ID,
   screenRoot,
@@ -73,6 +75,7 @@ import { clearIosAppGroups } from './state/ios.ts';
 import { createLocalStorageBackend, type StateCommandRunner } from './state/index.ts';
 import {
   cancelled,
+  contains,
   installedIdentity,
   invalidState,
   notActionable,
@@ -124,6 +127,9 @@ type StartAppOptions = Pick<AppLaunchOptions, 'launchArguments' | 'permissions'>
 type RawSnapshot = Partial<Pick<CaptureSnapshotResult, 'nodes' | 'viewport' | 'truncated' | 'appName' | 'appBundleId' | 'snapshotQuality' | 'keyboard' | 'refsGeneration' | 'warnings' | 'coordinates'>> & {
   readonly focusRead?: 'transition' | 'settled';
 };
+type SnapshotMode = 'point' | 'settle';
+type DismissalInput = (run: (client: AgentDeviceClient) => Promise<unknown>) => Promise<void>;
+type KeyboardReading = { readonly raw: RawSnapshot; readonly shown: boolean | KeyboardUnknown };
 
 type Capture = RawSnapshot & { readonly startedAt: number; readonly durationMs: number; readonly action: number };
 
@@ -157,7 +163,9 @@ interface ScreenRead {
   readonly action: number;
   readonly complete: boolean;
   readonly layout: string;
-  readonly keyboardVisible: boolean;
+  readonly keyboardVisible: boolean | undefined;
+  readonly keyboardSettling: boolean;
+  readonly keyboardBlock: CaptureBlock | undefined;
   readonly keyboardTop: number | undefined;
 }
 
@@ -189,12 +197,6 @@ function layoutOf(index: readonly ProjectedNode[]): string {
   return createHash('sha1').update(rects).digest('base64');
 }
 
-function measuredKeyboard(raw: RawSnapshot): boolean | undefined {
-  if (raw.keyboard?.kind === 'visible') return true;
-  if (raw.keyboard?.kind === 'absent') return false;
-  return undefined;
-}
-
 const PROVIDER_TEXT_BACKENDS: ReadonlySet<string> = new Set(['browserstack', 'testmu', 'revyl']);
 
 function keyboardShowing(raw: RawSnapshot): boolean {
@@ -205,11 +207,51 @@ function isTruncated(raw: RawSnapshot): boolean {
   return raw.truncated === true || raw.snapshotQuality?.state === 'sparse';
 }
 
+type CaptureBlock = { readonly message: string; readonly allowPress?: boolean };
+
+function tapCaptureBlock(raw: RawSnapshot, shown: boolean | KeyboardUnknown): CaptureBlock | undefined {
+  if (shown === false) return undefined;
+  if (raw.snapshotQuality?.state === 'sparse') {
+    return { message: 'The iOS screen capture was incomplete. Wait for the screen to settle and check the tap point again.' };
+  }
+  if (raw.truncated && raw.keyboard?.kind !== 'visible') {
+    return {
+      message: 'iOS could not determine whether the soft keyboard covers this point. Call screen.keyboard.dismiss() or wait for a complete capture and check the point again.',
+      allowPress: shown !== true,
+    };
+  }
+  if (shown === true && raw.keyboard?.kind !== 'visible' && raw.keyboard?.kind !== 'derived' && !keyboardOnScreen(raw.nodes ?? [], raw.viewport, 'body')) {
+    return { message: 'The soft keyboard is up but its bounds are unknown. Wait for a complete capture or call screen.keyboard.dismiss() before tapping.' };
+  }
+  return undefined;
+}
+
+const KEYBOARD_COVER = "The soft keyboard covers the tap point. Use screen.keyboard.dismiss(), the app's Done button, or scroll the target above the keyboard";
+
+class KeyboardCoverError extends EngineError {}
+
+type TapBlock = 'covered' | CaptureBlock;
+type TapMethod = 'press' | 'longPress' | 'fill';
+
+function captureRefusal(block: CaptureBlock | undefined, method: TapMethod | ViewportPoint): string | undefined {
+  return method === 'press' && block?.allowPress ? undefined : block?.message;
+}
+
+function tapBlock(entry: ProjectedNode, snapshot: ProjectedScreen): TapBlock | undefined {
+  if (entry.keyboardCovered) return 'covered';
+  const rect = entry.node.rect;
+  const measured = rect !== undefined && rect.width > 0 && rect.height > 0;
+  if (entry.onKeyboard && entry.ref !== '' && measured) return undefined;
+  return snapshot.read.keyboardBlock;
+}
+
 interface NodeBinding {
   readonly id: string;
   readonly ref: string;
   readonly node: SemanticNode;
   readonly controlRef: string;
+  readonly tapBlock: TapBlock | undefined;
+  readonly controlTapBlock: TapBlock | undefined;
   readonly refsGeneration: number | undefined;
   readonly originUnknown: boolean;
   readonly captureViewport: ViewportSize | undefined;
@@ -1505,7 +1547,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     return target;
   }
 
-  private async snapshot(signal: AbortSignal, interactiveOnly: boolean, budget: InputBudget): Promise<Capture> {
+  private async snapshot(signal: AbortSignal, interactiveOnly: boolean, budget: InputBudget, mode: SnapshotMode = 'settle'): Promise<Capture> {
     const handle = this.handle;
     let last: Capture = { startedAt: Date.now(), durationMs: 0, action: this.actions };
     for (const backoffMs of SPARSE_RETRY_BACKOFF_MS) {
@@ -1518,7 +1560,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       const startedAt = Date.now();
       const action = this.actions;
       try {
-        last = { ...(await this.capture(signal, interactiveOnly, budget)), startedAt, durationMs: Date.now() - startedAt, action };
+        last = { ...(await this.capture(signal, interactiveOnly, budget, mode)), startedAt, durationMs: Date.now() - startedAt, action };
       } catch (cause) {
         if (backoffMs > 0 && !signal.aborted && cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT') {
           if (this.handle !== handle) throw invalidState('the handle has closed');
@@ -1535,11 +1577,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         if (this.options.platform !== 'ios' || interactiveOnly) return last;
         return { ...last, focusRead: startedAt - this.lastActionAt < this.transitionMs ? 'transition' : 'settled' };
       }
+      if (mode === 'point') return last;
     }
     return last;
   }
 
-  private async capture(signal: AbortSignal, interactiveOnly: boolean, budget: InputBudget): Promise<RawSnapshot> {
+  private async capture(signal: AbortSignal, interactiveOnly: boolean, budget: InputBudget, mode: SnapshotMode): Promise<RawSnapshot> {
     const take = (): Promise<RawSnapshot> =>
       budget.read((requestSignal) =>
         this.timed('snapshot', this.command('snapshot', async (client) => {
@@ -1551,7 +1594,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     try {
       return await take();
     } catch (cause) {
-      if (signal.aborted || !isSnapshotPresentationFailure(cause)) throw cause;
+      if (mode === 'point' || signal.aborted || !isSnapshotPresentationFailure(cause)) throw cause;
       return take();
     }
   }
@@ -1605,6 +1648,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       keyboard: keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport),
     });
     const { screen, reported } = this.learnScreen(projection.viewport, raw.viewport !== undefined);
+    const shown = keyboardShownIn(raw, isTruncated(raw));
     const keyboardOn = this.knownViewport ?? screen;
     const projected = {
       ...projection,
@@ -1618,7 +1662,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         action: raw.action,
         complete: !isTruncated(raw),
         layout: layoutOf(projection.index),
-        keyboardVisible: keyboardShowing(raw),
+        keyboardVisible: typeof shown === 'boolean' ? shown : undefined,
+        keyboardBlock: this.options.platform === 'ios' ? tapCaptureBlock(raw, shown) : undefined,
+        keyboardSettling: this.options.platform === 'ios' && typeof shown !== 'boolean' && shown.settling === true,
         keyboardTop: keyboardOn === undefined ? undefined : keyboardTop(raw, keyboardOn),
       },
     };
@@ -1682,7 +1728,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const viewport = await this.viewportFor(projected.screen, operation.signal, budget);
     const location = this.locationFor(raw, projected, viewport);
     const capture = options?.pixels === true ? await this.capturePixels(operation, projected, viewport, { normalizeStatusBar: options.comparable === true }, budget) : undefined;
-    const keyboardVisible = measuredKeyboard(raw);
+    const { keyboardVisible } = projected.read;
     const shown = this.shownViewport(viewport);
     return {
       root: screenRoot(projected.roots, shown),
@@ -1707,7 +1753,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (this.located.size <= MAX_LOCATED_REFS) break;
       this.located.delete(oldest);
     }
-    return matches.map((entry) => withEmptyState(entry.node));
+    return matches.map((entry) => {
+      const node = withEmptyState(entry.node);
+      if (!projected.read.keyboardSettling) return node;
+      const { rect: _rect, ...withoutBox } = node;
+      return withoutBox;
+    });
   }
 
   private locationApp(raw: RawSnapshot): string | undefined {
@@ -1776,7 +1827,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   private controlOf(entry: ProjectedNode, snapshot: readonly ProjectedNode[]): ProjectedNode {
     const role = entry.node.role;
-    if (role !== 'switch' && role !== 'checkbox') return entry;
+    if (role !== 'switch' && role !== 'checkbox') return menuTriggerOf(entry, snapshot) ?? entry;
     let control = entry;
     let depth = 0;
     for (const candidate of snapshot) {
@@ -1799,6 +1850,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       ref: entry.ref,
       node,
       controlRef: control.ref,
+      tapBlock: tapBlock(entry, snapshot),
+      controlTapBlock: tapBlock(control, snapshot),
       originUnknown: snapshot.originUnknown,
       captureViewport: snapshot.screen,
       takesText: mayTakeText(entry.node),
@@ -1864,7 +1917,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   private retriesCover(cause: unknown, operation: EngineCall, input: InputBudget, nextTryMs: number): boolean {
-    if (operation.origin !== 'test' || !isCoveredRefusal(cause) || input.hasSent) return false;
+    if (operation.origin !== 'test' || input.hasSent) return false;
+    if (!(cause instanceof KeyboardCoverError) && !isCoveredRefusal(cause)) return false;
     return input.remainingMs() > COVER_POLL_MS + nextTryMs;
   }
 
@@ -1983,6 +2037,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   ): Promise<NodeBinding> {
     const raw = await this.snapshotOrEmpty(operation, false, budget);
     const projected = this.project(raw);
+    if (entry.read.keyboardSettling && !projected.read.keyboardSettling) {
+      throw new EngineError('NODE_STALE', `keyboard settled after locating node ${entry.id}; re-resolve`, { retryable: true });
+    }
     const found = pick(projected.index);
     if (input && (isTruncated(raw) || found === undefined || !sameInputPolicy(entry.node, found.node))) {
       throw new EngineError('NODE_STALE', `input node ${entry.id} changed before mutation; observe and authorize it again`, { retryable: true });
@@ -2020,7 +2077,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     }
     const deterministic = operation.origin === 'test';
     if (deterministic && this.fieldFocus(field) === 'confirmed') return;
-    await input.press(client, { ...this.actionTarget(field), ...(deterministic ? {} : this.settleOptions) });
+    await input.press(client, { ...await this.tapTarget(field, operation, input, 'press'), ...(deterministic ? {} : this.settleOptions) });
   }
 
   private async aimed(
@@ -2102,9 +2159,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     }
     const label = `perform ${action.kind}`;
     const client = this.requireClient();
-    if ((action.kind === 'check' || action.kind === 'uncheck') && entry.node.states?.checked === (action.kind === 'check')) {
-      return;
-    }
+    const toggle = action.kind === 'check' || action.kind === 'uncheck';
+    if (toggle && entry.node.states?.checked === (action.kind === 'check')) return;
     let before = this.latestScreen;
     let covered: { readonly cause: unknown; readonly locatedBy: LocatorExpression } | undefined;
     let tryStartedAt = 0;
@@ -2138,20 +2194,23 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       }
       before = this.latestScreen;
       sendingFrom = Date.now();
+      if (toggle && target.node.states?.checked === (action.kind === 'check')) return;
       switch (action.kind) {
         case 'tap':
-          return input.press(client, { ...this.actionTarget(target, true), ...settle });
+          return input.press(client, { ...await this.tapTarget(target, operation, input, 'press', true), ...settle });
         case 'focus':
           return this.focusField(client, target, operation, input);
         case 'doubleTap':
-          return input.press(client, { ...this.actionTarget(target), count: 2, ...settle });
+          return input.press(client, { ...await this.tapTarget(target, operation, input, 'press'), count: 2, ...settle });
         case 'multiTap':
-          return input.press(client, { ...this.actionTarget(target), count: action.count, ...settle });
-        case 'longPress':
+          return input.press(client, { ...await this.tapTarget(target, operation, input, 'press'), count: action.count, ...settle });
+        case 'longPress': {
+          const receiver = await this.tapTarget(target, operation, input, 'longPress');
           return input.send(
-            () => client.interactions.longPress({ ...this.actionTarget(target), ...settle, durationMs: action.durationMs ?? DEFAULT_LONG_PRESS_MS }),
+            () => client.interactions.longPress({ ...receiver, ...settle, durationMs: action.durationMs ?? DEFAULT_LONG_PRESS_MS }),
             action.durationMs ?? DEFAULT_LONG_PRESS_MS,
           );
+        }
         case 'hover':
           return input.send(() => client.interactions.hover(this.actionTarget(target)));
         case 'fill':
@@ -2160,27 +2219,26 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           const provider = this.device?.client?.leaseProvider;
           const paced = this.options.platform === 'ios' && (provider === undefined || !PROVIDER_TEXT_BACKENDS.has(provider))
             && action.kind === 'fill' && !action.sensitive && !target.node.states?.secure && /^\d{2,}$/.test(text);
-          const options = obj({ ...this.actionTarget(target), text, delayMs: paced ? IOS_DIGIT_DELAY_MS : undefined, ...settle });
+          const options = obj({ ...await this.tapTarget(target, operation, input, 'fill'), text, delayMs: paced ? IOS_DIGIT_DELAY_MS : undefined, ...settle });
           return input.send(() => client.interactions.fill(options), paced ? (text.length - 1) * IOS_DIGIT_DELAY_MS : 0);
         }
         case 'check':
         case 'uncheck': {
-          const wanted = action.kind === 'check';
           const checked = target.node.states?.checked;
           if (checked === undefined) {
             throw unsupported(`agent-device cannot read whether node ${target.id} is checked; tap it instead`);
           }
-          if (checked === wanted) return undefined;
+          const wanted = action.kind === 'check';
           if (!wanted && target.node.role === 'radio') {
             throw notActionable('uncheck cannot clear a radio button; select another radio in its group');
           }
           const pressed = this.latestScreen;
-          await input.press(client, { ...this.actionTarget(target, true), ...settle });
+          await input.press(client, { ...await this.tapTarget(target, operation, input, 'press', true), ...settle });
           this.markAction(before);
           return this.confirmChecked(target, wanted, pressed, operation, input);
         }
         case 'press':
-          return this.pressKey(client, target, action.key, settle, input);
+          return this.pressKey(client, target, action.key, settle, operation, input);
         case 'swipe': {
           const rect = target.node.rect;
           if (rect === undefined) throw notActionable(`node ${target.id} has no bounds to swipe within`);
@@ -2190,29 +2248,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           this.noteGesture(operation);
           return undefined;
         }
-        case 'scrollIntoView': {
-          if (target.originUnknown) return undefined;
-          const { raw, projected } = await this.fullCapture(operation, input);
-          const found = this.refind(target, projected.index);
-          if (found === undefined) throw new EngineError('NODE_STALE', `node ${target.id} is gone from the screen; re-resolve`, { retryable: true });
-          const container = scrollBoxOf(found.parent);
-          const rect = found.node.rect;
-          if (container === undefined || rect === undefined || projected.originUnknown) return undefined;
-          const viewport = this.knownViewport ?? projected.screen;
-          const region = aboveKeyboard(viewport === undefined ? container : clipTo(container, viewport), raw, viewport);
-          if (region === undefined || region.width < 1 || region.height < 1) return undefined;
-          const visible = {
-            ...region,
-            hiddenAbove: container.hiddenAbove || region.y > container.y + 1,
-            hiddenBelow: container.hiddenBelow || region.y + region.height < container.y + container.height - 1,
-          };
-          const androidUnit = this.inDp() ? 'dp' : 'px';
-          const drags = centringDrags(rect, visible, this.options.platform === 'ios' ? 'points' : androidUnit);
-          if (drags.length === 0) return undefined;
-          await this.pan(client, drags, SCROLL_STEP.durationMs, this.settleOptions, input, operation.signal);
-          this.noteGesture(operation);
-          return undefined;
-        }
+        case 'scrollIntoView':
+          return this.scrollIntoView(target, operation, input);
         case 'scrollTo':
           return this.scrollToEdge(target, action.edge, operation, input, deterministic && Date.now() - this.lastActionAt < this.transitionMs);
         case 'dragTo': {
@@ -2260,7 +2297,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       }
     };
     await this.track(tries());
-    if (action.kind === 'check' || action.kind === 'uncheck') return;
+    if (toggle) return;
     if (input.hasSent || (action.kind !== 'focus' && action.kind !== 'scrollIntoView')) this.markAction(before);
   }
 
@@ -2314,6 +2351,30 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       await sleep(sleepMs, operation.signal);
       if (operation.signal.aborted) throw new EngineError('CANCELLED', `${verb} cancelled`, { retryable: false });
     }
+  }
+
+  private async scrollIntoView(target: NodeBinding, operation: EngineCall, input: InputBudget): Promise<void> {
+    if (target.originUnknown) return;
+    const { raw, projected } = await this.fullCapture(operation, input);
+    const found = this.refind(target, projected.index);
+    if (found === undefined) throw new EngineError('NODE_STALE', `node ${target.id} is gone from the screen; re-resolve`, { retryable: true });
+    const container = scrollBoxOf(found.parent);
+    const rect = found.node.rect;
+    if (this.options.platform === 'ios' && container === undefined && found.keyboardCovered && found.node.states?.hidden === true) throw notActionable(KEYBOARD_COVER);
+    if (container === undefined || rect === undefined || projected.originUnknown) return;
+    const viewport = this.knownViewport ?? projected.screen;
+    const region = aboveKeyboard(viewport === undefined ? container : clipTo(container, viewport), raw, viewport);
+    if (region === undefined || region.width < 1 || region.height < 1) return;
+    const visible = {
+      ...region,
+      hiddenAbove: container.hiddenAbove || region.y > container.y + 1,
+      hiddenBelow: container.hiddenBelow || region.y + region.height < container.y + container.height - 1,
+    };
+    const androidUnit = this.inDp() ? 'dp' : 'px';
+    const drags = centringDrags(rect, visible, this.options.platform === 'ios' ? 'points' : androidUnit);
+    if (drags.length === 0) return;
+    await this.pan(this.requireClient(), drags, SCROLL_STEP.durationMs, this.settleOptions, input, operation.signal);
+    this.noteGesture(operation);
   }
 
   private async scrollToEdge(entry: NodeBinding | undefined, edge: ScrollEdge, operation: EngineCall, input: InputBudget, recheck = false): Promise<void> {
@@ -2374,6 +2435,22 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     return region;
   }
 
+  private localIos(): boolean {
+    return this.options.platform === 'ios' && this.device?.leaseId === undefined;
+  }
+
+  private async softKeyboardVisibleForEnter(client: AgentDeviceClient, input: InputBudget, signal: AbortSignal, read?: ScreenRead): Promise<boolean> {
+    if (!this.localIos()) return false;
+    if (read !== undefined && read.action === this.actions && read.keyboardVisible !== undefined) return read.keyboardVisible;
+    try {
+      const status = await input.read((readSignal) => client.command.keyboard({ action: 'status', signal: readSignal }));
+      return status.visible === true;
+    } catch (error) {
+      if (!signal.aborted && isKeyboardStatusUnavailable(error)) return false;
+      throw error;
+    }
+  }
+
   private softKey(key: string): SoftKey {
     const sent = softKey(key);
     const provider = this.device?.client?.leaseProvider;
@@ -2385,20 +2462,57 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     return sent;
   }
 
-  private async pressKey(client: AgentDeviceClient, entry: NodeBinding, key: string, settle: SettleOptions, input: InputBudget): Promise<unknown> {
+  private async pressKey(client: AgentDeviceClient, entry: NodeBinding, key: string, settle: SettleOptions, operation: EngineCall, input: InputBudget): Promise<unknown> {
     const sent = this.softKey(key);
     const field = typesIntoNode(entry);
     if (sent.kind === 'delete' && (!deletesFromNode(entry.node) || entry.node.states?.disabled === true || entry.node.states?.readonly === true)) {
       const instead = field && entry.node.role === 'other' ? '; an unclassified element may hold text without being a field, so use fill() or clear() on it' : '';
       throw unsupported(`agent-device can only press Backspace on an enabled, editable field; node ${entry.id} is ${describeField(entry.node)}${instead}`);
     }
+    let tapped = false;
     if (field && entry.node.states?.focused !== true) {
       if (entry.node.states?.disabled === true) {
         throw notActionable(`node ${entry.id} is ${describeField(entry.node)}, which a tap does not focus, so the key would not reach it; nothing was sent. Wait until it is enabled (expect(locator).toBeEnabled()) before pressing`);
       }
-      await input.press(client, { ...this.actionTarget(entry), ...settle });
+      await input.press(client, { ...await this.tapTarget(entry, operation, input, 'press'), ...settle });
+      tapped = true;
     }
-    return input.send(() => sendSoftKey(client, sent));
+    const newlineEnter = sent.kind === 'enter'
+      && await this.softKeyboardVisibleForEnter(client, input, operation.signal, tapped ? undefined : entry.read);
+    return input.send((signal) => sendSoftKey(client, sent, newlineEnter, signal));
+  }
+
+  private async tapTarget(target: NodeBinding, operation: EngineCall, input: InputBudget, method: TapMethod, control = false): Promise<{ ref: string }> {
+    if (this.options.platform !== 'ios') return this.actionTarget(target, control);
+    if (operation.origin === 'agent' && target.read.action !== this.actions &&
+        (target.read.keyboardVisible !== undefined || this.latestScreen?.read.keyboardVisible === true)) {
+      throw new EngineError('NODE_STALE', `an action followed the keyboard check for node ${target.id}; re-resolve`, { retryable: true });
+    }
+    const blocked = control ? target.controlTapBlock : target.tapBlock;
+    if (target.read.keyboardSettling || (blocked !== 'covered' && captureRefusal(blocked, method))) {
+      await this.tapSnapshot(operation, input, method);
+      throw new EngineError('NODE_STALE', `keyboard refreshed after locating node ${target.id}; re-resolve`, { retryable: true });
+    }
+    if (blocked === 'covered') throw new KeyboardCoverError('NOT_ACTIONABLE', KEYBOARD_COVER, { retryable: false });
+    return this.actionTarget(target, control);
+  }
+
+  private async tapSnapshot(operation: EngineCall, input: InputBudget, target: TapMethod | ViewportPoint): Promise<void> {
+    const point = typeof target === 'string' ? undefined : target;
+    const mode = point === undefined ? 'settle' : 'point';
+    const { raw, shown } = await this.keyboardReading(operation.signal, input, mode);
+    if (typeof shown !== 'boolean' && shown.settling) {
+      throw notActionable('The soft keyboard is moving. Wait for it to settle or call screen.keyboard.dismiss(), then read the target again before tapping.');
+    }
+    const keyboard = point && keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport);
+    if (keyboard && raw.warnings?.includes(ORIGIN_WARNING)) {
+      throw notActionable(`Cannot place the keyboard on screen. The ${ORIGIN_UNKNOWN_BOUNDS} Wait for a new capture and check the point again.`);
+    }
+    const blocked = captureRefusal(tapCaptureBlock(raw, shown), target);
+    if (blocked !== undefined) throw notActionable(blocked);
+    if (!point || !keyboard) return;
+    if (keyboard.body && contains(keyboard.body, point)) throw notActionable(KEYBOARD_COVER);
+    if (keyboard.accessories.some(region => contains(region, point))) throw notActionable(KEYBOARD_COVER);
   }
 
   async performAt(point: ViewportPoint, action: PointerAction, operation: EngineCall, input: InputBudget): Promise<void> {
@@ -2408,8 +2522,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (deterministic && this.screenReadAction !== this.actions) await this.waitOutTransition(operation, input);
     const before = this.latestScreen;
     const label = `${action.kind} at point`;
+    if (this.options.platform === 'ios' && (action.kind === 'tap' || action.kind === 'doubleTap' || action.kind === 'longPress')) {
+      await this.tapSnapshot(operation, input, point);
+    }
     await this.command(label, (client) => pointerInteraction(client, point, action, settle, gestureStabilization(operation), input).catch(async (cause: unknown) => {
-      if (action.kind !== 'swipeTo') throw cause;
+      if (action.kind !== 'swipeTo') throw staleOr(cause, label, this.where);
       throw await refusedSwipePath(cause, label, { timed: action.durationMs !== undefined, origin: operation.origin }, () => this.viewport(operation, input));
     }), operation.signal);
     if (action.kind === 'swipeTo') this.noteGesture(operation);
@@ -2430,7 +2547,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.requireApp();
     const sent = this.softKey(key);
     const before = this.latestScreen;
-    await this.command('keyboard.press', (client) => input.send(() => sendSoftKey(client, sent)), operation.signal);
+    await this.command('keyboard.press', async (client) => {
+      const newlineEnter = sent.kind === 'enter' && await this.softKeyboardVisibleForEnter(client, input, operation.signal);
+      return input.send((signal) => sendSoftKey(client, sent, newlineEnter, signal));
+    }, operation.signal);
     this.markAction(before);
   }
 
@@ -2441,8 +2561,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     throw new EngineError(shown.code, shown.message, { retryable: false });
   }
 
-  private async keyboardReading(signal: AbortSignal, input: InputBudget): Promise<{ readonly raw: RawSnapshot; readonly shown: boolean | KeyboardUnknown }> {
-    let reading: { readonly raw: RawSnapshot; readonly shown: boolean | KeyboardUnknown } | undefined;
+  private async keyboardReading(signal: AbortSignal, input: InputBudget, mode: SnapshotMode = 'settle'): Promise<KeyboardReading> {
+    let reading: KeyboardReading | undefined;
     let captureMs = 0;
     for (const backoffMs of KEYBOARD_SETTLE_BACKOFF_MS) {
       if (reading !== undefined) {
@@ -2450,12 +2570,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         await sleep(backoffMs, signal);
       }
       const startedAt = Date.now();
-      const raw = await this.snapshot(signal, false, input);
+      const raw = await this.snapshot(signal, false, input, mode);
       this.project(raw, true);
       this.unchangedCapture = undefined;
       captureMs = Date.now() - startedAt;
       reading = { raw, shown: keyboardShownIn(raw, isTruncated(raw)) };
-      if (typeof reading.shown === 'boolean' || reading.shown.settling !== true) return reading;
+      if (mode === 'point' || typeof reading.shown === 'boolean' || reading.shown.settling !== true) return reading;
     }
     return reading!;
   }
@@ -2463,70 +2583,93 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   async dismissKeyboard(signal: AbortSignal, input: InputBudget): Promise<void> {
     this.requireApp();
     const before = this.latestScreen;
+    const dispatch: DismissalInput = (run) => input.attempt(
+      () => this.command('keyboard.dismiss', run, signal),
+      (error) => dismissalRefused(error, signal),
+    );
     try {
-      await this.command('keyboard.dismiss', (client) => input.send(() => client.command.keyboard({ action: 'dismiss' })), signal);
-    } catch (cause) {
-      if (!(cause instanceof EngineError && cause.code === 'UNSUPPORTED_CAPABILITY')) throw cause;
-      await this.dismissKeyboardByGesture(signal, input);
+      try {
+        await dispatch((client) => input.send(() => client.command.keyboard({ action: 'dismiss' })));
+      } catch (error) {
+        if (!(error instanceof EngineError && error.code === 'UNSUPPORTED_CAPABILITY')) throw error;
+        if (input.hasSent && this.options.platform !== 'android') throw error;
+        await this.dismissKeyboardByGesture(signal, input, dispatch);
+      }
+    } catch (error) {
+      if (input.hasSent) this.markAction(before);
+      if (!input.hasSent || !(error instanceof EngineError) || error.code === 'ACTION_MAY_HAVE_COMMITTED') throw error;
+      const cause = new EngineError('ACTION_MAY_HAVE_COMMITTED', 'Check the screen before repeating the dismissal gesture.', { retryable: false, cause: error });
+      throw new EngineError(error.code, error.message, { retryable: false, cause });
     }
     this.markAction(before);
   }
 
-  private async dismissKeyboardByGesture(signal: AbortSignal, input: InputBudget): Promise<void> {
-    let reading = await this.keyboardReading(signal, input);
-    if (await this.dismissKeyboardTip(reading.raw, signal, input)) reading = await this.keyboardReading(signal, input);
-    if (reading.shown !== true) return;
+  private async dismissalCapture(signal: AbortSignal, input: InputBudget): Promise<KeyboardReading> {
+    const { raw, shown } = await this.keyboardReading(signal, input);
+    if (this.options.platform === 'ios') {
+      if (typeof shown !== 'boolean' && shown.code === 'ENGINE_FAILURE') throw new EngineError(shown.code, shown.message, { retryable: false });
+      if (shown === true && raw.warnings?.includes(ORIGIN_WARNING)) throw unsupported(`Cannot drag to dismiss the keyboard. The ${ORIGIN_UNKNOWN_BOUNDS}`);
+    }
+    return { raw, shown };
+  }
+
+  private async dismissKeyboardByGesture(signal: AbortSignal, input: InputBudget, dispatch: DismissalInput): Promise<void> {
+    let reading = await this.dismissalCapture(signal, input);
+    if (reading.shown !== false && await this.dismissKeyboardTip(reading, input, dispatch)) reading = await this.dismissalCapture(signal, input);
     for (const gesture of ['horizontal', 'vertical', 'interactive'] as const) {
-      const { raw } = reading;
-      const projected = projectSnapshot(raw.nodes ?? [], { mintId: () => 'keyboard', viewport: raw.viewport });
-      const viewport = await this.viewportFor(this.learnScreen(projected.viewport, raw.viewport !== undefined).screen, signal, input);
-      const top = keyboardTop(raw, viewport);
-      if (top === undefined) {
-        throw new EngineError(
-          'UNSUPPORTED_CAPABILITY',
-          `keyboard dismissal failed: agent-device reports the keyboard up without a frame or any keyboard element on screen, so a drag could start on the keyboard. ${KEYBOARD_ALTERNATIVES}`,
-          { retryable: false },
-        );
-      }
-      const from = keyboardDragStart(projected, viewport, top, this.options.platform);
-      if (from === undefined) {
-        throw new EngineError(
-          'UNSUPPORTED_CAPABILITY',
-          `keyboard dismissal failed: every point above the keyboard (in a scroll view, when the screen has one) is on a control, so a drag would press one. ${KEYBOARD_ALTERNATIVES}`,
-          { retryable: false },
-        );
-      }
-      const { point } = from;
-      if (gesture === 'interactive' || from.onRow) {
-        if (this.options.platform !== 'ios' || !from.inScrollView) break;
-        const dy = (top + viewport.height) / 2 - point.y;
-        await this.command('keyboard.dismiss', (client) =>
-          input.swipe(() => client.interactions.pan({ ...point, dx: 0, dy, durationMs: KEYBOARD_PAN_MS }), KEYBOARD_PAN_MS), signal);
+      if (reading.shown !== true) return;
+      const drag = await this.dragKeyboard(reading.raw, gesture, signal, input, dispatch);
+      if (drag === undefined) break;
+      if (drag === 'pan') {
         if (await this.keyboardShown(signal, input)) break;
         return;
       }
-      const to = gesture === 'horizontal'
-        ? { x: point.x - viewport.width * KEYBOARD_DRAG_RATIO, y: point.y }
-        : { x: point.x, y: point.y - viewport.height * KEYBOARD_DRAG_RATIO };
-      await this.command('keyboard.dismiss', (client) => input.swipe(() => client.interactions.swipe({ from: point, to })), signal);
-      reading = await this.keyboardReading(signal, input);
-      if (reading.shown !== true) return;
+      reading = await this.dismissalCapture(signal, input);
     }
-    throw new EngineError(
-      'UNSUPPORTED_CAPABILITY',
-      `keyboard dismissal failed: the keyboard stayed up after dragging. ${KEYBOARD_ALTERNATIVES}`,
-      { retryable: false },
-    );
+    throw unsupported(`keyboard dismissal failed: the keyboard stayed up after dragging. ${KEYBOARD_ALTERNATIVES}`);
   }
 
-  private async dismissKeyboardTip(raw: RawSnapshot, signal: AbortSignal, input: InputBudget): Promise<boolean> {
+  private async dragKeyboard(
+    raw: RawSnapshot, gesture: 'horizontal' | 'vertical' | 'interactive', signal: AbortSignal, input: InputBudget, dispatch: DismissalInput,
+  ): Promise<'swipe' | 'pan' | undefined> {
+    const projected = projectSnapshot(raw.nodes ?? [], { mintId: () => 'keyboard', viewport: raw.viewport });
+    const viewport = await this.viewportFor(this.learnScreen(projected.viewport, raw.viewport !== undefined).screen, signal, input);
+    const top = keyboardTop(raw, viewport);
+    if (top === undefined) {
+      throw unsupported(`keyboard dismissal failed: the top of the keyboard is unknown, so a drag could start on a key. ${KEYBOARD_ALTERNATIVES}`);
+    }
+    const from = keyboardDragStart(projected, viewport, top, this.options.platform);
+    if (from === undefined) {
+      throw unsupported(`keyboard dismissal failed: every point above the keyboard (in a scroll view, when the screen has one) is on a control, so a drag would press one. ${KEYBOARD_ALTERNATIVES}`);
+    }
+    const { point } = from;
+    if (gesture === 'interactive' || from.onRow) {
+      if (this.options.platform !== 'ios' || !from.inScrollView) return undefined;
+      const dy = (top + viewport.height) / 2 - point.y;
+      await dispatch((client) =>
+        input.swipe(() => client.interactions.pan({ ...point, dx: 0, dy, durationMs: KEYBOARD_PAN_MS }), KEYBOARD_PAN_MS));
+      return 'pan';
+    }
+    const to = gesture === 'horizontal'
+      ? { x: point.x - viewport.width * KEYBOARD_DRAG_RATIO, y: point.y }
+      : { x: point.x, y: point.y - viewport.height * KEYBOARD_DRAG_RATIO };
+    await dispatch((client) => input.swipe(() => client.interactions.swipe({ from: point, to })));
+    return 'swipe';
+  }
+
+  private async dismissKeyboardTip({ raw, shown }: KeyboardReading, input: InputBudget, dispatch: DismissalInput): Promise<boolean> {
+    if (this.options.platform !== 'ios') return false;
     const nodes = raw.nodes ?? [];
-    const tip = nodes.find((node) => (node.label ?? node.value ?? '').startsWith('Speed up your typing'));
+    const prompt = shown === true ? 'Speed up your typing' : 'Speed up your typing by sliding your finger across the letters to compose a word';
+    const tip = nodes.find((node) => (node.label ?? node.value ?? '').startsWith(prompt));
     if (tip?.rect === undefined) return false;
     const tipTop = tip.rect.y;
-    const button = nodes.find((node) => node.label === 'Continue' && node.rect !== undefined && node.rect.y > tipTop);
+    const buttons = nodes.filter((node) => node.label === 'Continue' && node.rect !== undefined && node.rect.y > tipTop);
+    if (buttons.length > 1) throw unsupported('Cannot identify the typing tip button. More than one Continue control appears below the tip.');
+    const [button] = buttons;
     if (button?.rect === undefined) return false;
-    await this.command('keyboard.dismiss', (client) => input.press(client, centreOf(button.rect!)), signal);
+    if (raw.warnings?.includes(ORIGIN_WARNING)) throw unsupported(`Cannot press Continue on the typing tip. The ${ORIGIN_UNKNOWN_BOUNDS}`);
+    await dispatch((client) => input.press(client, centreOf(button.rect!)));
     return true;
   }
 

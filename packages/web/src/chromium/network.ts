@@ -9,12 +9,12 @@ import {
 } from '@e2e-dev/core/engine';
 import { urlPattern } from '@e2e-dev/dom';
 import type { Protocol } from 'devtools-protocol';
+import { ProtocolError, type Session } from '@e2e-dev/dom/cdp';
 import type { BrowserMembers, PageResponse, WebRequest, WebRoute } from '../browser.ts';
 import { configuredHeadersFor, lowercaseNames } from '../protected-app.ts';
 import { parseContinue, parseFulfill, requireNoArguments, type ContinueDecision, type FulfillDecision } from '../route-options.ts';
 import { routeMethodMatches, routePatternsEqual, toRoutePattern, toWaitPattern, type NormalizedRoutePattern, type RouteLimit } from '../route-pattern.ts';
 import { message, type BackgroundHandlers } from '../support.ts';
-import { ProtocolError, type Session } from './cdp/connection.ts';
 import { isDisconnectedError } from './errors.ts';
 import { statusPhrase } from './status-phrase.ts';
 
@@ -350,13 +350,15 @@ function forgetRequest(state: SessionState, id: string): void {
 
 const BROWSER_HEADERS = new Set([
   'accept-charset', 'accept-encoding', 'access-control-request-headers', 'access-control-request-method',
-  'connection', 'content-length', 'cookie', 'date', 'dnt', 'expect', 'host', 'keep-alive', 'origin', 'referer',
+  'connection', 'content-length', 'cookie', 'date', 'expect', 'host', 'keep-alive', 'origin', 'referer',
   'set-cookie', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'via',
 ]);
 
 function browserOwned(name: string): boolean {
-  return BROWSER_HEADERS.has(name) || /^(?:proxy-|sec-|:)/.test(name);
+  return BROWSER_HEADERS.has(name) || /^(?:proxy-|sec-(?!gpc$)|:)/.test(name);
 }
+
+const REQUEST_KEPT = new Set(['origin', 'referer', 'access-control-request-headers', 'access-control-request-method']);
 
 const BODY_HEADERS = ['content-type', 'content-encoding', 'content-language', 'content-location'];
 
@@ -378,10 +380,7 @@ function continueHeaders(request: WebRequest, overrides: HeadersMap): HeadersMap
     }
   }
   for (const [name, value] of Object.entries(request.headers)) {
-    const preflight = name === 'access-control-request-headers' || name === 'access-control-request-method';
-    if (name === 'origin' || name === 'referer' || name.startsWith('sec-') || preflight) {
-      headers[name] = value;
-    }
+    if (REQUEST_KEPT.has(name) || (name.startsWith('sec-') && browserOwned(name))) headers[name] = value;
   }
   return headers;
 }

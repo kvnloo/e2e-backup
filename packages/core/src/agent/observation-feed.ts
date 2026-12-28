@@ -21,6 +21,7 @@ import {
   projectTree,
   settleObservation,
   type AgentObservation,
+  type ConfirmsChange,
   type PendingChange,
   type SettleClock,
   type RedactedNode,
@@ -64,7 +65,7 @@ export class ObservationFeed {
   private semanticHistory = true;
   private readonly shown = new Set<string>();
   private readonly recent: PastScreen[] = [];
-  private pendingChange: (PendingChange & { readonly targetTab: AgentObservation['tabs'] }) | undefined;
+  private pendingChange: PendingChange<AgentObservation> | undefined;
   private pixelsDecided: string | undefined;
   private visionDegraded: VisionDegradation | undefined;
   private pixelsSent = false;
@@ -154,16 +155,13 @@ export class ObservationFeed {
     };
   }
 
-  armChange(waitMs: number, targetTab?: number): void {
+  armChange(waitMs: number, confirmsChange?: ConfirmsChange<AgentObservation>): void {
     if (this.newest === undefined) return;
     const shape = changeShape(this.newest);
-    const { tabs } = this.newest;
     this.pendingChange = shape === undefined ? undefined : {
       shape,
       deadlineMs: Date.now() + waitMs,
-      targetTab: this.pendingChange === undefined && tabs !== undefined && targetTab !== undefined && targetTab !== tabs.active
-        ? { active: targetTab, count: tabs.count }
-        : undefined,
+      confirmsChange: this.pendingChange === undefined ? confirmsChange : undefined,
     };
   }
 
@@ -330,7 +328,6 @@ export class ObservationFeed {
   ): Promise<AgentObservation> {
     if (mode === 'raw') return this.capture(pixels, diagnostic, clock);
     const changedFrom = this.pendingChange;
-    const targetTab = changedFrom?.targetTab;
     this.pendingChange = undefined;
     return settleObservation(
       () => this.capture(pixels, diagnostic, clock),
@@ -344,9 +341,6 @@ export class ObservationFeed {
         stableWaitMs: mode === 'held-still' ? HELD_STILL_MS : 0,
         ...(mode === 'held-still' && settledWhen !== undefined ? { settledWhen } : {}),
         changeShapeOf: changeShape,
-        confirmsChange: targetTab === undefined ? undefined : (previous, current) =>
-          previous.tabs?.active === targetTab.active && previous.tabs.count === targetTab.count &&
-          current.tabs?.active === targetTab.active && current.tabs.count === targetTab.count,
         transitional: isTransitionalObservation,
       },
     );

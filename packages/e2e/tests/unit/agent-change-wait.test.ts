@@ -4,6 +4,7 @@ import type { ExecutorObservation, StepExecutorContext } from '@e2e-dev/core/lib
 import type { AgentCacheContext, ClaimedKey } from '@e2e-dev/core/lib/cache/context';
 import { instructionDigest, paramsDigest } from '@e2e-dev/core/lib/cache/identity';
 import { buildTraceEntry, TRACE_SCHEMA_VERSION, type ActionTrace, type RecordedAction } from '@e2e-dev/core/lib/cache/trace';
+import { runAgentStepsOnFakeTime } from '../helpers/agent-fake-time.ts';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { startWith } from '../helpers/fake-engine.ts';
 import { snapshot } from '../helpers/snapshot.ts';
@@ -116,13 +117,14 @@ function cachedTrace(trace: ActionTrace): AgentCacheContext {
   };
 }
 
-async function replayAndSave(engine: FakeApp['engine'], actions: readonly RecordedAction[]): Promise<void> {
+async function replayAndSave(
+  engine: FakeApp['engine'],
+  actions: readonly RecordedAction[],
+  save: RecordedAction = { name: 'tap', summary: 'tap button "Save"', target: { role: 'button', name: 'Save' } },
+): Promise<void> {
   const trace: ActionTrace = {
     startPath: EDITOR_URL,
-    actions: [
-      ...actions,
-      { name: 'tap', summary: 'tap button "Save"', target: { role: 'button', name: 'Save' } },
-    ],
+    actions: [...actions, save],
     verify: [{ text: 'Done', check: 'visible' }],
     summary: 'done',
     executor: { name: 'test' },
@@ -233,6 +235,61 @@ async function liveLookAfter(
 function editorTarget(field: Field) {
   return { role: field.role ?? 'textbox', text: 'release approved' };
 }
+
+describe('replaying keyboard dismissal', () => {
+  runAgentStepsOnFakeTime();
+
+  async function dismissAndTap(initial: boolean | undefined, reports: readonly (boolean | undefined)[] = []) {
+    let dismissed = false;
+    let loweredAt = 0;
+    let tappedY: number | undefined;
+    let captures = 0;
+    const save = { role: 'button', name: 'Save' };
+    const engine = defineEngine({
+      name: 'fake',
+      version: '1',
+      platform: 'custom',
+      appIdentity: () => 'fake',
+      start: startWith({
+        keyboard: {
+          type: async () => undefined,
+          press: async () => undefined,
+          dismiss: async () => { dismissed = true; },
+        },
+        observe: async () => {
+          const after = captures < reports.length ? reports[captures] : false;
+          const visible = dismissed ? after : initial;
+          if (dismissed && tappedY === undefined) captures += 1;
+          if (visible !== false) loweredAt = Date.now() + RENDER_DELAY_MS;
+          const rect = { x: 0, y: Date.now() < loweredAt ? 300 : 600, width: 100, height: 40 };
+          const nodes: SemanticNode[] = [{ ref: { id: 'save', revision: '' }, ...save, rect }];
+          if (tappedY !== undefined) nodes.push({ ref: { id: 'done', revision: '' }, role: 'status', text: 'Done' });
+          return snapshot(nodes, { location: EDITOR_URL, ...(visible === undefined ? {} : { keyboardVisible: visible }) });
+        },
+        pointerActions: { kinds: ['tap'] },
+        performAt: async (point) => { tappedY = point.y; },
+      }),
+    });
+    await replayAndSave(engine, [{ name: 'dismissKeyboard', summary: 'hide the keyboard' }], {
+      name: 'tapAt', summary: 'tap Save', point: { x: 50, y: 620 }, viewport: { width: 1280, height: 720 },
+      within: { target: save, fx: 0.5, fy: 0.5 },
+    });
+    return { captures, tappedY };
+  }
+
+  it('ends the wait after two readings when the keyboard stays hidden', async () => {
+    expect((await dismissAndTap(false)).captures).toBe(2);
+  });
+
+  it.each([
+    { initial: true, reports: [] },
+    { initial: undefined, reports: [] },
+    { initial: false, reports: [true] },
+    { initial: false, reports: [false, undefined] },
+  ])('waits for Save to move after dismissal (before $initial, then $reports)', async ({ initial, reports }) => {
+    expect((await dismissAndTap(initial, reports)).tappedY).toBe(620);
+  });
+});
 
 describe('the change wait after an agent action', () => {
   it('ends the replay wait after two matching captures on the requested tab despite an unchanged tree', async () => {

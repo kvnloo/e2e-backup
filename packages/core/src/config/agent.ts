@@ -50,7 +50,7 @@ export interface ResolvedAgentConfig {
    * process boundary: workers re-resolve the config module.
    */
   readonly executor: StepExecutor | undefined;
-  /** The built-in agent needs an explicit model for live calls. */
+  /** The built-in agent needs an explicit model when not replaying from cache. */
   readonly model: ResolvedModel | undefined;
   /**
    * The judgment tier's model: `judge`, or the executor's own judge, when one
@@ -432,6 +432,12 @@ function resolveModel(model: ModelInstance | undefined, label: string): Resolved
     throw new ConfigurationError(
       'INVALID_CONFIG',
       `${label} must be an AI SDK model instance, not the string ${JSON.stringify(model)}: import a provider and construct the model, e.g. gateway(${JSON.stringify(model)}) from 'ai' or openrouter(${JSON.stringify(model)}) from '@openrouter/ai-sdk-provider'`,
+    );
+  }
+  if (typeof model === 'function') {
+    throw new ConfigurationError(
+      'INVALID_CONFIG',
+      `${label} must be an AI SDK model instance, not a function: call it with a model id, e.g. gateway('openai/gpt-6-luna-fast') from 'ai'`,
     );
   }
   if (!isModelInstance(model)) {

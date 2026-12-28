@@ -12,7 +12,8 @@ const WORKSPACE = readWorkspace(ROOT);
 const plan = (...files: string[]): Plan => planPullRequest(files, WORKSPACE);
 
 const RUNNER = ['runner 1/4', 'runner 2/4', 'runner 3/4', 'runner 4/4'];
-const NOTHING = { testbed: false, testbedBrowsers: false, bun: false, install: false, crates: false, native: false, nativeWindows: false, electron: false };
+const WEB = ['web 1/2', 'web 2/2'];
+const NOTHING = { testbed: false, testbedBrowsers: false, bun: false, install: false, crates: false, native: false, nativeLinux: false, nativeWindows: false, electron: false };
 
 function jobs(planned: Plan): Omit<Plan, 'affected'> {
   const { affected: _affected, ...rest } = planned;
@@ -121,7 +122,7 @@ void test("runs e2e's unit tests for any package manifest, whose engines field t
 
 void test("runs the web engine's legs, the testbed, and the packages built on it for the web engine", () => {
   assert.deepEqual(jobs(plan('packages/web/src/locator.ts')), {
-    suites: [...RUNNER, 'web', 'packages'],
+    suites: [...RUNNER, ...WEB, 'dom-conformance', 'packages'],
     packages: ['@e2e-dev/acp', '@e2e-dev/browser-run', '@e2e-dev/decision', '@e2e-dev/e2b', '@e2e-dev/kernel', '@e2e-dev/lightpanda', '@e2e-dev/moli', '@e2e-dev/notte', '@e2e-dev/revyl', '@e2e-dev/smol', '@e2e-dev/testmu'],
     ...NOTHING,
     testbed: true,
@@ -152,9 +153,21 @@ void test('runs the desktop legs and the native jobs for the desktop engine, and
 
 void test("runs the desktop engine and Electron for a platform package of the desktop driver", () => {
   const planned = plan('packages/desktop/npm/darwin-arm64/THIRD_PARTY_NOTICES.md');
-  assert.deepEqual(planned.suites, ['web', 'desktop and mobile', 'packages']);
+  assert.deepEqual(planned.suites, ['dom-conformance', 'desktop and mobile', 'packages']);
   assert.deepEqual(planned.packages, ['@e2e-dev/electron']);
   assert.deepEqual({ ...jobs(planned), suites: [], packages: [] }, { suites: [], packages: [], ...NOTHING, install: true, native: true, nativeWindows: true, electron: true });
+});
+
+void test('runs the native jobs for the experimental mobile engine only when its addon, its generated types, or what it packages changes', () => {
+  const engine = { suites: ['packages'], packages: ['@e2e-dev/mobile-experimental'], ...NOTHING, install: true };
+  const native = { native: true, nativeLinux: true, nativeWindows: true };
+  for (const file of ['packages/mobile-experimental/src/surface.ts', 'packages/mobile-experimental/tests/unit/driver.test.ts']) {
+    assert.deepEqual(jobs(plan(file)), engine, file);
+  }
+  for (const file of ['packages/mobile-experimental/src/addon.ts', 'packages/mobile-experimental/src/native.ts', 'packages/mobile-experimental/npm/linux-x64-gnu/THIRD_PARTY_LICENSES.md']) {
+    assert.deepEqual(jobs(plan(file)), { ...engine, ...native }, file);
+  }
+  assert.deepEqual(jobs(plan('packages/mobile-experimental/package.json')), { ...engine, ...native, suites: [RUNNER_UNIT, 'packages'] });
 });
 
 void test('runs the mobile leg, its providers, and the runner tests that read its source for the mobile engine', () => {
@@ -167,12 +180,12 @@ void test('runs the mobile leg, its providers, and the runner tests that read it
 });
 
 void test('runs the Electron jobs and the DOM conformance for the Electron engine and its testbed', () => {
-  assert.deepEqual(jobs(plan('packages/electron/src/page.ts')), { suites: ['web', 'packages'], packages: ['@e2e-dev/electron'], ...NOTHING, install: true, electron: true });
+  assert.deepEqual(jobs(plan('packages/electron/src/page.ts')), { suites: ['dom-conformance', 'packages'], packages: ['@e2e-dev/electron'], ...NOTHING, install: true, electron: true });
   assert.deepEqual(jobs(plan('apps/electron-testbed/tests/window.e2e.ts')), { suites: [], packages: [], ...NOTHING, electron: true });
 });
 
-void test('runs the web leg alone for the DOM conformance app and the testbed jobs for the testbed', () => {
-  assert.deepEqual(jobs(plan('apps/dom-conformance/src/compare.ts')), { suites: ['web'], packages: [], ...NOTHING });
+void test('runs the DOM conformance leg alone for the DOM conformance app and the testbed jobs for the testbed', () => {
+  assert.deepEqual(jobs(plan('apps/dom-conformance/src/compare.ts')), { suites: ['dom-conformance'], packages: [], ...NOTHING });
   assert.deepEqual(jobs(plan('apps/testbed/tests/login.e2e.ts')), { suites: [], packages: [], ...NOTHING, testbed: true, testbedBrowsers: true });
 });
 
@@ -201,6 +214,7 @@ void test('runs everything but the Rust and native jobs for the runner', () => {
     install: true,
     crates: false,
     native: false,
+    nativeLinux: false,
     nativeWindows: true,
     electron: true,
   });
@@ -220,6 +234,7 @@ void test('runs every package except the standalone recorder for core', () => {
     install: true,
     crates: false,
     native: true,
+    nativeLinux: false,
     nativeWindows: true,
     electron: true,
   });
@@ -227,12 +242,12 @@ void test('runs every package except the standalone recorder for core', () => {
 
 void test('runs the Rust and native jobs for the crates and the toolchain', () => {
   for (const file of ['crates/e2e-desktop-napi/src/lib.rs', 'Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml']) {
-    assert.deepEqual(jobs(plan(file)), { suites: [], packages: [], ...NOTHING, crates: true, native: true, nativeWindows: true }, file);
+    assert.deepEqual(jobs(plan(file)), { suites: [], packages: [], ...NOTHING, crates: true, native: true, nativeLinux: true, nativeWindows: true }, file);
   }
 });
 
 void test('runs the native jobs for the native build scripts, and the install job for the install check', () => {
-  assert.deepEqual(jobs(plan('scripts/native/build-native.ts')), { suites: [], packages: [], ...NOTHING, native: true, nativeWindows: true });
+  assert.deepEqual(jobs(plan('scripts/native/build-native.ts')), { suites: [], packages: [], ...NOTHING, native: true, nativeLinux: true, nativeWindows: true });
   assert.deepEqual(jobs(plan('scripts/install-smoke.ts')), { suites: [], packages: [], ...NOTHING, install: true });
   assert.deepEqual(jobs(plan('scripts/public-packages.ts')), { suites: [], packages: [], ...NOTHING, install: true });
 });
@@ -282,7 +297,7 @@ void test('trims merge queue plans to check, testbed, and affected Node 26 suite
     full: 'fallback',
   });
   assert.deepEqual(jobs(planMergeQueue(plan('packages/electron/src/page.ts', 'crates/e2e-desktop-napi/src/lib.rs'))), {
-    suites: ['web', 'packages'],
+    suites: ['dom-conformance', 'packages'],
     packages: ['@e2e-dev/electron'],
     ...NOTHING,
   });

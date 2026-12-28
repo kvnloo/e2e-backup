@@ -17,7 +17,7 @@ import { hasCause } from '../internal/errors.ts';
 import { clampToViewport, containsPoint, type Box } from '../internal/geometry.ts';
 import { Deadline, isOperationTimeout, POLL_INTERVAL_MS, sleep, withScopedBudget } from '../internal/time.ts';
 import type { JsonValue, ScrollDirection } from '../types.ts';
-import { describeTarget } from './actions.ts';
+import { describeTarget, DISMISS_KEYBOARD_SUMMARY } from './actions.ts';
 import {
   isRuntimeHardStop,
   type ExecutorActions,
@@ -374,7 +374,8 @@ export async function replayTrace(
       }
       if (isReplayFatal(cause, host.signal)) throw cause;
       if (isUncertainCommit(cause)) {
-        return { ...stop('action-uncertain', partial()), uncertainAction: action.summary };
+        const uncertainAction = action.name === 'dismissKeyboard' ? DISMISS_KEYBOARD_SUMMARY : action.summary;
+        return { ...stop('action-uncertain', partial()), uncertainAction };
       }
       return stop('action-failed', partial(), firstLine(cause));
     }

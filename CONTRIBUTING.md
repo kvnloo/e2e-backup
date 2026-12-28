@@ -162,6 +162,7 @@ This project is a pnpm monorepo. `packages/` holds what publishes to npm,
 - `packages/e2e`: the published `e2e` package (SDK, runner, CLI), built on `@e2e-dev/core`
 - `packages/web`: the published `@e2e-dev/web` browser engine
 - `packages/mobile`: the published `@e2e-dev/mobile` mobile engine
+- `packages/mobile-experimental`: `@e2e-dev/mobile-experimental`, the mobile engine on a native Rust driver from `crates/`
 - `packages/decision`: the decision-model executor and test filter on the public `StepExecutor` and `TestFilter` contracts
 - `packages/acp`: the `@e2e-dev/acp` executor that runs agent steps on a coding agent over ACP
 - `apps/testbed`: private dogfood suite that consumes the built packages
@@ -393,12 +394,14 @@ git checkout -- packages .changeset
 ```
 
 The first script writes a changeset that bumps every public package, versions
-them as `<next version>-canary-<datetime>`, and builds, the desktop engine's
-native driver for both Mac architectures included: run it on a Mac with
-[rustup](https://rustup.rs) installed. A Mac cannot build the Windows driver:
-build it on Windows and copy it into `packages/desktop/npm/win32-x64` with its
-`.build.json`, or the second script stops before it publishes anything. The
-second publishes with `--tag canary`; it is a separate step because npm's two-factor prompt
+them as `<next version>-canary-<datetime>`, and builds, the native drivers of
+the desktop and experimental mobile engines for both Mac architectures
+included: run it on a Mac with [rustup](https://rustup.rs) installed. A Mac
+cannot build the Windows and Linux drivers: build them there and copy each,
+with its `.build.json`, into `packages/desktop/npm/win32-x64`,
+`packages/mobile-experimental/npm/win32-x64`, and
+`packages/mobile-experimental/npm/linux-x64-gnu`, or the second script stops
+before it publishes anything. The second publishes with `--tag canary`; it is a separate step because npm's two-factor prompt
 (a hardware key, for instance) has to be answered at the terminal. Bumping all
 of them together is what keeps the engines installable: their peer ranges are
 rewritten to the runner's exact canary version, and `init` pins the engine

@@ -5,7 +5,7 @@ export interface WorkspacePackage {
   readonly dev: readonly string[];
 }
 
-type Job = 'crates' | 'native' | 'native-windows' | 'install';
+type Job = 'crates' | 'native' | 'native-linux' | 'native-windows' | 'install';
 
 export interface Plan {
   readonly suites: readonly string[];
@@ -16,6 +16,7 @@ export interface Plan {
   readonly install: boolean;
   readonly crates: boolean;
   readonly native: boolean;
+  readonly nativeLinux: boolean;
   readonly nativeWindows: boolean;
   readonly electron: boolean;
   readonly full?: string;
@@ -26,9 +27,13 @@ const RUNNER_SHARDS = 4;
 
 const RUNNER_SUITES = Array.from({ length: RUNNER_SHARDS }, (_, index) => `runner ${index + 1}/${RUNNER_SHARDS}`);
 
+const WEB_SHARDS = 2;
+
+const WEB_SUITES = Array.from({ length: WEB_SHARDS }, (_, index) => `web ${index + 1}/${WEB_SHARDS}`);
+
 export const RUNNER_UNIT = 'runner unit';
 
-export const SUITES: readonly string[] = [...RUNNER_SUITES, 'web', 'desktop and mobile', 'packages'];
+export const SUITES: readonly string[] = [...RUNNER_SUITES, ...WEB_SUITES, 'dom-conformance', 'desktop and mobile', 'packages'];
 
 export const OWN_LEGS: readonly string[] = ['e2e', '@e2e-dev/web', '@e2e-dev/desktop', '@e2e-dev/mobile'];
 
@@ -44,6 +49,11 @@ export const INSTALL_SMOKE: readonly string[] = [
   '@e2e-dev/desktop-darwin-arm64',
   '@e2e-dev/desktop-darwin-x64',
   '@e2e-dev/desktop-win32-x64',
+  '@e2e-dev/mobile-experimental',
+  '@e2e-dev/mobile-experimental-darwin-arm64',
+  '@e2e-dev/mobile-experimental-darwin-x64',
+  '@e2e-dev/mobile-experimental-linux-x64-gnu',
+  '@e2e-dev/mobile-experimental-win32-x64',
 ];
 
 const BROWSER_TESTS: readonly string[] = ['@e2e-dev/acp', '@e2e-dev/decision'];
@@ -74,8 +84,8 @@ const RULES: readonly Rule[] = [
     paths: ['.github/workflows/spec.yml', '.github/actions/**', '.github/scripts/agent-device.cjs', 'scripts/stamp-dist.ts', 'scripts/compact-in-page.ts', 'scripts/ci-plan/**'],
     full: true,
   },
-  { paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rustfmt.toml'], jobs: ['crates', 'native', 'native-windows'] },
-  { paths: ['scripts/native/**'], jobs: ['native', 'native-windows'] },
+  { paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rustfmt.toml'], jobs: ['crates', 'native', 'native-linux', 'native-windows'] },
+  { paths: ['scripts/native/**'], jobs: ['native', 'native-linux', 'native-windows'] },
   { paths: ['scripts/install-smoke.ts', 'scripts/public-packages.ts'], jobs: ['install'] },
   { paths: ['scripts/**'] },
   { paths: ['skills/e2e/**', 'README.md'], tests: ['e2e'] },
@@ -83,6 +93,12 @@ const RULES: readonly Rule[] = [
   { paths: ['docs/examples/**'], tests: ['@e2e-dev/mobile'] },
   { paths: ['docs/**'] },
   { paths: ['skills/**', 'examples/**'], runnerUnit: true },
+  { paths: ['packages/mobile-experimental/package.json'], owner: true, runnerUnit: true, jobs: ['native', 'native-linux', 'native-windows'] },
+  {
+    paths: ['packages/mobile-experimental/src/addon.ts', 'packages/mobile-experimental/src/native.ts', 'packages/mobile-experimental/npm/**'],
+    owner: true,
+    jobs: ['native', 'native-linux', 'native-windows'],
+  },
   { paths: ['packages/*/package.json'], owner: true, runnerUnit: true },
   { paths: ['packages/**', 'apps/**'], owner: true },
   {
@@ -134,7 +150,7 @@ export function ruleFor(file: string): Rule | undefined {
   return RULES.find((rule) => rule.paths.some((glob) => PATTERNS.get(glob)!.test(file)));
 }
 
-const ALL_JOBS = { testbed: true, testbedBrowsers: true, bun: true, install: true, crates: true, native: true, nativeWindows: true, electron: true } as const;
+const ALL_JOBS = { testbed: true, testbedBrowsers: true, bun: true, install: true, crates: true, native: true, nativeLinux: true, nativeWindows: true, electron: true } as const;
 
 function fullPlan(why: string, workspace: readonly WorkspacePackage[]): Plan {
   return { suites: SUITES, packages: 'all', ...ALL_JOBS, full: why, affected: workspace.map((pkg) => pkg.name).toSorted() };
@@ -214,14 +230,15 @@ export function planPullRequest(files: readonly string[], workspace: readonly Wo
 
   const suites = SUITES.filter((suite) => {
     if (suite.startsWith('runner ')) return runner;
-    if (suite === 'web') return affected.has('@e2e-dev/web') || affected.has('@e2e-dev/dom-conformance');
+    if (suite.startsWith('web ')) return affected.has('@e2e-dev/web');
+    if (suite === 'dom-conformance') return affected.has('@e2e-dev/dom-conformance');
     if (suite === 'desktop and mobile') return affected.has('@e2e-dev/desktop') || affected.has('@e2e-dev/mobile');
     return tested.length > 0;
   });
   if (runnerUnit && !runner) suites.unshift(RUNNER_UNIT);
 
-  const nativeInputs = runtimeInputs('@e2e-dev/desktop', workspace, 'e2e');
-  const native = jobs.has('native') || [...changed].some((name) => nativeInputs.has(name));
+  const desktopInputs = runtimeInputs('@e2e-dev/desktop', workspace, 'e2e');
+  const native = jobs.has('native') || [...changed].some((name) => desktopInputs.has(name));
 
   return {
     suites,
@@ -232,6 +249,7 @@ export function planPullRequest(files: readonly string[], workspace: readonly Wo
     install: jobs.has('install') || INSTALL_SMOKE.some((name) => reached.has(name)),
     crates: jobs.has('crates'),
     native,
+    nativeLinux: jobs.has('native-linux'),
     nativeWindows: native || jobs.has('native-windows') || affected.has('@e2e-dev/desktop-testbed'),
     electron: affected.has('@e2e-dev/electron') || affected.has('@e2e-dev/electron-testbed'),
     affected: [...affected].toSorted(),
@@ -250,6 +268,7 @@ export function planMergeQueue(plan: Plan): Plan {
     install: false,
     crates: false,
     native: false,
+    nativeLinux: false,
     nativeWindows: false,
     electron: false,
   };

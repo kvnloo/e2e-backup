@@ -7,7 +7,7 @@ import path from 'node:path';
 import { launch } from '@e2e-dev/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { web } from '../../src/engine.ts';
-import { browserCacheDirectory, browserCheck, ensureBrowsersInstalled, installBrowsers, installedExecutable, missingBrowserLibraries } from '../../src/install.ts';
+import { browserCheck, ensureBrowsersInstalled, installBrowsers, installedExecutable, missingBrowserLibraries } from '../../src/install.ts';
 import { onHost } from '../helpers/host.ts';
 import { browserArchive, zipOf } from '../helpers/zip.ts';
 
@@ -49,13 +49,6 @@ function archiveFor(url: URL): Response {
 }
 
 const retryAtOnce = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true, advanceTimeDelta: 1_000 });
-
-describe('browserCacheDirectory', () => {
-  it('takes E2E_BROWSERS_PATH, resolved, before the default for the system', () => {
-    expect(browserCacheDirectory({ E2E_BROWSERS_PATH: 'browsers' })).toBe(path.resolve('browsers'));
-    expect(browserCacheDirectory({ E2E_BROWSERS_PATH: '' })).toMatch(/e2e[\\/]browsers$/);
-  });
-});
 
 describe('browserCheck', () => {
   it('passes an installed browser and warns of a first-run download, without looking for its libraries', async () => {
@@ -201,7 +194,35 @@ describe('installBrowsers', () => {
     expect(message).toContain('fetch failed (getaddrinfo ENOTFOUND)');
     expect(message).toContain('set NODE_USE_ENV_PROXY=1 to download through HTTPS_PROXY');
     expect(message).toContain('run "npx @e2e-dev/web install chromium"');
+    expect(message).toContain('verify with "e2e doctor"');
     expect(readdirSync(cache)).toEqual([]);
+  });
+
+  it.each([
+    ['TLS inspection', Object.assign(new Error('unable to verify the first certificate'), { code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' }), 'NODE_USE_SYSTEM_CA=1'],
+    ['expired TLS certificate', Object.assign(new Error('certificate has expired'), { code: 'CERT_HAS_EXPIRED' }), 'check your system clock'],
+    ['disk full', Object.assign(new Error('no space left'), { code: 'ENOSPC' }), 'E2E_BROWSERS_PATH'],
+    ['locked cache', Object.assign(new Error('operation not permitted'), { code: 'EPERM' }), 'check write permissions'],
+    ['network error without proxy', new Error('getaddrinfo ENOTFOUND'), 'E2E_DOWNLOAD_HOST'],
+  ])('adds a targeted fix for %s failures', async (_label, cause, expected) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let onAttempt: (() => void) | undefined;
+    const nextAttempt = () => new Promise<void>((resolve) => { onAttempt = resolve; });
+    serve(() => {
+      onAttempt?.();
+      throw new TypeError('fetch failed', { cause });
+    });
+    const first = nextAttempt();
+    const result = installBrowsers(['chromium'], context()).catch((error: unknown) => error);
+    await first;
+    const second = nextAttempt();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await second;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await result).toMatchObject({
+      code: 'BROWSER_INSTALL_FAILED',
+      message: expect.stringContaining(expected),
+    });
   });
 
   it.each([

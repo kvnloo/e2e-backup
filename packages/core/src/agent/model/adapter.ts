@@ -37,24 +37,24 @@ export interface ModelCall<Value> {
   readonly maxRetries?: number | undefined;
 }
 
-export interface ModelResult<Value> {
-  readonly value: Value;
-  readonly usage: ModelUsage;
-  readonly reasoning: string | undefined;
-}
+export type ModelResult<Value> =
+  | {
+      readonly ok: true;
+      readonly value: Value;
+      readonly usage: ModelUsage;
+      readonly reasoning: string | undefined;
+    }
+  | {
+      readonly ok: false;
+      readonly issue: string;
+      readonly rawText: string | undefined;
+      readonly usage: ModelUsage;
+      readonly reasoning: string | undefined;
+    };
 
 export interface ModelAdapter {
   readonly provenance: ModelProvenance;
   generate<Value>(call: ModelCall<Value>): Promise<ModelResult<Value>>;
-}
-
-export class ModelOutputInvalidError extends AgentError {
-  readonly rawText: string | undefined;
-
-  constructor(issue: string, options: { rawText?: string; cause?: unknown } = {}) {
-    super('MODEL_OUTPUT_INVALID', issue, options.cause === undefined ? {} : { cause: options.cause });
-    this.rawText = options.rawText;
-  }
 }
 
 const JSON_FENCE_TAGS = ['jsonc', 'json'];
@@ -66,25 +66,22 @@ function fenceTagLength(inner: string): number {
   return 0;
 }
 
-function parseJsonObject(text: string): unknown {
+function parseJsonObject(text: string): ProtocolValidation<unknown> {
   const trimmed = text.trim();
   const fenced = trimmed.length >= 6 && trimmed.startsWith('```') && trimmed.endsWith('```');
   const inner = fenced ? trimmed.slice(3, -3) : trimmed;
   const body = (fenced ? inner.slice(fenceTagLength(inner)) : inner).trim();
   try {
-    return JSON.parse(body);
-  } catch (cause) {
-    throw new ModelOutputInvalidError('response text is not a single JSON value', {
-      rawText: text,
-      cause,
-    });
+    return { ok: true, value: JSON.parse(body) };
+  } catch {
+    return { ok: false, issue: 'response text is not a single JSON value' };
   }
 }
 
-export function parseValidated<Value>(call: Pick<ModelCall<Value>, 'validate'>, text: string): Value {
-  const validation = call.validate(parseJsonObject(text));
-  if (!validation.ok) throw new ModelOutputInvalidError(validation.issue, { rawText: text });
-  return validation.value;
+export function parseValidated<Value>(call: Pick<ModelCall<Value>, 'validate'>, text: string): ProtocolValidation<Value> {
+  const parsed = parseJsonObject(text);
+  if (!parsed.ok) return parsed;
+  return call.validate(parsed.value);
 }
 
 export function inputUpperBound(call: Pick<ModelCall<unknown>, 'system' | 'maxInputTokens'>, prompt: string, images: readonly ModelImage[]): number {

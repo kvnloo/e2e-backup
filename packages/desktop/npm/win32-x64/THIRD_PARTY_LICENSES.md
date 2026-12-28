@@ -2203,7 +2203,7 @@ MIT License
 ## zlib-rs 0.6.9 (Zlib), https://github.com/trifectatechfoundation/zlib-rs
 
 ```text
-(C) 2024 Trifecta Tech Foundation 
+(C) 2024 Trifecta Tech Foundation
 
 This software is provided 'as-is', without any express or implied
 warranty. In no event will the authors be held liable for any damages

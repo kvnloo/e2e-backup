@@ -1,0 +1,20 @@
+[package]
+name = "e2e-mobile-napi"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "The Node binding of e2e-mobile-core, the driver of @e2e-dev/mobile-experimental, through NAPI-RS"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+e2e-mobile-core = { path = "../e2e-mobile-core" }
+napi = { version = "3", default-features = false, features = ["napi8", "tokio_rt", "serde-json"] }
+napi-derive = "3"
+serde = "1"
+serde_json = "1"
+
+[build-dependencies]
+napi-build = "2"

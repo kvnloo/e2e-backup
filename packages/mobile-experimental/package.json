@@ -1,0 +1,101 @@
+{
+  "name": "@e2e-dev/mobile-experimental",
+  "version": "0.0.0",
+  "description": "Experimental Rust-native mobile engine (iOS and Android) for e2e agentic end-to-end testing",
+  "keywords": [
+    "e2e",
+    "end-to-end",
+    "testing",
+    "ai-testing",
+    "mobile-testing",
+    "ios",
+    "android",
+    "react-native",
+    "expo",
+    "simulator",
+    "emulator"
+  ],
+  "license": "Apache-2.0",
+  "contributors": [
+    "Oskar Kwaśniewski <oskar@e2e.com>",
+    "Szymon Rybczak <szymon@e2e.com>"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/e2e-inc/e2e.git",
+    "directory": "packages/mobile-experimental"
+  },
+  "bugs": {
+    "url": "https://github.com/e2e-inc/e2e/issues"
+  },
+  "homepage": "https://github.com/e2e-inc/e2e/tree/main/packages/mobile-experimental#readme",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public",
+    "tag": "latest"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./engine": {
+      "types": "./dist/engine-entry.d.ts",
+      "default": "./dist/engine-entry.js"
+    },
+    "./tools": {
+      "types": "./dist/tools.d.ts",
+      "default": "./dist/tools.js"
+    }
+  },
+  "files": [
+    "dist",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc --project tsconfig.build.json && node ../../scripts/stamp-dist.ts",
+    "build:native": "node ../../scripts/native/build-native.ts mobile-experimental --types",
+    "licenses:native": "node ../../scripts/native/native-licenses.ts mobile-experimental",
+    "prepublishOnly": "node ../../scripts/check-dist.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:unit": "vitest run tests/unit"
+  },
+  "dependencies": {
+    "@swc/anyfiles-image": "0.4.0",
+    "tar": "8.1.12",
+    "zod": "4.6.7"
+  },
+  "optionalDependencies": {
+    "@e2e-dev/mobile-experimental-darwin-arm64": "workspace:*",
+    "@e2e-dev/mobile-experimental-darwin-x64": "workspace:*",
+    "@e2e-dev/mobile-experimental-linux-x64-gnu": "workspace:*",
+    "@e2e-dev/mobile-experimental-win32-x64": "workspace:*"
+  },
+  "peerDependencies": {
+    "@e2e-dev/core": ">=0.27.0 <1",
+    "ai": "^7.0.0",
+    "e2e": ">=0.27.0 <1"
+  },
+  "peerDependenciesMeta": {
+    "ai": {
+      "optional": true
+    },
+    "e2e": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@e2e-dev/core": "workspace:*",
+    "@types/node": "26.6.12",
+    "ai": "7.1.11",
+    "e2e": "workspace:*",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": "^22.22.3 || >=24.8.0"
+  }
+}

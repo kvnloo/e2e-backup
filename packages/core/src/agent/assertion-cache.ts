@@ -78,7 +78,7 @@ export async function judgeAssertion(
     const differs = saved.assertionDigest !== assertionDigest;
     if (!cache.replayEligible) missed('retry');
     else if (edited) missed('end-mismatch', 'The edited assertion recording no longer matches. Fix or delete it to record again.');
-    else if (differs) missed('end-mismatch', noticed('The screen differs from the recorded one, so the assertion ran live. Delete the recording to record it again.'));
+    else if (differs) missed('end-mismatch', noticed('The screen differs from the recorded one, so the assertion requires a model. Delete the recording to record it again.'));
     else missed('end-mismatch');
     if (edited || differs) return judge(false);
   }

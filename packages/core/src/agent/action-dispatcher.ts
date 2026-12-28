@@ -32,7 +32,7 @@ import type { OperationQueue } from '../internal/operation-queue.ts';
 import { instrumentPhase, recordPolicyEvent } from './phases.ts';
 import { describePointAction, describePointDrag, describePointHit, hitTest, POINT_VERBS } from './point-tap.ts';
 import { nodeReading, normalizeReading, pageLanded, pageMoved, readPage, type PageReading } from './reading.ts';
-import { SETTLE_POLL_MS, type AgentObservation, type RedactedNode, type SemanticAgentObservation } from './observation.ts';
+import { isTransitionalObservation, SETTLE_POLL_MS, type AgentObservation, type ConfirmsChange, type RedactedNode, type SemanticAgentObservation } from './observation.ts';
 import { fillWithKeyboardRecovery } from './fill.ts';
 import { authorizeSecretFill } from './secrets.ts';
 import { changeWaitAfter, HELD_STILL_MS, SETTLE_AFTER, type SettleMode } from './settle-policy.ts';
@@ -821,9 +821,17 @@ export class ActionDispatcher {
     if (action.name === 'scrollUntil' && !this.verbs.has('scrollTo')) return;
     const replaying = this.options.trace()?.replaying === true;
     const changeWaitMs = changeWaitAfter(action, { replaying });
-    if (changeWaitMs !== undefined) {
-      this.feed.armChange(changeWaitMs, replaying && action.name === 'switchTab' ? action.tab + 1 : undefined);
+    if (changeWaitMs === undefined) return;
+    const before = this.feed.latest;
+    let confirmsChange: ConfirmsChange<AgentObservation> | undefined;
+    if (replaying && action.name === 'switchTab' && before?.tabs !== undefined && before.tabs.active !== action.tab + 1) {
+      const { count } = before.tabs;
+      const onTab = (seen: AgentObservation) => seen.tabs?.active === action.tab + 1 && seen.tabs.count === count;
+      confirmsChange = (previous, current) => onTab(previous) && onTab(current);
+    } else if (replaying && action.name === 'dismissKeyboard' && keyboardIsHidden(before)) {
+      confirmsChange = (previous, current, firstPair) => firstPair && keyboardIsHidden(previous) && keyboardIsHidden(current);
     }
+    this.feed.armChange(changeWaitMs, confirmsChange);
   }
 
   private commitTargeted(
@@ -907,6 +915,10 @@ export class ActionDispatcher {
     return { recordPolicy: (policy: string, decision: 'allowed' | 'denied', code?: string) => recordPolicyEvent(this.runtime.steps, policy, decision, code) };
   }
 
+}
+
+function keyboardIsHidden(seen: AgentObservation | undefined): boolean {
+  return seen?.kind === 'semantic' && seen.keyboardVisible === false && !seen.truncated && !isTransitionalObservation(seen);
 }
 
 function isInViewport(rect: SemanticNode['rect'], viewport: { readonly width: number; readonly height: number }): boolean {

@@ -32,7 +32,6 @@ import {
   type PhaseSpec,
 } from './phases.ts';
 import {
-  ModelOutputInvalidError,
   tokenUpperBound,
   type ModelAdapter,
   type ModelImage,
@@ -55,7 +54,7 @@ export interface AgentSelection {
 
 export function requireLiveModel(agent: AgentSelection, api: string): void {
   if (agent.customExecutor || agent.config.model !== undefined) return;
-  const error = missingModelError(agent.name, `${api} requires a live model`);
+  const error = missingModelError(agent.name, `${api} requires a model`);
   throw markUnservedModel(error, error.message);
 }
 
@@ -253,43 +252,39 @@ export class Invocation {
         }),
       );
       const images = imagesFor(request.prompt.observation);
-      try {
-        const result = await this.instrument(
-          { kind: 'model', phase: 'agent.model', name: request.schemaName },
-          () =>
-            this.adapter.generate({
-              system: this.system,
-              prompt,
-              ...(images === undefined ? {} : { images }),
-              schemaName: request.schemaName,
-              schema,
-              validate: request.validate,
-              maxOutputTokens: MAX_OUTPUT_TOKENS,
-              maxInputTokens: this.agent.config.maxInputTokens,
-              providerOptions: this.agent.config.providerOptions,
-              signal: this.runtime.engine.signal,
-              timeoutMs: Math.max(1, this.deadline.remaining()),
-            }),
-          (generated) => ({
-            count: this.usage.record(generated.usage),
-            ...tokenFields(generated.usage),
-            ...reasoningField(generated.reasoning, this.runtime.redact),
+      const result = await this.instrument(
+        { kind: 'model', phase: 'agent.model', name: request.schemaName },
+        () =>
+          this.adapter.generate({
+            system: this.system,
+            prompt,
+            ...(images === undefined ? {} : { images }),
+            schemaName: request.schemaName,
+            schema,
+            validate: request.validate,
+            maxOutputTokens: MAX_OUTPUT_TOKENS,
+            maxInputTokens: this.agent.config.maxInputTokens,
+            providerOptions: this.agent.config.providerOptions,
+            signal: this.runtime.engine.signal,
+            timeoutMs: Math.max(1, this.deadline.remaining()),
           }),
-        );
-        return result.value;
-      } catch (cause) {
-        if (!(cause instanceof ModelOutputInvalidError)) throw cause;
-        this.recordSchemaRejection(request.schemaName);
-        if (this.canAsk()) {
-          repair = {
-            issue: cause.explanation,
-            rawText: cause.rawText,
-          };
-          continue;
-        }
-        this.note({ explanation: cause.explanation });
-        throw cause;
+        (generated) => ({
+          count: this.usage.record(generated.usage),
+          ...tokenFields(generated.usage),
+          ...reasoningField(generated.reasoning, this.runtime.redact),
+        }),
+      );
+      if (result.ok) return result.value;
+      this.recordSchemaRejection(request.schemaName);
+      if (this.canAsk()) {
+        repair = {
+          issue: result.issue,
+          rawText: result.rawText,
+        };
+        continue;
       }
+      this.note({ explanation: result.issue });
+      throw new AgentError('MODEL_OUTPUT_INVALID', result.issue);
     }
   }
 

@@ -68,6 +68,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   const rawGetCTM = typeof SVGGraphicsElement === 'function' ? SVGGraphicsElement.prototype.getCTM : undefined;
   const rawGetBBox = typeof SVGGraphicsElement === 'function' ? SVGGraphicsElement.prototype.getBBox : undefined;
   const rawComputedStyleMap = typeof Element.prototype.computedStyleMap === 'function' ? Element.prototype.computedStyleMap : undefined;
+  const rawGetBoxQuads = (Element.prototype as { readonly getBoxQuads?: (this: Element) => DOMQuad[] }).getBoxQuads;
   const rawCheckVisibility = typeof Element.prototype.checkVisibility === 'function' ? Element.prototype.checkVisibility : undefined;
   const valueGetter = (prototype: object): ((this: Element) => string) | undefined => Object.getOwnPropertyDescriptor(prototype, 'value')?.get;
   const rawValues = new Map([
@@ -584,10 +585,10 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return text;
   };
 
-  const holdsOpenShadow = memoized((el: Element): boolean => {
-    if (openShadowOf(el) !== null) return true;
+  const holdsWalkedText = memoized((el: Element): boolean => {
+    if (openShadowOf(el) !== null || dropsOptionText(el)) return true;
     for (let child = firstElChild(el); child !== null; child = nextElSibling(child)) {
-      if (holdsOpenShadow(child)) return true;
+      if (holdsWalkedText(child)) return true;
     }
     return false;
   });
@@ -614,6 +615,18 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     layOutSkippedContent();
     return rawInnerText !== undefined ? (rawInnerText.call(el) as string) : el.innerText;
   };
+
+  const optionTextOf = (el: HTMLSelectElement): string => Array.from(el.options, (option) => option.text).filter((text) => text !== '').join('\n');
+
+  const listsOptions = (el: Element): boolean => {
+    for (let child = firstElChild(el); child !== null; child = nextElSibling(child)) {
+      if (localOf(child) === 'option' || localOf(child) === 'optgroup') return true;
+    }
+    return false;
+  };
+
+  const dropsOptionText = memoized((el: Element): boolean =>
+    el instanceof HTMLSelectElement && !isUnrendered(el) && styleOf(el)?.visibility === 'visible' && textOf(el) === '' && optionTextOf(el) !== '');
 
   const wordSegmenters = new Map<string | undefined, Intl.Segmenter | null>();
   const wordSegmenterOf = (lang: string | undefined): Intl.Segmenter | null => {
@@ -854,8 +867,9 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
 
   const walkedTextWith = (el: Element, inherited: string | undefined): { readonly text: string; readonly shadow: boolean } => {
     if (!(el instanceof HTMLElement) || isUnrendered(el)) return { text: textOf(el), shadow: false };
+    if (dropsOptionText(el)) return { text: optionTextOf(el as HTMLSelectElement), shadow: true };
     const skipped = isInSkippedAutoContent(el) || holdsSkippedAutoContent(el);
-    if (!skipped && !holdsOpenShadow(el)) return { text: textOf(el), shadow: false };
+    if (!skipped && !holdsWalkedText(el)) return { text: textOf(el), shadow: false };
     layOutSkippedContent();
     let text = '';
     let shadow = false;
@@ -896,9 +910,10 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         add(style.visibility === 'visible' ? '\n' : '');
         return;
       }
+      if (localOf(node) === 'select' && style.visibility !== 'visible') return;
       const inner = firstLetter !== undefined && inheritsFirstLetter(style) ? walkedTextWith(node, firstLetter) : walkedTextOf(node);
       shadow ||= inner.shadow;
-      const block = isBlockLevel(style) && style.visibility === 'visible' && !skipsContents(node, style);
+      const block = (localOf(node) === 'select' ? listsOptions(node) : isBlockLevel(style)) && style.visibility === 'visible' && !skipsContents(node, style);
       if (block || (!inner.shadow && edgeBreakOf(node, false))) text += '\n';
       add(inner.text);
       if (style.display === 'table-cell' && nextBoxOf(node) === 'table-cell') text += '\t';
@@ -969,9 +984,15 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   type Affine = readonly [a: number, b: number, c: number, d: number, e: number, f: number];
   type Point = readonly [x: number, y: number];
   const PATH_TOKEN = /[MmZzLlHhVvCcSsQqTtAa]|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g;
+  const pathTokensOf = (data: string): string[] => Array.from(data.matchAll(PATH_TOKEN), ([token]) => token);
   const pathDataOf = (el: Element, style: CSSStyleDeclaration): string => {
+    const attribute = getAttr(el, 'd') ?? '';
     const computed = style.getPropertyValue('d');
-    return computed === '' ? getAttr(el, 'd') ?? '' : (/^path\(["'](.*)["']\)$/s.exec(computed)?.[1] ?? '');
+    if (computed === '') return attribute;
+    const data = /^path\(["'](.*)["']\)$/s.exec(computed)?.[1] ?? '';
+    const [ours, theirs] = [pathTokensOf(attribute), pathTokensOf(data)];
+    const rounded = ours.length === theirs.length && ours.every((token, k) => token === theirs[k] || Number(Math.fround(Number(token)).toPrecision(6)) === Number(theirs[k]));
+    return rounded ? attribute : data;
   };
   const pathShapeOf = (el: Element, style: CSSStyleDeclaration): string =>
     Array.from(pathDataOf(el, style).matchAll(PATH_TOKEN), ([token]) => (/^[A-Za-z]$/.test(token) ? token.toUpperCase() : 'n')).join('');
@@ -998,9 +1019,47 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const ys = [box.y - grow, box.y + box.height + grow];
     return boxAround(xs.flatMap((x) => ys.map((y) => mappedPoint(matrix, [x, y]))));
   };
+  const arcPointsOf = (from: Point, args: readonly number[], to: Point): Point[] => {
+    const f = Math.fround;
+    const [x0, y0, x1, y1] = [f(from[0]), f(from[1]), f(to[0]), f(to[1])];
+    const [rx = 0, ry = 0, angle = 0, large = 0, sweep = 0] = args.map(f);
+    if (rx === 0 || ry === 0 || (x0 === x1 && y0 === y1)) return [];
+    const snap = (value: number): number => (Math.abs(value) <= 1 / 4096 ? 0 : f(value));
+    const turn = f(angle * f(f(Math.PI) / 180));
+    const [cos, sin] = [snap(Math.cos(turn)), snap(Math.sin(turn))];
+    const [mx, my] = [f(f(x0 - x1) * 0.5), f(f(y0 - y1) * 0.5)];
+    const [tx, ty] = [f(f(cos * mx) + f(sin * my)), f(f(-sin * mx) + f(cos * my))];
+    const fit = f(f(f(tx * tx) / f(rx * rx)) + f(f(ty * ty) / f(ry * ry)));
+    const grow = fit > 1 ? f(Math.sqrt(fit)) : 1;
+    const [sx, sy] = [f(Math.abs(rx) * grow), f(Math.abs(ry) * grow)];
+    const [a, b, c, d] = [f(f(1 / sx) * cos), f(f(1 / sx) * sin), f(f(1 / sy) * -sin), f(f(1 / sy) * cos)];
+    const unit = (x: number, y: number): Point => [f(f(x * a) + f(y * b)), f(f(x * c) + f(y * d))];
+    const back = ([x, y]: Point): Point => [cos * sx * x - sin * sy * y, sin * sx * x + cos * sy * y];
+    const [u1, u2] = [unit(x0, y0), unit(x1, y1)];
+    const [dx, dy] = [f(u2[0] - u1[0]), f(u2[1] - u1[1])];
+    const root = f(Math.sqrt(Math.max(f(f(1 / f(f(dx * dx) + f(dy * dy))) - 0.25), 0)));
+    const scale = sweep === large ? -root : root;
+    const [cx, cy] = [f(f(f(u1[0] + u2[0]) * 0.5) - f(dy * scale)), f(f(f(u1[1] + u2[1]) * 0.5) + f(dx * scale))];
+    const start = f(Math.atan2(f(u1[1] - cy), f(u1[0] - cx)));
+    const full = 2 * f(Math.PI);
+    let sweepAngle = f(f(Math.atan2(f(u2[1] - cy), f(u2[0] - cx))) - start);
+    if (sweepAngle < 0 && sweep === 1) sweepAngle = f(sweepAngle + full);
+    else if (sweepAngle > 0 && sweep === 0) sweepAngle = f(sweepAngle - full);
+    if (Math.abs(sweepAngle) < Math.PI / 1e6) return [];
+    const segments = Math.ceil(Math.abs(f(sweepAngle / f(full / 3))));
+    const step = sweepAngle / segments;
+    const t = Math.tan(step / 2);
+    const points: Point[] = [];
+    for (let k = 1; k <= segments; k++) {
+      const [ex, ey] = [Math.cos(start + k * step), Math.sin(start + k * step)];
+      points.push(back([cx + ex + t * ey, cy + ey - t * ex]));
+      if (k < segments) points.push(back([cx + ex, cy + ey]));
+    }
+    return points;
+  };
   const PATH_ARITY: Readonly<Record<string, number>> = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
   const pathPointsOf = (data: string): Point[] | null => {
-    const tokens = Array.from(data.matchAll(PATH_TOKEN), ([token]) => token);
+    const tokens = pathTokensOf(data);
     const points: Point[] = [];
     let at: Point = [0, 0];
     let start: Point = at;
@@ -1014,7 +1073,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       const kind = command.toUpperCase();
       const arity = PATH_ARITY[kind];
       if (arity === undefined || (arity === 0 && !letter)) break;
-      if (kind === 'A') return null;
+      if (kind === 'A' && !tokens.slice(i + 3, i + 5).every((flag) => flag === '0' || flag === '1')) return null;
       const args = tokens.slice(i, i + arity).map(Number);
       if (args.length < arity || args.some(Number.isNaN)) break;
       i += arity;
@@ -1028,6 +1087,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       } else if (kind === 'Q' || kind === 'T') {
         lastControl = kind === 'Q' ? point(0) : reflected('QT');
         points.push(lastControl);
+      } else if (kind === 'A') {
+        points.push(...arcPointsOf(at, args, point(5)));
       }
       if (kind === 'Z') at = start;
       else if (kind === 'H') at = [ox + args[0]!, at[1]];
@@ -1085,6 +1146,17 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     ];
   };
 
+  const dividesByW = (el: Element): boolean => {
+    if (typeof DOMMatrix !== 'function') return false;
+    for (let at: Element | null = el; at !== null; at = isTopLayer(at) ? null : flatParentOf(at)) {
+      const transform = styleOf(at)?.transform ?? 'none';
+      if (!transform.startsWith('matrix3d')) continue;
+      const m = new DOMMatrix(transform);
+      if (m.m34 !== 0 || m.m44 !== 1) return true;
+    }
+    return false;
+  };
+
   const strokeRectOf = (el: Element, style: CSSStyleDeclaration | undefined): Box | undefined => {
     if (rawGetBBox === undefined || rawGetScreenCTM === undefined || rawGetCTM === undefined) return undefined;
     if (style === undefined || style.stroke === 'none') return undefined;
@@ -1125,10 +1197,14 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const grow = (width / 2) * factor;
     const screenCTM = rawGetScreenCTM.call(el);
     if (screenCTM === null) return undefined;
-    const screen = affineOf(screenCTM);
-    if (style.vectorEffect !== 'non-scaling-stroke') return mappedBox(screen, box, grow);
     let root = el.ownerSVGElement;
     while (root?.ownerSVGElement) root = root.ownerSVGElement;
+    if (typeof rawGetBoxQuads === 'function' && root !== null && (transformMatrixOf(root) === null || dividesByW(root))) {
+      const corners = rawGetBoxQuads.call(el).flatMap((quad): Point[] => [quad.p1, quad.p2, quad.p3, quad.p4].map((p): Point => [p.x, p.y]));
+      return corners.length === 0 ? undefined : boxAround(corners);
+    }
+    const screen = affineOf(screenCTM);
+    if (style.vectorEffect !== 'non-scaling-stroke') return mappedBox(screen, box, grow);
     const rootScreen = root === null ? null : rawGetScreenCTM.call(root);
     const rootViewBox = root === null ? null : rawGetCTM.call(root);
     const fromScreen = rootScreen === null ? null : inverseOf(affineOf(rootScreen));
@@ -1296,7 +1372,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       contributions.push(
         contentNameOf(target, styleOf(target), {
           inReference: true,
-          hiddenAllowed: isReferenceHidden(target),
+          hiddenAllowed: target === el ? walk.hiddenAllowed : isReferenceHidden(target),
           visited: walk.visited,
           accessible: walk.accessible,
           fromContent: false,
@@ -1379,12 +1455,34 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   const isButtonInput = (el: Element): el is HTMLInputElement & { type: 'button' | 'submit' | 'reset' } =>
     el instanceof HTMLInputElement && (el.type === 'button' || el.type === 'submit' || el.type === 'reset');
 
+  const isUndrawnOptionPart = (el: Element): boolean => {
+    const parent = parentElOf(el);
+    return parent !== null && elClosest(parent, 'select option, datalist option') !== null && clientRectsOf(el).length === 0;
+  };
+
+  const plainTextOf = (el: Element): string => {
+    if (el instanceof SVGElement || NAME_OPAQUE_TAGS.has(tagOf(el))) return '';
+    let out = '';
+    for (let child = firstChildOf(el); child !== null; child = nextSiblingOf(child)) {
+      if (child.nodeType === 3) out += child.nodeValue ?? '';
+      else if (child instanceof Element && !isNameHidden(child, styleOf(child))) out += plainTextOf(child);
+    }
+    return out;
+  };
+
   const contentNameOf = (el: Element, style: CSSStyleDeclaration | undefined, walk: NameWalk): string => {
     if (walk.visited.has(el)) return '';
-    walk.visited.add(el);
     const contentsRoot = style?.display === 'contents' && (getAttr(el, 'aria-hidden') ?? '').toLowerCase() !== 'true';
-    if (!walk.hiddenAllowed && (isFoldedAway(el) || (contentsRoot ? shadowRootOf(el) === null && isHiddenForAria(el) : isNameHidden(el, style)))) return '';
+    if (!walk.hiddenAllowed && (isFoldedAway(el) || (contentsRoot ? shadowRootOf(el) === null && isHiddenForAria(el) : isNameHidden(el, style)))) {
+      walk.visited.add(el);
+      return '';
+    }
+    if (!walk.hiddenAllowed && !contentsRoot && isUndrawnOptionPart(el)) {
+      walk.visited.add(el);
+      return plainTextOf(el);
+    }
     const referenced = referencedNamesOf(el, walk);
+    walk.visited.add(el);
     if (referenced !== null) return referenced.join(' ');
     const embedded = walk.accessible ? embeddedControlNameOf(el, walk) : null;
     if (embedded !== null) return embedded;
@@ -2240,7 +2338,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   const hasPaint = (style: CSSStyleDeclaration): boolean => {
     if (style.backgroundImage !== 'none' && style.backgroundImage !== '') return true;
     const background = style.backgroundColor;
-    if (background !== '' && background !== 'transparent' && !/,\s*0\)$/.test(background)) {
+    if (background !== '' && background !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(background)) {
       return true;
     }
     if (parseFloat(style.outlineWidth) > 0 && style.outlineStyle !== 'none') return true;

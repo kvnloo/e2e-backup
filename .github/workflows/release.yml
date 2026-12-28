@@ -84,10 +84,11 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: node scripts/nightly/target.ts
 
-  # The desktop engine's native driver for both Mac architectures, which the
-  # publishing job puts in `@e2e-dev/desktop-darwin-*` (`native-windows`
-  # below builds the Windows one). Built on macOS, since
-  # the publishing job must stay on a GitHub-hosted Linux runner. Skipped on a
+  # The native drivers of the desktop and experimental mobile engines for both
+  # Mac architectures, which the publishing job puts in
+  # `@e2e-dev/desktop-darwin-*` and `@e2e-dev/mobile-experimental-darwin-*`
+  # (`native-linux` and `native-windows` below build the others). Built on macOS,
+  # since the publishing job must stay on a GitHub-hosted Linux runner. Skipped on a
   # push with pending changesets (which only updates the Version Packages PR);
   # required whenever a push or nightly can publish. A failed build stops the
   # run; running it again is the way past it.
@@ -96,7 +97,7 @@ jobs:
     # Skip when a scheduled nightly has nothing to ship, or a push only updates the version PR.
     if: ${{ needs.nightly-due.outputs.skip != 'true' && needs.nightly-due.outputs.publish == 'true' }}
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,37 +107,56 @@ jobs:
       - uses: ./.github/actions/node
         with:
           node-version: 26
-      - name: Build the driver
+      - name: Build the drivers
         run: |
           node scripts/native/build-native.ts desktop --target aarch64-apple-darwin
           node scripts/native/build-native.ts desktop --target x86_64-apple-darwin
+          node scripts/native/build-native.ts mobile-experimental --target aarch64-apple-darwin
+          node scripts/native/build-native.ts mobile-experimental --target x86_64-apple-darwin
       - name: Check each build's architecture
-        working-directory: packages/desktop
         run: |
-          test "$(lipo -archs desktop.darwin-arm64.node)" = arm64
-          test "$(lipo -archs desktop.darwin-x64.node)" = x86_64
-      # Neither build is uploaded unless both load: the arm64 one natively, the x64 one in an x86_64 Node under Rosetta.
-      - name: Load the arm64 addon
+          test "$(lipo -archs packages/desktop/desktop.darwin-arm64.node)" = arm64
+          test "$(lipo -archs packages/desktop/desktop.darwin-x64.node)" = x86_64
+          test "$(lipo -archs packages/mobile-experimental/mobile-experimental.darwin-arm64.node)" = arm64
+          test "$(lipo -archs packages/mobile-experimental/mobile-experimental.darwin-x64.node)" = x86_64
+      # No build is uploaded unless all load: the arm64 ones natively, the x64 ones in an x86_64 Node under Rosetta.
+      - name: Load the arm64 desktop addon
         working-directory: packages/desktop
         run: node -e "const status = require('./desktop.darwin-arm64.node').status(); if (typeof status.accessibility !== 'boolean') process.exit(1)"
       - uses: ./.github/actions/load-x64-addon
         with:
           addon: packages/desktop/desktop.darwin-x64.node
+          check: typeof addon.status().accessibility === 'boolean'
+      - name: Load the arm64 mobile addon
+        working-directory: packages/mobile-experimental
+        run: node -e "if (require('./mobile-experimental.darwin-arm64.node').cancel(null, 'none') !== false) process.exit(1)"
+      - uses: ./.github/actions/load-x64-addon
+        with:
+          addon: packages/mobile-experimental/mobile-experimental.darwin-x64.node
+          check: addon.cancel(null, 'none') === false
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-native
           path: packages/desktop/desktop.darwin-*.node
           if-no-files-found: error
           retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mobile-experimental-native
+          path: packages/mobile-experimental/mobile-experimental.darwin-*.node
+          if-no-files-found: error
+          retention-days: 1
 
-  # The driver for Windows x64, which the publishing job puts in
-  # `@e2e-dev/desktop-win32-x64`. Built and loaded on Windows, under the same
-  # rules as `native` above.
-  native-windows:
+  # The experimental mobile engine's driver for Linux x64, which the publishing
+  # job puts in `@e2e-dev/mobile-experimental-linux-x64-gnu`. Built and loaded
+  # on Linux, under the same rules as `native` above. The desktop engine has no
+  # Linux driver. The container has glibc 2.28, the oldest that Node runs on: an
+  # addon linked on the runner's own needs 2.39, and does not load on Debian 12.
+  native-linux:
     needs: nightly-due
     if: ${{ needs.nightly-due.outputs.skip != 'true' && needs.nightly-due.outputs.publish == 'true' }}
-    # GitHub-hosted: no Blacksmith label runs Windows.
-    runs-on: windows-latest
+    runs-on: ubuntu-24.04
+    container: quay.io/pypa/manylinux_2_28_x86_64@sha256:70ef1f19865cfe172f19bc340a8937d119f29a00822803ae3f1880a6e5ae4de7
     timeout-minutes: 20
     defaults:
       run:
@@ -150,8 +170,49 @@ jobs:
         with:
           node-version: 26
       - name: Build the driver
-        run: node scripts/native/build-native.ts desktop --target x86_64-pc-windows-msvc
+        run: node scripts/native/build-native.ts mobile-experimental --target x86_64-unknown-linux-gnu
+      - name: Check the addon needs no newer glibc than Node
+        working-directory: packages/mobile-experimental
+        run: |
+          set -o pipefail
+          newest="$(grep -aoE 'GLIBC_2\.[0-9]+' mobile-experimental.linux-x64-gnu.node | sort -uV | tail -n 1)"
+          [ -n "$newest" ] || { echo "::error::the addon names no glibc version"; exit 1; }
+          printf '%s\n' "$newest" GLIBC_2.28 | sort -VC || { echo "::error::the addon needs $newest"; exit 1; }
       - name: Load the addon
+        working-directory: packages/mobile-experimental
+        run: node -e "if (require('./mobile-experimental.linux-x64-gnu.node').cancel(null, 'none') !== false) process.exit(1)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mobile-experimental-native-linux
+          path: packages/mobile-experimental/mobile-experimental.linux-x64-gnu.node
+          if-no-files-found: error
+          retention-days: 1
+
+  # Both engines' drivers for Windows x64, which the publishing job puts in
+  # `@e2e-dev/desktop-win32-x64` and `@e2e-dev/mobile-experimental-win32-x64`.
+  # Built and loaded on Windows, under the same rules as `native` above.
+  native-windows:
+    needs: nightly-due
+    if: ${{ needs.nightly-due.outputs.skip != 'true' && needs.nightly-due.outputs.publish == 'true' }}
+    # GitHub-hosted: no Blacksmith label runs Windows.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.nightly-due.outputs.sha || github.sha }}
+      - uses: ./.github/actions/rust-toolchain
+      - uses: ./.github/actions/node
+        with:
+          node-version: 26
+      - name: Build the drivers
+        run: |
+          node scripts/native/build-native.ts desktop --target x86_64-pc-windows-msvc
+          node scripts/native/build-native.ts mobile-experimental --target x86_64-pc-windows-msvc
+      - name: Load the desktop addon
         working-directory: packages/desktop
         run: node -e "const status = require('./desktop.win32-x64.node').status(); if (typeof status.accessibility !== 'boolean') process.exit(1)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -160,10 +221,19 @@ jobs:
           path: packages/desktop/desktop.win32-x64.node
           if-no-files-found: error
           retention-days: 1
+      - name: Load the mobile addon
+        working-directory: packages/mobile-experimental
+        run: node -e "if (require('./mobile-experimental.win32-x64.node').cancel(null, 'none') !== false) process.exit(1)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mobile-experimental-native-windows
+          path: packages/mobile-experimental/mobile-experimental.win32-x64.node
+          if-no-files-found: error
+          retention-days: 1
 
   release:
-    needs: [nightly-due, native, native-windows]
-    # Fail closed: when `publish` is true, both native builds must succeed;
+    needs: [nightly-due, native, native-linux, native-windows]
+    # Fail closed: when `publish` is true, every native build must succeed;
     # when pending changesets mean only the version PR updates, skipped native
     # builds are expected.
     if: >-
@@ -171,6 +241,7 @@ jobs:
           && github.event_name == 'push'
           && needs.nightly-due.result == 'success'
           && (needs.native.result == 'success' || (needs.nightly-due.outputs.publish != 'true' && needs.native.result == 'skipped'))
+          && (needs.native-linux.result == 'success' || (needs.nightly-due.outputs.publish != 'true' && needs.native-linux.result == 'skipped'))
           && (needs.native-windows.result == 'success' || (needs.nightly-due.outputs.publish != 'true' && needs.native-windows.result == 'skipped')) }}
     # Must stay GitHub-hosted: npm Trusted Publishing rejects OIDC tokens
     # from self-hosted runners, third-party runner services included.
@@ -220,9 +291,9 @@ jobs:
           gh run watch "$id" --exit-status --interval 30 > /dev/null \
             || { echo "::error::spec on the push of $GITHUB_SHA did not pass, not publishing"; exit 1; }
 
-      # The driver goes into the platform packages, stamped with their
-      # versions; on a run that only opens the release PR it is skipped.
-      # Both builds' artifacts, the Mac's and the Windows one, into one directory.
+      # The drivers go into the platform packages, stamped with their
+      # versions; on a run that only opens the release PR they are skipped.
+      # Each engine's artifacts, one per operating system, into one directory.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ needs.nightly-due.outputs.publish == 'true' }}
         with:
@@ -230,9 +301,17 @@ jobs:
           merge-multiple: true
           # Outside the checkout: changesets/action commits every untracked file into the version pull request.
           path: ${{ runner.temp }}/desktop-native
-      - name: Place the desktop driver
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ needs.nightly-due.outputs.publish == 'true' }}
-        run: node scripts/native/place-native.ts desktop "$RUNNER_TEMP/desktop-native"
+        with:
+          pattern: mobile-experimental-native*
+          merge-multiple: true
+          path: ${{ runner.temp }}/mobile-experimental-native
+      - name: Place the drivers
+        if: ${{ needs.nightly-due.outputs.publish == 'true' }}
+        run: |
+          node scripts/native/place-native.ts desktop "$RUNNER_TEMP/desktop-native"
+          node scripts/native/place-native.ts mobile-experimental "$RUNNER_TEMP/mobile-experimental-native"
 
       # Opens or updates a release PR while changesets are pending; publishes
       # once that PR is merged and no changesets remain.
@@ -328,7 +407,7 @@ jobs:
   # workflow file. Nothing is committed; the version bump and the pinned peer
   # ranges stay in the job's checkout.
   nightly:
-    needs: [nightly-due, native, native-windows]
+    needs: [nightly-due, native, native-linux, native-windows]
     if: ${{ github.event_name != 'push' && needs.nightly-due.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -360,15 +439,22 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # Both builds' artifacts, the Mac's and the Windows one, into one directory.
+      # Each engine's artifacts, one per operating system, into one directory.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: desktop-native*
           merge-multiple: true
           path: ${{ runner.temp }}/desktop-native
-      # After the version step, so the stamp names the snapshot version.
-      - name: Place the desktop driver
-        run: node scripts/native/place-native.ts desktop "$RUNNER_TEMP/desktop-native"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mobile-experimental-native*
+          merge-multiple: true
+          path: ${{ runner.temp }}/mobile-experimental-native
+      # After the version step, so the stamps name the snapshot versions.
+      - name: Place the drivers
+        run: |
+          node scripts/native/place-native.ts desktop "$RUNNER_TEMP/desktop-native"
+          node scripts/native/place-native.ts mobile-experimental "$RUNNER_TEMP/mobile-experimental-native"
 
       # The step name records the shipped SHA so `scripts/nightly/target.ts`
       # knows which commit went out even when nightly fell back from HEAD.

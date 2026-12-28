@@ -244,6 +244,8 @@ const PAGES: Readonly<Record<string, string>> = {
     document.body.append(document.adoptNode(parsed.getElementById('host')));
   </script></body></html>`,
   '/disables-on-hover': `<!doctype html><body><button onclick="globalThis.taps += 1" onpointerenter="this.disabled = true">Save</button><script>globalThis.taps = 0;</script></body>`,
+  '/disables-on-pointermove': `<!doctype html><body><button onclick="globalThis.taps += 1" onpointermove="event.stopPropagation(); this.disabled = true" onmousemove="event.stopPropagation()">Save</button><script>globalThis.taps = 0;</script></body>`,
+  '/disables-on-mousemove': `<!doctype html><body onmousemove="document.querySelector('button').disabled = true"><button onclick="globalThis.taps += 1">Save</button><script>globalThis.taps = 0;</script></body>`,
   '/flees-pointer': `<!doctype html><body><button onclick="globalThis.taps += 1" onpointerenter="this.style.marginLeft = this.style.marginLeft === '' ? '300px' : ''">Save</button><button onclick="globalThis.taps += 1">Other</button><script>globalThis.taps = 0;</script></body>`,
   '/counts-presses': `<!doctype html><body style="margin:0"><style>button { display: block; width: 200px; height: 60px }</style>
     <button>Photo 1</button><button>Photo 2</button><button>Photo 3</button><output id="out"></output>
@@ -1242,13 +1244,37 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
-  it.each(['/disables-on-hover', '/flees-pointer'])('presses nothing on a button that keeps refusing the pointer as it enters (%s)', async (route) => {
+  it.each(['/disables-on-hover', '/disables-on-pointermove', '/disables-on-mousemove', '/flees-pointer'])('presses nothing on a button that keeps refusing the pointer as it enters (%s)', async (route) => {
     const own = await tab(route);
     try {
       const [button] = await nodesOn(own, role('button', 'Save'));
       await expect(performOnNode(own, registry, button!.ref, { kind: 'tap' }, call(1_000))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
       expect(await own.evaluateMainWorld<number>(own.mainFrame, 'globalThis.taps')).toBe(0);
       expect(own.mouse.pressed()).toEqual([]);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it.each([
+    ['tap', ''],
+    ['doubleTap', ''],
+    ['tap', 'button:disabled { pointer-events: none }'],
+  ] as const)('presses once on a %s when a window capture pointerdown handler disables the button for the press (style %j)', async (kind, style) => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = '<style>${style}</style><button>Place order</button>';
+        globalThis.orders = 0;
+        window.addEventListener('pointerdown', (event) => {
+          const button = event.target.closest('button');
+          if (!button || button.disabled) return;
+          globalThis.orders += 1;
+          button.disabled = true;
+          setTimeout(() => { button.disabled = false; }, 1_000);
+        }, true)`);
+      const [button] = await nodesOn(own, role('button', 'Place order'));
+      await performOnNode(own, registry, button!.ref, { kind }, call(3_000));
+      expect(await own.evaluateMainWorld<number>(own.mainFrame, 'globalThis.orders')).toBe(1);
     } finally {
       await own.close();
     }
@@ -1812,6 +1838,31 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('taps an item in an overflow-hidden group hidden in a scrolling menu on a smooth-scrolling page without scrolling the page', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = '<style>html{scroll-behavior:smooth} body{margin:0;height:2000px} #menu{position:absolute;top:380px;left:20px;width:260px;height:160px;overflow:auto} .group{overflow:hidden;margin:8px} .group button{display:block;height:40px}</style><output>none</output><div id="menu"><div class="group"><button>Alice</button><button>Bob</button><button>Carol</button></div><div class="group"><button>Dave</button><button>Erin</button><button id="frank">Frank</button></div></div>'; const menu = document.querySelector('#menu'); addEventListener('scroll', () => { menu.hidden = true; }); menu.onclick = (event) => { document.querySelector('output').textContent = event.target.textContent; }`);
+      await performOnNode(own, registry, (await onlyNode(own, '#frank')).ref, { kind: 'tap' }, call(2_000));
+      expect(await own.evaluateMainWorld<[string, number, number]>(own.mainFrame, `[document.querySelector('output').textContent, scrollY, document.querySelector('#menu').scrollTop]`)).toEqual(['Frank', 0, 104]);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it.each([
+    ['a fixed row menu', `<div id="pop" style="position:fixed;top:300px;left:20px"><button>Archive</button></div>`, ''],
+    ['a modal dialog', `<dialog id="pop"><button>Archive</button></dialog>`, `document.querySelector('#pop').showModal();`],
+  ])('taps %s inside a scrolling list on a smooth-scrolling page without scrolling the list', async (_name, pop, open) => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = '<style>html{scroll-behavior:smooth} body{margin:0;height:2000px} #list{height:120px;overflow:auto}</style><output>none</output><div id="list"><div style="height:600px">Row ${pop}</div></div>'; ${open} const pop = document.querySelector('#pop'); document.querySelector('#list').onscroll = () => { pop.hidden = true; }; pop.onclick = (event) => { document.querySelector('output').textContent = event.target.textContent; }`);
+      await performOnNode(own, registry, (await onlyNode(own, '#pop button')).ref, { kind: 'tap' }, call(2_000));
+      expect(await own.evaluateMainWorld<[string, number, number]>(own.mainFrame, `[document.querySelector('output').textContent, scrollY, document.querySelector('#list').scrollTop]`)).toEqual(['Archive', 0, 0]);
+    } finally {
+      await own.close();
+    }
+  });
+
   it('presses the exact centre of a box at fractional coordinates, in the page and in a frame', async () => {
     const own = await tab('/seek-bar');
     try {
@@ -1888,6 +1939,17 @@ describe('CdpPage regressions on real Chromium', () => {
       await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = '<style>body{margin:0}</style><section style="height:240px;overflow:auto;scroll-behavior:smooth;scroll-padding-bottom:120px"><div style="height:160px">Orders</div><button id="details" style="display:block;height:48px" onclick="this.dataset.top = String(this.getBoundingClientRect().top)">Details</button><div style="height:500px">History</div></section>'`);
       await performOnNode(own, registry, (await onlyNode(own, '#details')).ref, { kind: 'tap' }, call(2_000));
       expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('#details').dataset.top`)).toBe('36');
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('centers a fixed button in the smooth-scrolling transformed pane that clips it before a tap', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = '<style>body{margin:0}</style><section style="height:240px;overflow:auto;transform:translateZ(0);scroll-behavior:smooth"><button id="details" style="position:fixed;top:510px;height:48px" onclick="this.dataset.top = String(this.getBoundingClientRect().top)">Details</button><div style="height:1200px">Orders</div></section>'`);
+      await performOnNode(own, registry, (await onlyNode(own, '#details')).ref, { kind: 'tap' }, call(2_000));
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('#details').dataset.top`)).toBe('96');
     } finally {
       await own.close();
     }
@@ -2458,6 +2520,18 @@ describe('CdpPage regressions on real Chromium', () => {
       const [first] = await nodesOn(own, selectorNode('.msg'));
       await performOnNode(own, registry, first!.ref, { kind: 'tap' }, call(2_000));
       expect(await own.evaluateMainWorld<string>(own.mainFrame, `out.textContent`)).toBe('opened message 41');
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('taps a button below the fold in a rotateY card that skips its content with content-visibility:auto', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = '<div id="pane" style="overflow:auto;width:420px;height:360px;perspective:900px"></div><p id="out"></p>';
+        for (let i = 1; i < 7; i++) pane.innerHTML += '<article style="height:220px;margin:16px;padding:12px;transform:rotateY(50deg);content-visibility:auto"><h3>Deal ' + i + '</h3><button onclick="out.textContent = this.textContent">Order ' + i + '</button></article>'`);
+      await performOnNode(own, registry, (await nodesOn(own, role('button', 'Order 3')))[0]!.ref, { kind: 'tap' }, call(3_000));
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, `out.textContent`)).toBe('Order 3');
     } finally {
       await own.close();
     }
@@ -4305,6 +4379,28 @@ describe('CdpPage regressions on real Chromium', () => {
       await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#other').focus()`);
       await expect(performOnNode(own, registry, draft, { kind: 'clear' }, call())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
       expect(await own.evaluateMainWorld(own.mainFrame, `[document.querySelector('#draft').textContent, document.activeElement.id]`)).toEqual(['New', 'other']);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('fills an editing host whose focus handler moves focus to an editable block inside it, but not to a non-editable control or a nested field inside it', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = '<input id="other"><div id="editor" contenteditable onfocus="line.focus()"><p id="line" tabindex="0">Draft</p></div><div id="widget" contenteditable onfocus="pick.focus()"><button id="pick" contenteditable="false">Pick</button>Draft</div><div id="embed" contenteditable onfocus="field.focus()">Draft<input id="field"></div>'`,
+      );
+      await performOnNode(own, registry, (await onlyNode(own, '#editor')).ref, { kind: 'fill', value: 'New', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `[document.querySelector('#editor').textContent, document.querySelector('#other').value]`)).toEqual(['New', '']);
+      await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#other').focus()`);
+      await expect(performOnNode(own, registry, (await onlyNode(own, '#widget')).ref, { kind: 'fill', value: 'New', sensitive: false }, call())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#widget').textContent`)).toBe('PickDraft');
+      for (const value of ['New', '']) {
+        await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#other').focus()`);
+        await expect(performOnNode(own, registry, (await onlyNode(own, '#embed')).ref, { kind: 'fill', value, sensitive: false }, call())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      }
+      expect(await own.evaluateMainWorld(own.mainFrame, `[document.querySelector('#embed').textContent, document.querySelector('#field').value]`)).toEqual(['Draft', '']);
     } finally {
       await own.close();
     }

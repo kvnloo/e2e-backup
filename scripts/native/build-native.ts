@@ -9,11 +9,12 @@ const DEPLOYMENT_TARGET = '13.0';
 
 const { values, positionals } = parseArgs({ args: scriptArgs(), allowPositionals: true, options: { target: { type: 'string' }, out: { type: 'string' }, types: { type: 'boolean', default: false } } });
 const addon = findAddon(positionals[0]);
-const host = `${process.platform}-${process.arch}`;
-const target = values.target ?? Object.keys(addon.targets).find((triple) => addon.targets[triple] === host);
-if (target === undefined) throw new Error(`no ${addon.name} addon build for ${host}; name a target, one of ${Object.keys(addon.targets).join(', ')}`);
-const platform = Object.hasOwn(addon.targets, target) ? addon.targets[target] : undefined;
-if (platform === undefined) throw new Error(`no ${addon.name} addon build for ${target}; one of ${Object.keys(addon.targets).join(', ')}`);
+const host = `${process.platform}-${process.arch}${process.platform === 'linux' ? '-gnu' : ''}`;
+const { targets } = addon;
+const target = values.target ?? Object.keys(targets).find((triple) => targets[triple] === host);
+if (target === undefined) throw new Error(`no ${addon.name} addon build for ${host}; name a target, one of ${Object.keys(targets).join(', ')}`);
+const platform = Object.hasOwn(targets, target) ? targets[target] : undefined;
+if (platform === undefined) throw new Error(`no ${addon.name} addon build for ${target}; one of ${Object.keys(targets).join(', ')}`);
 if (target.endsWith('-apple-darwin') && process.platform !== 'darwin') throw new Error(`${target} builds on macOS only`);
 
 const crate = addon.crateDir;
