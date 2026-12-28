@@ -2766,7 +2766,7 @@ test('reads a service', async ({ services }) => {
       await host.close('done', first);
       const summary = await host.close('done', second);
 
-      expect(summary).not.toContain('SERVICE_STOP_FAILED');
+      expect(summary.text).not.toContain('SERVICE_STOP_FAILED');
       expect(reads).toEqual(['start ada', 'stop ada']);
     });
 
