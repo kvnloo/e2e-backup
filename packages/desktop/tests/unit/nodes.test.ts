@@ -1416,8 +1416,8 @@ describe('projectSnapshot', () => {
                   role: 'layoutitem',
                   children: [
                     { role: 'columnheader', name: 'Name', bounds: { x: 0, y: 0, width: 100, height: 20 } },
-                    { role: 'columnheader', name: 'Status', bounds: { x: 100, y: 0, width: 120, height: 20 } },
-                    { role: 'columnheader', name: 'Owner', bounds: { x: 220, y: 0, width: 80, height: 20 } },
+                    { role: 'columnheader', name: 'Status', bounds: { x: 100, y: 0, width: 100, height: 20 } },
+                    { role: 'columnheader', name: 'Owner', bounds: { x: 200, y: 0, width: 120, height: 20 } },
                   ],
                 },
                 {
@@ -1425,16 +1425,32 @@ describe('projectSnapshot', () => {
                   children: [
                     {
                       role: 'row',
-                      bounds: { x: 0, y: 20, width: 300, height: 20 },
-                      children: [{ role: 'cell', name: 'Active Jobs', bounds: { x: 0, y: 20, width: 300, height: 20 } }],
+                      bounds: { x: 0, y: 20, width: 320, height: 20 },
+                      children: [{ role: 'cell', name: 'Active Jobs', bounds: { x: 0, y: 20, width: 320, height: 20 } }],
                     },
                     {
                       role: 'row',
-                      bounds: { x: 0, y: 40, width: 300, height: 20 },
+                      bounds: { x: 0, y: 40, width: 320, height: 20 },
                       children: [
-                        { role: 'cell', name: 'build', bounds: { x: 0, y: 40, width: 100, height: 20 } },
-                        { role: 'cell', name: 'running', bounds: { x: 100, y: 40, width: 120, height: 20 } },
-                        { role: 'cell', name: 'ci', bounds: { x: 220, y: 40, width: 80, height: 20 } },
+                        { role: 'cell', name: 'Summary', bounds: { x: 0, y: 40, width: 200, height: 20 } },
+                        { role: 'cell', name: 'ci', bounds: { x: 200, y: 40, width: 120, height: 20 } },
+                      ],
+                    },
+                    {
+                      role: 'row',
+                      bounds: { x: 0, y: 60, width: 320, height: 20 },
+                      children: [
+                        { role: 'cell', name: 'build', bounds: { x: 0, y: 60, width: 100, height: 20 } },
+                        { role: 'cell', name: 'Details', bounds: { x: 100, y: 60, width: 220, height: 20 } },
+                      ],
+                    },
+                    {
+                      role: 'row',
+                      bounds: { x: 0, y: 80, width: 320, height: 20 },
+                      children: [
+                        { role: 'cell', name: 'lint', bounds: { x: 0, y: 80, width: 100, height: 20 } },
+                        { role: 'cell', name: 'running', bounds: { x: 100, y: 80, width: 100, height: 20 } },
+                        { role: 'cell', name: 'bot', bounds: { x: 200, y: 80, width: 120, height: 20 } },
                       ],
                     },
                   ],
@@ -1450,9 +1466,13 @@ describe('projectSnapshot', () => {
     const cells = all(root).filter((node) => node.role === 'cell');
     expect(cells.map((node) => [node.name, node.attributes?.['column']])).toEqual([
       ['Active Jobs', undefined],
-      ['build', 'Name'],
-      ['running', 'Status'],
+      ['Summary', undefined],
       ['ci', 'Owner'],
+      ['build', 'Name'],
+      ['Details', undefined],
+      ['lint', 'Name'],
+      ['running', 'Status'],
+      ['bot', 'Owner'],
     ]);
   });
 

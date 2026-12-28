@@ -1433,17 +1433,29 @@ function mapRowCells(children: readonly RawNode[], columns: readonly ColumnHeade
       const left = candidate.bounds.x;
       const right = left + candidate.bounds.width;
       let bestOverlap = 0;
+      let secondOverlap = 0;
+      let coveredColumns = 0;
       let bestColumnIndex: number | undefined;
       for (let colIndex = 0; colIndex < columns.length; colIndex += 1) {
         const column = columns[colIndex]!;
         if (!hasHorizontalSpan(column.bounds)) continue;
         const overlap = Math.min(right, column.bounds.x + column.bounds.width) - Math.max(left, column.bounds.x);
+        if (overlap <= 0) continue;
+        if (overlap >= column.bounds.width * 0.5) coveredColumns += 1;
         if (overlap > bestOverlap) {
+          secondOverlap = bestOverlap;
           bestOverlap = overlap;
           bestColumnIndex = colIndex;
+        } else if (overlap > secondOverlap) {
+          secondOverlap = overlap;
         }
       }
-      if (bestColumnIndex !== undefined && bestOverlap >= candidate.bounds.width * 0.5) {
+      if (
+        bestColumnIndex !== undefined &&
+        coveredColumns <= 1 &&
+        bestOverlap > candidate.bounds.width * 0.5 &&
+        bestOverlap > secondOverlap
+      ) {
         matchedColumnIndex.set(index, bestColumnIndex);
         const name = columns[bestColumnIndex]?.name;
         if (name !== undefined) matched.set(candidate, name);
