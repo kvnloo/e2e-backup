@@ -103,7 +103,7 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    * What an observation captures. `full` (default) includes static text, so
    * judgments can read values; `interactive` keeps only actionable nodes and
    * is cheaper on screens with long lists. HarmonyOS requires `full` because
-   * interactive captures omit screen bounds and text inputs used for masking.
+   * interactive captures can omit inputs needed to identify private labels.
    */
   readonly snapshot?: 'full' | (Platform extends 'harmonyos' ? never : 'interactive') | undefined;
   /**

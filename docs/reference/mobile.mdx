@@ -278,9 +278,9 @@ can read values. `'interactive'` keeps only actionable nodes and is cheaper
 on screens with long lists.
 
 HarmonyOS requires `'full'`, the default. Setting `'interactive'` throws
-`INVALID_CONFIG` when the config loads: the driver omits screen bounds and
-text inputs from interactive captures, so those captures cannot place screenshot
-masks correctly. TypeScript rejects `'interactive'` for `MobileOptions<'harmonyos'>`
+`INVALID_CONFIG` when the config loads. Interactive snapshots can omit inputs
+that the engine needs to identify labels copied from private values.
+TypeScript rejects `'interactive'` for `MobileOptions<'harmonyos'>`
 and for `mobile({ platform: 'harmonyos', app: { bundleId: 'com.example.app' }, snapshot: 'interactive' })`.
 
 The local HarmonyOS target supports taps, `app.open()`, `app.close()`,
@@ -291,12 +291,11 @@ single characters. Backspace, keyboard dismissal and visibility checks,
 deep links, HAP installation, launch arguments,
 permission presets, video recording, emulators, and hosted devices return
 `UNSUPPORTED_CAPABILITY` or fail config validation. The driver cannot
-reliably distinguish plain inputs from password inputs. The engine masks both
-in screenshots and omits their contents and internal labels from model
-observations. The agent can fill a password secret only when the driver
-explicitly identifies a password field. An
-incomplete ArkUI snapshot or a screenshot whose dimensions don't exactly match
-the display is withheld.
+reliably distinguish plain inputs from password inputs. The engine omits values and internal
+labels for both kinds of input from the model's UI tree. Screenshots and
+model images show whatever the app displays, including visible input values.
+The agent can fill a password secret only when the driver explicitly
+identifies a password field.
 
 #### `coordinates`
 

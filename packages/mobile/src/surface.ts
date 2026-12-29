@@ -50,6 +50,7 @@ import {
   mayTakeText,
   menuTriggerOf,
   projectSnapshot,
+  viewportOf,
   ROOT_ID,
   screenRoot,
   screenTitle,
@@ -63,7 +64,6 @@ import {
 import { deletesFromNode, describeField, keyboardDragStart, keyboardShownIn, sendSoftKey, softKey, typesIntoNode, type KeyboardUnknown, type SoftKey } from './keyboard.ts';
 import type { AgentDeviceClient, ClientFactory, DevicePermission, LaunchPermissions, MobileOptions, MobilePlatform, PermissionState } from './options.ts';
 import { assertPermission, assertPermissions } from './permissions.ts';
-import { harmonyDisplaySize, harmonyScreenshot } from './harmony-screenshot.ts';
 import { above, clipTo, dragToEdge, EDGE_DIRECTION, regionSignature } from './scroll-to.ts';
 import { deviceKey, deviceLabel, deviceSelection, pinnedApp, type DeviceSelection, type MobileResource, type SlotBinding } from './bindings.ts';
 import { assertAppId, linkLabel } from './links.ts';
@@ -550,7 +550,7 @@ export function surfaceSettings(options: MobileOptions): SurfaceSettings {
   rejectUnknownKeys('mobile()', options, MOBILE_OPTION_KEYS);
   checkCoordinates(options);
   if (options.platform === 'harmonyos' && options.snapshot === 'interactive') {
-    throw new ConfigurationError('INVALID_CONFIG', 'mobile: HarmonyOS requires `snapshot: \'full\'` (the default); interactive snapshots omit the screen bounds and text inputs needed to mask screenshots');
+    throw new ConfigurationError('INVALID_CONFIG', 'mobile: HarmonyOS requires `snapshot: \'full\'` (the default); interactive snapshots can omit the inputs needed to identify private labels');
   }
   return {
     settleOptions: settleOptions(options.settle),
@@ -1685,7 +1685,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         this.idCounter += 1;
         return `n${this.idCounter}`;
       },
-      viewport: raw.viewport ?? (withheld ? harmonyDisplaySize(raw.nodes?.[0]) : undefined),
+      viewport: raw.viewport ?? (withheld ? viewportOf(raw.nodes ?? []) : undefined),
       refsGeneration: raw.refsGeneration,
       keyboard: keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport),
     });
@@ -2790,16 +2790,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.requireApp();
     if (options.fullPage === true) throw unsupported('a device screenshot captures the screen; there is no page beyond it to capture');
     if (options.clip !== undefined) throw unsupported('a device screenshot captures the whole screen; it takes no clip');
-    const data = await this.screenshotBytes(operation, {}, budget);
+    const data = await this.screenshotBytes(operation.signal, {}, budget);
     if (operation.signal.aborted) throw new EngineError('CANCELLED', 'screenshot cancelled', { retryable: false });
     return new Blob([data], { type: 'image/png' });
   }
 
-  private async screenshotBytes(operation: EngineCall, capture: ScreenshotCapture, budget: InputBudget, projected?: ProjectedScreen): Promise<Uint8Array<ArrayBuffer>> {
-    const take = () => this.captureScreenshot(operation.signal, async (shot, file) => new Uint8Array(readFileSync(shot.path ?? file)), capture, budget);
-    if (this.options.platform !== 'harmonyos') return take();
-    const screen = projected ?? this.project(await this.snapshotOrEmpty(operation, false, budget));
-    return harmonyScreenshot(screen, take);
+  private screenshotBytes(signal: AbortSignal, capture: ScreenshotCapture, budget: InputBudget): Promise<Uint8Array<ArrayBuffer>> {
+    return this.captureScreenshot(signal, async (shot, file) => new Uint8Array(readFileSync(shot.path ?? file)), capture, budget);
   }
 
   private captureScreenshot<T>(
@@ -2826,7 +2823,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private async capturePixels(operation: EngineCall, projected: ProjectedScreen, capture: ScreenshotCapture, budget: InputBudget): Promise<ObservationPixels | undefined> {
     let data: Uint8Array;
     try {
-      data = await this.screenshotBytes(operation, capture, budget, projected);
+      data = await this.screenshotBytes(operation.signal, capture, budget);
     } catch (cause) {
       if ((cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT') || isDensityUnknown(cause)) throw cause;
       return undefined;

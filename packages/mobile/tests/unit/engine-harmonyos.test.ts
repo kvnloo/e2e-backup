@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { formatPinnedRef } from 'agent-device';
 import { launch } from '@e2e-dev/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -6,7 +6,7 @@ import { validateApp } from '../../src/app.ts';
 import { DevicePool } from '../../src/pool.ts';
 import { createFakeClient } from '../helpers/fake-client.ts';
 import { mobile, mobileRuntime } from '../../src/engine.ts';
-import { decodePng, encodePng } from '../helpers/png.ts';
+import { encodePng } from '../helpers/png.ts';
 import { harness, HOST_TAG, operation, stepFactory, UNREAD_SCREEN } from '../helpers/harness.ts';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -142,23 +142,37 @@ describe('local HarmonyOS target', () => {
     expect(h.fake.methods()).not.toContain('devices.boot');
   });
 
-  it('saves HDC JPEG captures as PNG artifacts through the engine', async () => {
+  it('passes native PNGs through to artifacts and model pixels even with a zero-height input', async () => {
     const h = harness({ platform: 'harmonyos', device: phone.id });
     h.fake.respond('devices.list', () => [phone]);
-    h.fake.respond('capture.snapshot', () => ({ nodes: [{ type: 'Application', rect: { x: 0, y: 0, width: 2, height: 2 } }] }));
-    const jpeg = readFileSync(new URL('../fixtures/square.jpg', import.meta.url));
+    const root = { index: 0, depth: 0, type: 'Application', rect: { x: 0, y: 0, width: 2, height: 2 } };
+    const field = { index: 1, parentIndex: 0, depth: 1, type: 'TextInput', value: 'private text' };
+    const png = encodePng({ width: 2, height: 2, channels: 4, pixels: new Uint8Array(16).fill(255) });
     h.fake.respond('capture.screenshot', (args) => {
-      const file = (args as { path: string }).path;
-      writeFileSync(file, jpeg);
-      return { path: file };
+      const { path } = args as { path: string };
+      writeFileSync(path, png);
+      return { path };
     });
+    h.fake.respond('capture.snapshot', () => ({ nodes: [
+      root,
+      { ...field, rect: { x: 0, y: 0, width: 1, height: 1 } },
+      { ...field, index: 2, rect: { x: 0, y: 1, width: 1, height: 0 } },
+    ] }));
     await h.start();
     await h.open();
     await h.handle.openApp!(undefined, operation());
-    const shot = await h.handle.artifacts!.screenshot({}, operation());
-    const bytes = new Uint8Array(await shot.arrayBuffer());
-    expect([...bytes.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
-    expect(decodePng(bytes)).toMatchObject({ width: 2, height: 2 });
+    const observation = await h.handle.observe!({ pixels: true }, operation());
+    expect(JSON.stringify(observation.root)).not.toContain(field.value);
+    expect(Buffer.from(observation.pixels!.data)).toEqual(Buffer.from(png));
+    const artifact = await h.handle.artifacts!.screenshot({}, operation());
+    expect(Buffer.from(await artifact.arrayBuffer())).toEqual(Buffer.from(png));
+    h.fake.respond('capture.snapshot', () => ({
+      nodes: [root, { index: 1, parentIndex: 0, depth: 1, type: 'Button', label: 'borrowed private text' }],
+      truncated: true,
+    }));
+    const truncated = await h.handle.observe!({ pixels: true }, operation());
+    expect(JSON.stringify(truncated.root)).not.toContain('borrowed private text');
+    expect(Buffer.from(truncated.pixels!.data)).toEqual(Buffer.from(png));
   });
 
   it.each([
@@ -168,7 +182,7 @@ describe('local HarmonyOS target', () => {
     { snapshot: 'full', type: 'RichEditor', password: false },
     { snapshot: 'full', type: 'CustomControl', password: true },
     { snapshot: 'full', type: 'CustomCombo', password: false },
-  ] as const)('masks an ArkUI $type with snapshot $snapshot', async ({ snapshot, type, password }) => {
+  ] as const)('omits the value of an ArkUI $type from the tree with snapshot $snapshot', async ({ snapshot, type, password }) => {
     const h = harness({ platform: 'harmonyos', device: phone.id, snapshot });
     h.fake.respond('devices.list', () => [phone]);
     let generation = 0;
@@ -217,31 +231,6 @@ describe('local HarmonyOS target', () => {
     const target = nodes.find((node) => node.name === 'Continue')!;
     await h.handle.perform!(target.ref, { kind: 'tap' }, operation());
     expect(h.fake.methods()).toContain('interactions.press');
-    const artifact = await h.handle.artifacts!.screenshot({}, operation());
-    for (const bytes of [observation.pixels!.data, new Uint8Array(await artifact.arrayBuffer())]) {
-      expect([...decodePng(bytes).pixels.subarray(0, 8)]).toEqual([0, 0, 0, 255, 255, 255, 255, 255]);
-    }
-    for (const size of [{ width: 1, height: 2 }, { width: 2, height: 1 }]) {
-      h.fake.respond('capture.snapshot', () => ({ nodes: [
-        { ...root, rect: { ...root.rect, ...size } },
-        { ...field, rect: { x: 0, y: 0, width: 1, height: 1 } },
-      ] }));
-      expect((await h.handle.observe!({ pixels: true }, operation())).pixels).toBeUndefined();
-      await expect(h.handle.artifacts!.screenshot({}, operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
-    }
-    for (const unsafe of [
-      { nodes: [root, field] },
-      { nodes: [root, { ...field, rect: { x: 0, y: 0, width: 0, height: 1 } }] },
-      { nodes: [root, { ...field, rect: { x: 0, y: 0, width: 1, height: 0 } }] },
-      { nodes: [root, { ...button, label: 'borrowed private text', value: 'borrowed private text' }], truncated: true },
-      { nodes: [] },
-    ]) {
-      h.fake.respond('capture.snapshot', () => unsafe);
-      const withheld = await h.handle.observe!({ pixels: true }, operation());
-      expect(withheld.pixels).toBeUndefined();
-      expect(JSON.stringify(withheld.root)).not.toContain('borrowed private text');
-      await expect(h.handle.artifacts!.screenshot({}, operation())).rejects.toMatchObject({ code: 'POLICY_DENIED' });
-    }
   });
 
   it('withholds a label borrowed from an input whose originalText is missing from the snapshot', async () => {

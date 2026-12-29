@@ -2,7 +2,7 @@
 "@e2e-dev/mobile": patch
 ---
 
-Add `mobile({ platform: 'harmonyos', app: { bundleId: 'com.example.app' } })` to test an installed app on one local phone. Tap controls, enter text, scroll, go back, restart the app and take screenshots with input fields masked.
+Add `mobile({ platform: 'harmonyos', app: { bundleId: 'com.example.app' } })` to test an installed app on one local phone. Tap controls, enter text, scroll, go back, restart the app and take screenshots.
 
 ```ts
 {

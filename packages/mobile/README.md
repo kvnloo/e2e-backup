@@ -212,9 +212,8 @@ This API can change in any release, like `context.unstable_raw`
 
 `type_secret` and `screen.getByLabel(...).fill(secret)` fill declared secrets
 on a device: a credential's password into a secure field, a `secrets` entry
-into any editable input. The model never sees the value in text. HarmonyOS
-masks detected ArkUI input fields in screenshots. Other screen content,
-including screenshots on iOS and Android, can show sensitive data.
+into any editable input. The model never sees the value in text. Screenshots aren't
+masked, so they show whatever the app shows.
 
 ## Documentation
 
