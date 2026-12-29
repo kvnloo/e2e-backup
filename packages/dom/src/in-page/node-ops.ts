@@ -50,7 +50,7 @@ type FillOutcome =
   | { readonly kind: 'applySet'; readonly value: string }
   | { readonly kind: 'insert' }
   | { readonly kind: 'lostFocus' }
-  | { readonly kind: 'replaced' };
+  | { readonly kind: 'replaced'; readonly leftPasswordField: boolean };
 
 type CheckState =
   | { readonly kind: 'none' }
@@ -1839,12 +1839,20 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
           return { kind: 'applySet', value: checked.value };
         }
       }
+      const doc = ownerDocOf(initial);
+      const passwordField = (el: Element | null): boolean =>
+        el !== null && readSemanticsFunction(el, { testIdAttribute: '', secureFieldSelector: SECURE_FIELD_SELECTOR, mode: { kind: 'node' } }).inputPurpose === 'password';
+      const replaced = (): FillOutcome => {
+        let active = doc.activeElement;
+        for (let inner = active === null ? null : shadowOf(active)?.activeElement ?? null; inner !== null; inner = shadowOf(inner)?.activeElement ?? null) active = inner;
+        return { kind: 'replaced', leftPasswordField: passwordField(initial) && !passwordField(active) };
+      };
       const selected = ops.selectContents(value !== '');
+      if (selected === 'replaced') return replaced();
       if (selected !== 'held') return { kind: selected };
       await drainMicrotasks();
       modalState = undefined;
-      const doc = ownerDocOf(initial);
-      if (!initial.isConnected && doc.activeElement !== null && doc.activeElement !== doc.body) return { kind: 'replaced' };
+      if (!initial.isConnected && doc.activeElement !== null && doc.activeElement !== doc.body) return replaced();
       const target = live(false);
       const host = editingHost(target);
       if (!(value === '' ? focusInHost(host) : keepsInput(host))) return { kind: 'lostFocus' };

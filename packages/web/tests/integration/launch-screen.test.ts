@@ -92,6 +92,10 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
         response.end(`<!doctype html><input id="temp" placeholder="Add item" onfocus="const field = document.createElement('input'); field.id = 'sku'; this.replaceWith(field); field.focus();">`);
         return;
       }
+      if (request.url === '/password-swap') {
+        response.end(`<!doctype html><input id="password" type="password" onfocus="const field = document.createElement('input'); field.id = 'password'; this.replaceWith(field); field.focus();">`);
+        return;
+      }
       if (request.url === '/equation') {
         response.end(`<!doctype html><math tabindex="0" aria-label="Formula"><mi>x</mi></math><label hidden>Formula input <input value="x"></label><script>
           document.querySelector('math').onkeydown = (event) => { if (event.key === 'Enter') { document.querySelector('label').hidden = false; document.querySelector('input').focus(); } };
@@ -505,6 +509,13 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
     await context.screen.navigate('/placeholder-field');
     await context.screen.locator('#temp').fill('Coffee');
     expect(await context.screen.locator('#sku').inputValue()).toBe('Coffee');
+  });
+
+  it('does not type a secret into the plain field the app swaps in for a password field on focus', async () => {
+    await using context = await launch(web({ app: { url } }), { cwd: mkdtempSync(path.join(tmpdir(), 'e2e-web-launch-')), secrets: { PIN: 'swap-secret-4821' } });
+    await context.screen.navigate('/password-swap');
+    await expect(context.screen.locator('#password').fill(secrets.get('PIN'))).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    expect(await context.screen.evaluate(() => [...document.querySelectorAll('input')].map((input) => [input.type, input.value]))).toEqual([['text', '']]);
   });
 
   it('acts in the frame the page mounts again as focus moves into the old one, for fill() and press(), in and out of process', async () => {
