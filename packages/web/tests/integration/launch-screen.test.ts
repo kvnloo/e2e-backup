@@ -96,6 +96,14 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
         response.end(`<!doctype html><input id="password" type="password" onfocus="const field = document.createElement('input'); field.id = 'password'; this.replaceWith(field); field.focus();">`);
         return;
       }
+      if (request.url === '/password-swap?retype') {
+        response.end(`<!doctype html><input id="password" type="password" onfocus="this.type = 'text'; const field = document.createElement('input'); field.id = 'password'; this.replaceWith(field); field.focus();">`);
+        return;
+      }
+      if (request.url === '/password-retype') {
+        response.end(`<!doctype html><input id="password" type="password" onfocus="this.type = 'text';">`);
+        return;
+      }
       if (request.url === '/password-swap?microtask') {
         response.end(`<!doctype html><input id="search"><input id="password" type="password" onfocus="const field = document.createElement('input'); field.type = 'password'; this.replaceWith(field); field.focus(); queueMicrotask(() => search.focus());">`);
         return;
@@ -515,7 +523,7 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
     expect(await context.screen.locator('#sku').inputValue()).toBe('Coffee');
   });
 
-  it('does not type a secret into the plain field the app swaps in for a password field on focus', async () => {
+  it('does not type a secret into a plain field when the app swaps or retypes a password field on focus', async () => {
     await using context = await launch(web({ app: { url } }), { cwd: mkdtempSync(path.join(tmpdir(), 'e2e-web-launch-')), secrets: { PIN: 'swap-secret-4821' } });
     const fields = () => context.screen.evaluate(() => [...document.querySelectorAll('input')].map((input) => [input.type, input.value]));
     await context.screen.navigate('/password-swap');
@@ -524,6 +532,11 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
     await context.screen.navigate('/password-swap?microtask');
     await expect(context.screen.locator('#password').fill(secrets.get('PIN'))).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     expect(await fields()).toEqual([['text', ''], ['password', '']]);
+    for (const route of ['/password-swap?retype', '/password-retype']) {
+      await context.screen.navigate(route);
+      await expect(context.screen.locator('#password').fill(secrets.get('PIN')), route).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+      expect(await fields(), route).toEqual([['text', '']]);
+    }
   });
 
   it('acts in the frame the page mounts again as focus moves into the old one, for fill() and press(), in and out of process', async () => {

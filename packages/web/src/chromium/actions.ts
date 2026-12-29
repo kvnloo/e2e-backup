@@ -371,13 +371,13 @@ async function fill(label: Step, value: string, sensitive: boolean): Promise<voi
   const { budget, page } = step;
   const inSubframe = step.frameId !== page.mainFrame;
   const first = !budget.sent;
-  const outcome = await sendFocusOp(step, 'fillValue', value);
+  const outcome = await sendFocusOp(step, 'fillValue', value, sensitive);
   if (outcome.kind === 'set') {
     if (!outcome.result.ok) throw notActionable(outcome.result.reason);
     return;
   }
   if (outcome.kind === 'lostFocus') throw lostFocus();
-  if (outcome.kind === 'replaced') await selectFocusedText(budget, page, sensitive && outcome.fromPasswordField);
+  if (outcome.kind === 'replaced') await selectFocusedText(budget, page, outcome.passwordOnly);
   if (inSubframe) {
     const ancestor = await page.checkFrameAncestors(step.frameId);
     if (!ancestor.ok) throw notActionable(`the element cannot take the action: ${ancestor.reason}`);
