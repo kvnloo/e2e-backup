@@ -33,9 +33,19 @@ export function clockControl(call?: ClockCall, frameChannel?: string): void | Pr
 
   const NativeDate = Date;
   const nativeDateNow = NativeDate.now;
-  const nativePerfNow = performance.now.bind(performance);
+  const perfPrototype = Reflect.getPrototypeOf(performance);
+  const perfTarget = perfPrototype !== null && Reflect.getOwnPropertyDescriptor(perfPrototype, 'now') !== undefined ? perfPrototype as Performance : performance;
+  const pagePerformance = Reflect.getOwnPropertyDescriptor(globalThis, 'performance')?.get;
+  const currentPerformance = (): Performance => pagePerformance === undefined ? performance : Reflect.apply<typeof globalThis, [], Performance>(pagePerformance, globalThis, []);
+  const nativePerfNow = perfTarget.now;
+  const nativeTimeOrigin = Reflect.getOwnPropertyDescriptor(perfTarget, 'timeOrigin')?.get;
+  const originOf = (page: Performance): number => nativeTimeOrigin === undefined ? 0 : Reflect.apply<Performance, [], number>(nativeTimeOrigin, page, []);
+  const firstOrigin = originOf(performance);
   const { mark: nativeMark, measure: nativeMeasure } = performance;
-  const realNow = (): number => Math.ceil(nativePerfNow());
+  const realNow = (): number => {
+    const page = currentPerformance();
+    return Math.ceil(Reflect.apply(nativePerfNow, page, []) + originOf(page) - firstOrigin);
+  };
   const builtins = {
     setTimeout: window.setTimeout.bind(window),
     clearTimeout: window.clearTimeout.bind(window),
@@ -43,13 +53,24 @@ export function clockControl(call?: ClockCall, frameChannel?: string): void | Pr
     cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
   };
   const tasks: (() => void)[] = [];
-  const channel = new MessageChannel();
-  channel.port1.addEventListener('message', () => tasks.shift()?.());
-  channel.port1.start();
-  const ping = channel.port2.postMessage.bind(channel.port2);
+  let port: MessagePort | undefined;
+  let ping = (): void => {};
+  let channelDocument: unknown;
+  const openChannel = (): void => {
+    port?.close();
+    const channel = new MessageChannel();
+    port = channel.port1;
+    port.addEventListener('message', () => tasks.shift()?.());
+    port.start();
+    ping = channel.port2.postMessage.bind(channel.port2, null);
+    channelDocument = Reflect.get(globalThis, 'document');
+    for (let i = 0; i < tasks.length; i++) ping();
+  };
+  openChannel();
   const postTask = (task: () => void): void => {
+    if (Reflect.get(globalThis, 'document') !== channelDocument) openChannel();
     tasks.push(task);
-    ping(null);
+    ping();
   };
   const timers = new Map<number, Timer>();
   let nextId = 1_000_000_000;
@@ -225,7 +246,7 @@ export function clockControl(call?: ClockCall, frameChannel?: string): void | Pr
       return key === 'now' && value === nativeDateNow ? now : value;
     },
   });
-  Object.defineProperties(performance, {
+  Object.defineProperties(perfTarget, {
     now: { value: elapsed, writable: true, configurable: true },
     timeOrigin: { get: () => timeOrigin ?? 0, configurable: true },
     mark: {
@@ -258,7 +279,10 @@ export function clockControl(call?: ClockCall, frameChannel?: string): void | Pr
     });
   }
   for (const key of ['getEntries', 'getEntriesByName', 'getEntriesByType']) {
-    Object.defineProperty(performance, key, { value: () => [], writable: true, configurable: true });
+    Object.defineProperty(perfTarget, key, { value: () => [], writable: true, configurable: true });
+  }
+  if (perfTarget !== performance) {
+    for (const key of ['now', 'timeOrigin', 'mark', 'measure', 'getEntries', 'getEntriesByName', 'getEntriesByType']) Reflect.deleteProperty(performance, key);
   }
   if (typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function') {
     const proto = Intl.DateTimeFormat.prototype as Intl.DateTimeFormat;
