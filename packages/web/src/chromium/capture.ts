@@ -71,8 +71,9 @@ function childFrames(page: CdpPage): string[] {
     .map((frame) => frame.frameId);
 }
 
-async function frameFontsLoaded(page: CdpPage, frameId: string, probeMs: number): Promise<void> {
-  if (await inFrame<boolean>(page, frameId, "document.fonts.status === 'loading'", probeMs).catch(() => false)) await page.nonStallingEvaluate(frameId, FONTS_READY);
+async function frameFontsLoaded(page: CdpPage, frameId: string, probeMs: number, waitMs: number): Promise<void> {
+  if (!await inFrame<boolean>(page, frameId, "document.fonts.status === 'loading'", probeMs).catch(() => false)) return;
+  await page.nonStallingEvaluate(frameId, `Promise.race([document.fonts.ready, new Promise((resolve) => setTimeout(resolve, ${Math.ceil(waitMs)}))]).then(() => undefined)`);
 }
 
 async function settleFonts(page: CdpPage, budget: CallBudget, wholeTimeout: boolean): Promise<void> {
@@ -80,7 +81,7 @@ async function settleFonts(page: CdpPage, budget: CallBudget, wholeTimeout: bool
   const childMs = Math.max(1, Math.min(FONTS_TIMEOUT_MS, budget.deadline.remaining() / 2));
   const ready = Promise.all([
     page.nonStallingEvaluate(page.mainFrame, FONTS_READY).catch(() => undefined),
-    ...childFrames(page).map((frameId) => withTimeout(frameFontsLoaded(page, frameId, probeMs), childMs, busy).catch(() => undefined)),
+    ...childFrames(page).map((frameId) => withTimeout(frameFontsLoaded(page, frameId, probeMs, childMs), childMs, busy).catch(() => undefined)),
   ]);
   if (wholeTimeout) {
     await withTimeout(raceAbort(ready, budget.call.signal, 'screenshot fonts'), Math.max(1, budget.waits.remaining()), fontsTimedOut);
