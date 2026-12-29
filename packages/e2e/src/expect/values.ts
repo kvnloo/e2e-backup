@@ -608,9 +608,9 @@ async function settled(
   const outcome = await (signal === undefined ? settling : withAbort(settling, signal, cancelledError));
   // oxlint-disable-next-line typescript/only-throw-error -- the attempt runner must receive the original skip verdict
   if ('error' in outcome && isRuntimeSkip(outcome.error)) throw outcome.error;
-  if ('error' in outcome && isPendingFailure(outcome.error)) throw outcome.error;
   if (kind === 'resolves') {
     if ('value' in outcome) return { settledWith: outcome.value };
+    if (isPendingFailure(outcome.error)) throw outcome.error;
     fail(withMessage(message, `expected the promise to resolve, but it rejected with ${format(outcome.error)}`));
   }
   if ('error' in outcome) return { settledWith: outcome.error };
