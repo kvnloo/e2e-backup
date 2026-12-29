@@ -1053,7 +1053,7 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
-  it('times out a frame chain whose frame the deadline left unread, never calling the frame missing', async () => {
+  it('times out a frame chain whose frame the deadline left unread, never calling the frame missing, and captures past that busy frame', async () => {
     const own = await tab('/busy-frame');
     try {
       await expect.poll(() => own.frames().filter((frame) => frame.mainWorldId !== undefined).length).toBe(2);
@@ -1062,6 +1062,7 @@ describe('CdpPage regressions on real Chromium', () => {
       const settings: ReadSettings = { testIdAttribute: 'data-testid', site: origin, base64Transfer: true };
       await expect(locate(own, frameNode('#busy', selectorNode('p')), { registry, settings, deadline: Date.now() + 500, signal: new AbortController().signal }))
         .rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+      expect((await captureScreenshot(own, {}, call(1_500))).size).toBeGreaterThan(0);
     } finally {
       await own.close();
     }

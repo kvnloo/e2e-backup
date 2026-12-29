@@ -10,6 +10,10 @@ const FRAME_TIMEOUT_MS = 2_000;
 
 const FONTS_TIMEOUT_MS = 5_000;
 
+const FRAME_FONTS_LOADED = `document.fonts.status === 'loading'
+  ? new Promise((resolve) => document.fonts.addEventListener('loadingdone', () => resolve(undefined), { once: true }))
+  : undefined`;
+
 interface Viewport {
   readonly width: number;
   readonly height: number;
@@ -63,8 +67,22 @@ function fontsTimedOut(): EngineError {
   return new EngineError('OPERATION_TIMEOUT', "the screenshot timed out waiting for the page's web fonts to load", { retryable: false });
 }
 
+function childFrames(page: CdpPage): string[] {
+  return page.frames()
+    .filter((frame) => frame.frameId !== page.mainFrame && frame.mainWorldId !== undefined && !page.sessionCrashed(frame.session) && !page.setupFailed(frame.frameId))
+    .map((frame) => frame.frameId);
+}
+
+async function frameFontsLoaded(page: CdpPage, frameId: string, probeMs: number): Promise<void> {
+  if (await inFrame<boolean>(page, frameId, "document.fonts.status === 'loading'", probeMs).catch(() => false)) await page.nonStallingEvaluate(frameId, FRAME_FONTS_LOADED);
+}
+
 async function settleFonts(page: CdpPage, budget: CallBudget, wholeTimeout: boolean): Promise<void> {
-  const ready = page.nonStallingEvaluate('document.fonts.ready.then(() => undefined)').catch(() => undefined);
+  const probeMs = Math.min(FRAME_TIMEOUT_MS, budget.deadline.remaining() / 2);
+  const ready = Promise.all([
+    page.nonStallingEvaluate(page.mainFrame, 'document.fonts.ready.then(() => undefined)').catch(() => undefined),
+    ...childFrames(page).map((frameId) => frameFontsLoaded(page, frameId, probeMs).catch(() => undefined)),
+  ]);
   if (wholeTimeout) {
     await withTimeout(raceAbort(ready, budget.call.signal, 'screenshot fonts'), Math.max(1, budget.waits.remaining()), fontsTimedOut);
     return;
@@ -80,9 +98,7 @@ async function captureStill(page: CdpPage, region: Region, scale: 'css' | 'devic
   budget.check();
   if (page.generation !== generation) throw stale('the page loaded another document while the screenshot waited for its fonts');
   const { signal } = budget.call;
-  const children = page.frames()
-    .filter((frame) => frame.frameId !== page.mainFrame && frame.mainWorldId !== undefined && !page.sessionCrashed(frame.session) && !page.setupFailed(frame.frameId))
-    .map((frame) => frame.frameId);
+  const children = childFrames(page);
   const childMs = Math.min(FRAME_TIMEOUT_MS, budget.deadline.remaining() / 2);
   const main = inFrame<Viewport>(page, page.mainFrame, HOLD_STILL, budget.deadline.remaining());
   const held = Promise.all(children.map((frameId) => inFrame(page, frameId, HOLD_STILL, childMs).then(() => true, () => false)));

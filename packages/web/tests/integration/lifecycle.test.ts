@@ -1233,6 +1233,22 @@ describe('web engine lifecycle', () => {
       expect((await handle.observe({ pixels: true }, operation())).pixels).toBeDefined();
       expect(await fontsStatus()).toBe('loaded');
 
+      const frameFontsStatus = () => page.evaluate(() => document.querySelector('iframe')!.contentDocument!.fonts.status);
+      expect(await page.evaluate((source: string) => new Promise<FontFaceSetLoadStatus>((resolve) => {
+        const frame = document.createElement('iframe');
+        frame.srcdoc = '<p>framed</p>';
+        frame.addEventListener('load', () => {
+          const view = frame.contentWindow as typeof window;
+          const face = new view.FontFace('Late', `url(${source})`);
+          view.document.fonts.add(face);
+          face.load().catch(() => undefined);
+          resolve(view.document.fonts.status);
+        }, { once: true });
+        document.body.append(frame);
+      }), `${app.url}/late-font?frame`)).toBe('loading');
+      await handle.artifacts.screenshot({}, operation());
+      expect(await frameFontsStatus()).toBe('loaded');
+
       expect(await loadFont('/late-font?ms=6000')).toBe('loading');
       await handle.artifacts.screenshot({}, call({ signal: new AbortController().signal, timeoutMs: 15_000 }));
       expect(await fontsStatus()).toBe('loaded');
