@@ -42,6 +42,15 @@ describe('SecretLedger', () => {
     expect(ledger.redact(`/reset/${encodeURI(value)}/done`)).toBe('/reset/<secret:member>/done');
   });
 
+  it('redacts a file value without its trailing newline, as a single-line field holds it', () => {
+    const ledger = new SecretLedger([
+      ['apiKey', 'faketoken-Zq7Lm2Xv9Rb4Kd\n'],
+      ['short', 'abc\n\n\n\n'],
+    ]);
+    expect(ledger.redact('textbox value="faketoken-Zq7Lm2Xv9Rb4Kd"')).toBe('textbox value="<secret:apiKey>"');
+    expect(ledger.redact('abc')).toBe('abc');
+  });
+
   it('redacts a value no regular expression could hold', () => {
     const value = `${'-'.repeat(100_000)}end`;
     expect(new SecretLedger([['long', value]]).redact(`a ${value} b`)).toBe('a <secret:long> b');
