@@ -255,7 +255,7 @@ describe('running clock', () => {
     expect(vm.runInContext('Date.now()', context)).toBe(1_000);
   });
 
-  it('keeps time and timers past a page wrapper of performance.now, and on the document a popup loads into the window of its first blank document', async () => {
+  it('keeps time and timers past page wrappers of performance.now and mark, and on the document a popup loads into the window of its first blank document', async () => {
     let real = 1_100;
     class PagePerformance extends EventTarget {
       readonly #origin: number;
@@ -268,6 +268,9 @@ describe('running clock', () => {
       }
       now(): number {
         return real - this.#origin;
+      }
+      mark(name: string, options?: PerformanceMarkOptions): { name: string; startTime: number | undefined } {
+        return { name, startTime: options?.startTime };
       }
     }
     let page = new PagePerformance(1_000);
@@ -292,11 +295,16 @@ describe('running clock', () => {
     };
     context['window'] = context;
     vm.createContext(context);
-    vm.runInContext('const nativeNow = performance.now.bind(performance); performance.now = () => nativeNow();', context);
+    vm.runInContext(`
+      const nativeNow = performance.now.bind(performance);
+      performance.now = () => nativeNow();
+      performance.mark = function (...args) { return Object.getPrototypeOf(performance).mark.apply(this, args); };
+    `, context);
     vm.runInContext(`(${clockControl.toString()})({ method: 'install', ms: 5_000 });`, context);
     real = 1_150;
     const read = (): unknown => vm.runInContext('[Date.now(), performance.now()]', context);
     expect(read()).toEqual([5_050, 50]);
+    expect(vm.runInContext(`performance.mark('opened').startTime`, context)).toBe(50);
     context['document'] = {};
     page = new PagePerformance(1_040);
     channels[0]!.port1.close();

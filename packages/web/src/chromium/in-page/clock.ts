@@ -35,13 +35,16 @@ export function clockControl(call?: ClockCall, frameChannel?: string): void | Pr
   const nativeDateNow = NativeDate.now;
   const perfPrototype = Reflect.getPrototypeOf(performance);
   const perfTarget = perfPrototype !== null && Reflect.getOwnPropertyDescriptor(perfPrototype, 'now') !== undefined ? perfPrototype as Performance : performance;
+  const pageKeys = perfTarget === performance ? [] : ['now', 'timeOrigin', 'mark', 'measure', 'getEntries', 'getEntriesByName', 'getEntriesByType'];
+  const lockedKey = pageKeys.find((key) => Reflect.getOwnPropertyDescriptor(performance, key)?.configurable === false);
+  if (lockedKey !== undefined) throw new Error(`Cannot redefine property: ${lockedKey}`);
   const pagePerformance = Reflect.getOwnPropertyDescriptor(globalThis, 'performance')?.get;
   const currentPerformance = (): Performance => pagePerformance === undefined ? performance : Reflect.apply<typeof globalThis, [], Performance>(pagePerformance, globalThis, []);
   const nativePerfNow = perfTarget.now;
   const nativeTimeOrigin = Reflect.getOwnPropertyDescriptor(perfTarget, 'timeOrigin')?.get;
   const originOf = (page: Performance): number => nativeTimeOrigin === undefined ? 0 : Reflect.apply<Performance, [], number>(nativeTimeOrigin, page, []);
   const firstOrigin = originOf(performance);
-  const { mark: nativeMark, measure: nativeMeasure } = performance;
+  const { mark: nativeMark, measure: nativeMeasure } = perfTarget;
   const realNow = (): number => {
     const page = currentPerformance();
     return Math.ceil(Reflect.apply(nativePerfNow, page, []) + originOf(page) - firstOrigin);
@@ -281,9 +284,7 @@ export function clockControl(call?: ClockCall, frameChannel?: string): void | Pr
   for (const key of ['getEntries', 'getEntriesByName', 'getEntriesByType']) {
     Object.defineProperty(perfTarget, key, { value: () => [], writable: true, configurable: true });
   }
-  if (perfTarget !== performance) {
-    for (const key of ['now', 'timeOrigin', 'mark', 'measure', 'getEntries', 'getEntriesByName', 'getEntriesByType']) Reflect.deleteProperty(performance, key);
-  }
+  for (const key of pageKeys) Reflect.deleteProperty(performance, key);
   if (typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function') {
     const proto = Intl.DateTimeFormat.prototype as Intl.DateTimeFormat;
     const nativeFormat: ((this: Intl.DateTimeFormat) => Intl.DateTimeFormat['format']) | undefined = Object.getOwnPropertyDescriptor(proto, 'format')?.get;
