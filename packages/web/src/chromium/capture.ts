@@ -10,9 +10,7 @@ const FRAME_TIMEOUT_MS = 2_000;
 
 const FONTS_TIMEOUT_MS = 5_000;
 
-const FRAME_FONTS_LOADED = `document.fonts.status === 'loading'
-  ? new Promise((resolve) => document.fonts.addEventListener('loadingdone', () => resolve(undefined), { once: true }))
-  : undefined`;
+const FONTS_READY = 'document.fonts.ready.then(() => undefined)';
 
 interface Viewport {
   readonly width: number;
@@ -74,14 +72,14 @@ function childFrames(page: CdpPage): string[] {
 }
 
 async function frameFontsLoaded(page: CdpPage, frameId: string, probeMs: number): Promise<void> {
-  if (await inFrame<boolean>(page, frameId, "document.fonts.status === 'loading'", probeMs).catch(() => false)) await page.nonStallingEvaluate(frameId, FRAME_FONTS_LOADED);
+  if (await inFrame<boolean>(page, frameId, "document.fonts.status === 'loading'", probeMs).catch(() => false)) await page.nonStallingEvaluate(frameId, FONTS_READY);
 }
 
 async function settleFonts(page: CdpPage, budget: CallBudget, wholeTimeout: boolean): Promise<void> {
   const probeMs = Math.min(FRAME_TIMEOUT_MS, budget.deadline.remaining() / 2);
   const childMs = Math.max(1, Math.min(FONTS_TIMEOUT_MS, budget.deadline.remaining() / 2));
   const ready = Promise.all([
-    page.nonStallingEvaluate(page.mainFrame, 'document.fonts.ready.then(() => undefined)').catch(() => undefined),
+    page.nonStallingEvaluate(page.mainFrame, FONTS_READY).catch(() => undefined),
     ...childFrames(page).map((frameId) => withTimeout(frameFontsLoaded(page, frameId, probeMs), childMs, busy).catch(() => undefined)),
   ]);
   if (wholeTimeout) {
