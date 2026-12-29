@@ -44,7 +44,7 @@ export function clockControl(call?: ClockCall, frameChannel?: string): void | Pr
   const pagePerformance = Reflect.getOwnPropertyDescriptor(globalThis, 'performance')?.get;
   const currentPerformance = (): Performance => pagePerformance === undefined ? performance : Reflect.apply<typeof globalThis, [], Performance>(pagePerformance, globalThis, []);
   const nativePerfNow = perfTarget.now;
-  const nativeTimeOrigin = Reflect.getOwnPropertyDescriptor(perfTarget, 'timeOrigin')?.get;
+  const nativeTimeOrigin = perfPrototype === null ? undefined : Reflect.getOwnPropertyDescriptor(perfPrototype, 'timeOrigin')?.get;
   const originOf = (page: Performance): number => nativeTimeOrigin === undefined ? 0 : Reflect.apply<Performance, [], number>(nativeTimeOrigin, page, []);
   const firstOrigin = originOf(performance);
   const { mark: nativeMark, measure: nativeMeasure } = perfTarget;
