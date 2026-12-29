@@ -78,7 +78,8 @@ export function compileTextMatcher(
   pattern: TextPattern,
   comparison: TextComparison = DEFAULT_MATCH_COMPARISON,
 ): (actual: string) => boolean {
-  const read = comparison.normalize ? normalizeMatchText : (text: string): string => text;
+  const normalize = pattern.kind === 'regexp' ? normalizeText : normalizeMatchText;
+  const read = comparison.normalize ? normalize : (text: string): string => text;
   if (pattern.kind === 'regexp') {
     const { source, flags } = pattern;
     let test: ((input: string) => boolean) | undefined;
