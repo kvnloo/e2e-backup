@@ -829,6 +829,8 @@ await expect(loadOrder(7)).resolves.not.toHaveProperty('error');
   it is, and calls a function, as in Jest. Any other value counts as
   nothing thrown.
 - `resolves.toMatchSchema(schema)` resolves to the schema's output.
+- A step that rejects with an error held for the next step, such as an
+  unhandled dialog, fails the matcher with that error, under `rejects` too.
 - A value that is not a promise or a thenable is `INVALID_ARGUMENT`.
 - A call that the test body does not await fails the test with
   `STEP_NOT_AWAITED` when the body returns before the promise settles.

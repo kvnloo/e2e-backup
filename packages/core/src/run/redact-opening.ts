@@ -1,4 +1,5 @@
 import { AgentError, isAgentError } from '../agent/error.ts';
+import { keepPendingFailure } from '../engine/pending-errors.ts';
 import { classifyError, ConfigurationError, E2EError, serializeError } from '../internal/errors.ts';
 import { redactError } from './secrecy.ts';
 
@@ -36,5 +37,6 @@ export function redactedCopy(cause: unknown, redact: (text: string) => string): 
   error.name = redact((agent ?? classified).name);
   if (safe.stack === undefined) delete error.stack;
   else error.stack = safe.stack;
+  keepPendingFailure(cause, error);
   return error;
 }

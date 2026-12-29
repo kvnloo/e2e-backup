@@ -11,6 +11,7 @@ import { printableUrl } from '@e2e-dev/core/lib/internal/urls';
 import type { PassOptions, StandardSchemaV1, WebResponse } from '@e2e-dev/core/lib/types';
 import type { Class, NegatedPromisedValueExpectation, NegatedValueExpectation, PromisedValueExpectation, PropertyPath, ThrowExpectation, ValueExpectation, ValueMatcherName } from '../types/expect.ts';
 import { isRuntimeSkip } from '../internal/skip.ts';
+import { isPendingFailure } from '@e2e-dev/core/lib/engine/pending-errors';
 import { format, formatStrict, isError } from './format.ts';
 import { isCloseTo, validDigits } from './close-to.ts';
 import { withMessage } from './heading.ts';
@@ -607,6 +608,7 @@ async function settled(
   const outcome = await (signal === undefined ? settling : withAbort(settling, signal, cancelledError));
   // oxlint-disable-next-line typescript/only-throw-error -- the attempt runner must receive the original skip verdict
   if ('error' in outcome && isRuntimeSkip(outcome.error)) throw outcome.error;
+  if ('error' in outcome && isPendingFailure(outcome.error)) throw outcome.error;
   if (kind === 'resolves') {
     if ('value' in outcome) return { settledWith: outcome.value };
     fail(withMessage(message, `expected the promise to resolve, but it rejected with ${format(outcome.error)}`));

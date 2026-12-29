@@ -26,6 +26,10 @@ export function isPendingFailure(error: unknown): boolean {
   return hasCause(error, (link) => pendingFailures().has(link));
 }
 
+export function keepPendingFailure(from: unknown, copy: object): void {
+  if (isPendingFailure(from)) pendingFailures().add(copy);
+}
+
 function delivered(error: unknown): unknown {
   const engineError = asEngineError(error);
   const failure = engineError?.retryable === true
