@@ -33,9 +33,12 @@ export function clockControl(call?: ClockCall, frameChannel?: string): void | Pr
 
   const NativeDate = Date;
   const nativeDateNow = NativeDate.now;
+  const perfKeys = ['now', 'timeOrigin', 'mark', 'measure', 'getEntries', 'getEntriesByName', 'getEntriesByType'];
   const perfPrototype = Reflect.getPrototypeOf(performance);
-  const perfTarget = perfPrototype !== null && Reflect.getOwnPropertyDescriptor(perfPrototype, 'now') !== undefined ? perfPrototype as Performance : performance;
-  const pageKeys = perfTarget === performance ? [] : ['now', 'timeOrigin', 'mark', 'measure', 'getEntries', 'getEntriesByName', 'getEntriesByType'];
+  const onPrototype = perfPrototype !== null && Reflect.getOwnPropertyDescriptor(perfPrototype, 'now') !== undefined && Reflect.isExtensible(perfPrototype)
+    && perfKeys.every((key) => Reflect.getOwnPropertyDescriptor(perfPrototype, key)?.configurable !== false);
+  const perfTarget = onPrototype ? perfPrototype as Performance : performance;
+  const pageKeys = onPrototype ? perfKeys : [];
   const lockedKey = pageKeys.find((key) => Reflect.getOwnPropertyDescriptor(performance, key)?.configurable === false);
   if (lockedKey !== undefined) throw new Error(`Cannot redefine property: ${lockedKey}`);
   const pagePerformance = Reflect.getOwnPropertyDescriptor(globalThis, 'performance')?.get;
