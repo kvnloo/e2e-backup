@@ -79,9 +79,10 @@ async function frameFontsLoaded(page: CdpPage, frameId: string, probeMs: number)
 
 async function settleFonts(page: CdpPage, budget: CallBudget, wholeTimeout: boolean): Promise<void> {
   const probeMs = Math.min(FRAME_TIMEOUT_MS, budget.deadline.remaining() / 2);
+  const childMs = Math.max(1, Math.min(FONTS_TIMEOUT_MS, budget.deadline.remaining() / 2));
   const ready = Promise.all([
     page.nonStallingEvaluate(page.mainFrame, 'document.fonts.ready.then(() => undefined)').catch(() => undefined),
-    ...childFrames(page).map((frameId) => frameFontsLoaded(page, frameId, probeMs).catch(() => undefined)),
+    ...childFrames(page).map((frameId) => withTimeout(frameFontsLoaded(page, frameId, probeMs), childMs, busy).catch(() => undefined)),
   ]);
   if (wholeTimeout) {
     await withTimeout(raceAbort(ready, budget.call.signal, 'screenshot fonts'), Math.max(1, budget.waits.remaining()), fontsTimedOut);
