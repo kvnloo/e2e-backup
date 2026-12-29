@@ -23,7 +23,11 @@ function pendingFailures(): WeakSet<object> {
 }
 
 export function isPendingFailure(error: unknown): boolean {
-  return hasCause(error, (link) => pendingFailures().has(link));
+  try {
+    return hasCause(error, (link) => pendingFailures().has(link));
+  } catch {
+    return false;
+  }
 }
 
 export function keepPendingFailure(from: unknown, copy: object): void {
