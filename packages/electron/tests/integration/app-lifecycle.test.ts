@@ -249,6 +249,24 @@ describe('closing the app', () => {
     expect(await context.app.evaluate(() => process.pid)).toBe(pid);
   });
 
+  it.skipIf(process.platform === 'win32')('ends the instance that app.relaunch() starts, so no part of the app runs after close()', async () => {
+    await using context = await launchApp(`app.whenReady().then(() => { ${LOADED}; });`);
+    await context.app.open();
+    const pid = await context.app.evaluate(() => process.pid);
+
+    await context.app.evaluate(({ app: main }) => {
+      setTimeout(() => {
+        main.relaunch();
+        main.exit(0);
+      }, 50);
+    });
+    await expect.poll(() => processesOf(context.app.userDataDir).some((line) => line.trim().startsWith(`${pid} `))).toBe(false);
+    await context.app.open();
+    await context.app.close();
+
+    await expect.poll(() => processesOf(context.app.userDataDir)).toEqual([]);
+  });
+
   it('opens the app again when its main process is too busy quitting to answer', async () => {
     await using context = await launchApp(`app.whenReady().then(() => { ${LOADED}; });`);
     await context.app.open();
