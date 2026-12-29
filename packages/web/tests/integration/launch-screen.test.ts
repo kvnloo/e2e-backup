@@ -96,6 +96,10 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
         response.end(`<!doctype html><input id="password" type="password" onfocus="const field = document.createElement('input'); field.id = 'password'; this.replaceWith(field); field.focus();">`);
         return;
       }
+      if (request.url === '/password-swap?microtask') {
+        response.end(`<!doctype html><input id="search"><input id="password" type="password" onfocus="const field = document.createElement('input'); field.type = 'password'; this.replaceWith(field); field.focus(); queueMicrotask(() => search.focus());">`);
+        return;
+      }
       if (request.url === '/equation') {
         response.end(`<!doctype html><math tabindex="0" aria-label="Formula"><mi>x</mi></math><label hidden>Formula input <input value="x"></label><script>
           document.querySelector('math').onkeydown = (event) => { if (event.key === 'Enter') { document.querySelector('label').hidden = false; document.querySelector('input').focus(); } };
@@ -513,9 +517,13 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
 
   it('does not type a secret into the plain field the app swaps in for a password field on focus', async () => {
     await using context = await launch(web({ app: { url } }), { cwd: mkdtempSync(path.join(tmpdir(), 'e2e-web-launch-')), secrets: { PIN: 'swap-secret-4821' } });
+    const fields = () => context.screen.evaluate(() => [...document.querySelectorAll('input')].map((input) => [input.type, input.value]));
     await context.screen.navigate('/password-swap');
     await expect(context.screen.locator('#password').fill(secrets.get('PIN'))).rejects.toMatchObject({ code: 'ACTION_FAILED' });
-    expect(await context.screen.evaluate(() => [...document.querySelectorAll('input')].map((input) => [input.type, input.value]))).toEqual([['text', '']]);
+    expect(await fields()).toEqual([['text', '']]);
+    await context.screen.navigate('/password-swap?microtask');
+    await expect(context.screen.locator('#password').fill(secrets.get('PIN'))).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    expect(await fields()).toEqual([['text', ''], ['password', '']]);
   });
 
   it('acts in the frame the page mounts again as focus moves into the old one, for fill() and press(), in and out of process', async () => {
