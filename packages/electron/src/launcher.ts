@@ -10,6 +10,8 @@ const STDERR_DRAIN_MS = 500;
 
 const PS_MS = 5_000;
 
+const PS_BYTES = 64 * 1024 * 1024;
+
 const USER_DATA_DIR = '--user-data-dir=';
 
 const INSPECTOR_LISTENING = /^Debugger listening on (ws:\/\/\S+)/;
@@ -169,7 +171,7 @@ export class ElectronProcess {
 
 function killRelaunched(userDataSwitch: string): void {
   const tracked = new Set([...running].map((launched) => launched.pid));
-  const { stdout } = spawnSync('ps', ['-A', '-ww', '-o', 'pid=,pgid=,command='], { encoding: 'utf8', timeout: PS_MS });
+  const { stdout } = spawnSync('ps', ['-A', '-ww', '-o', 'pid=,pgid=,command='], { encoding: 'utf8', timeout: PS_MS, maxBuffer: PS_BYTES });
   for (const line of (stdout ?? '').split('\n')) {
     const [, pid, group, command] = /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line) ?? [];
     if (pid === undefined || tracked.has(Number(group)) || !` ${command} `.includes(` ${userDataSwitch} `)) continue;
