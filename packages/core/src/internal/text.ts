@@ -23,6 +23,10 @@ export function normalizeText(text: string): string {
   return text.replace(/\s+/gu, ' ').trim();
 }
 
+function normalizeMatchText(text: string): string {
+  return normalizeText(text.replace(/[\u200b\u00ad]/gu, ''));
+}
+
 export function collapseText(text: string): string {
   return normalizeText(sanitizeText(text));
 }
@@ -74,7 +78,7 @@ export function compileTextMatcher(
   pattern: TextPattern,
   comparison: TextComparison = DEFAULT_MATCH_COMPARISON,
 ): (actual: string) => boolean {
-  const read = comparison.normalize ? normalizeText : (text: string): string => text;
+  const read = comparison.normalize ? normalizeMatchText : (text: string): string => text;
   if (pattern.kind === 'regexp') {
     const { source, flags } = pattern;
     let test: ((input: string) => boolean) | undefined;
