@@ -323,6 +323,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
   private disposed = false;
   private disposing: Promise<void> | undefined;
   private generation: object = {};
+  private appCloses = 0;
   private readonly ids = new RefIds();
   private readonly tabs = new TabSet<ChromiumTab>();
   private shown: ChromiumTab | undefined;
@@ -635,8 +636,9 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     }
     const requested = targetInfo.openerId === undefined ? undefined : binding.windowOpens.get(targetInfo.openerId);
     if (targetInfo.openerId !== undefined) binding.windowOpens.delete(targetInfo.openerId);
+    const appCloses = this.appCloses;
     void Promise.allSettled(this.creating).then(() => {
-      setImmediate(() => void this.appTarget(binding, targetInfo, sessionId, requested).catch(() => undefined));
+      setImmediate(() => void this.appTarget(binding, targetInfo, sessionId, requested, appCloses).catch(() => undefined));
     });
   }
 
@@ -656,7 +658,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     });
   }
 
-  private async appTarget(binding: Binding, targetInfo: Protocol.Target.TargetInfo, sessionId: string, requested: ViewportSize | undefined): Promise<void> {
+  private async appTarget(binding: Binding, targetInfo: Protocol.Target.TargetInfo, sessionId: string, requested: ViewportSize | undefined, appCloses: number): Promise<void> {
     const { targetId, openerId } = targetInfo;
     if (this.ownTargets.has(targetId) || binding.pages.has(targetId)) return;
     const opener = openerId === undefined ? undefined : this.tabs.open.find((tab) => tab.page.targetId === openerId);
@@ -673,11 +675,13 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       await binding.browser.connection.root.send('Target.closeTarget', { targetId }).catch(() => undefined);
       return;
     }
-    this.join(binding, page, opener);
+    this.join(binding, page, opener, appCloses);
   }
 
-  private join(binding: Binding, page: CdpPage, opener: ChromiumTab | undefined): void {
-    if (binding !== this.binding || page.isClosed() || this.tabs.open.some((tab) => tab.page === page)) {
+  private join(binding: Binding, page: CdpPage, opener: ChromiumTab | undefined, appCloses: number): void {
+    const closedWithApp = appCloses !== this.appCloses;
+    if (closedWithApp) void page.close().catch(() => undefined);
+    if (closedWithApp || binding !== this.binding || page.isClosed() || this.tabs.open.some((tab) => tab.page === page)) {
       this.pageLogs.release(page.targetId);
       return;
     }
@@ -685,7 +689,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       const off = page.session.on('Page.frameNavigated', ({ frame }) => {
         if (frame.parentId !== undefined || page.url() === '') return;
         off();
-        this.join(binding, page, opener);
+        this.join(binding, page, opener, appCloses);
       });
       return;
     }
@@ -1197,6 +1201,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
 
   private async closeAllTabs(): Promise<void> {
     const binding = this.current();
+    this.appCloses += 1;
     this.invalidate();
     const token = this.token();
     this.tabs.dropAll();
