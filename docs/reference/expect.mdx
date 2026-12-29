@@ -1049,6 +1049,9 @@ Every value matcher is available, returning a promise.
   `read` that throws is one failing sample unless `read` calls `test.skip()`
   or `test.fixme()`; a `read` that hangs is cut at the deadline. Either call
   ends the poll and marks the test skipped.
+- A step in `read` that fails with an error held for the next step, such as
+  an unhandled dialog or a failing `onDialog` handler, ends the poll with
+  that error, as it fails the test outside a poll.
 - `toMatchSchema` resolves to the schema's output for the passing read.
 - When the attempt is cancelled, the loop stops with `CANCELLED`. At the
   attempt's deadline the test fails with `TEST_TIMEOUT`.
@@ -1123,6 +1126,8 @@ Each try calls the block and awaits it.
   calls `test.skip()` or `test.fixme()`. Either call ends the retry and marks
   the test skipped. The block is called again after the next pause if the
   try fails.
+- A step in the block that fails with an error held for the next step, such
+  as an unhandled dialog, ends the retry with that error, even under `.not`.
 - `.not.toPass()` passes on the first try that fails. It fails at the
   deadline when every try passed.
 - `expect.soft(fn).toPass()` keeps a timeout as a soft failure, and the test

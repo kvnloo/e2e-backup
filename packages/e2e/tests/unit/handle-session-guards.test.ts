@@ -7,6 +7,8 @@ import type { Screen } from '@e2e-dev/core/lib/types';
 import { createHandleSession, type SessionEvent } from '@e2e-dev/core/lib/engine/session';
 import { diagnosticCall } from '@e2e-dev/core/lib/engine/surface';
 import { openEngineSession } from '../helpers/engine-session.ts';
+import { expect as e2eExpect } from '../../src/expect/index.ts';
+import { translateEngineError } from '@e2e-dev/core/lib/internal/errors';
 
 const OP: EngineCall = { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' };
 const noop = async (): Promise<void> => undefined;
@@ -307,6 +309,19 @@ describe('HandleSession pending error events', () => {
     await expect(session.windows.list(OP)).rejects.toMatchObject({ name: 'EngineError', code: 'NODE_STALE', message: stale.message, retryable: false, cause: stale });
     expect(listed).toEqual([]);
     await expect(session.settle(OP)).resolves.toBeUndefined();
+  });
+
+  it('fails an expect.poll whose read meets it, bare or translated, never retrying it away', async () => {
+    const reset: string[] = [];
+    const { session, fail } = await failing({ reset: async () => void reset.push('reset') });
+    const handlerFailed = new TestError('ASSERTION_FAILED', 'expected "Delete it?" to be "Discard?"');
+    fail(handlerFailed);
+    await expect(e2eExpect.poll(() => session.app.reset(OP), { timeout: 5_000 }).toBeUndefined()).rejects.toBe(handlerFailed);
+    const unhandled = new EngineError('INVALID_STATE', 'unhandled confirm dialog: Delete it?', { retryable: false });
+    fail(unhandled);
+    const translated = () => session.app.reset(OP).catch((cause: unknown) => { throw translateEngineError(cause); });
+    await expect(e2eExpect.poll(translated, { timeout: 5_000 }).toBeUndefined()).rejects.toMatchObject({ code: 'APP_NOT_OPEN', cause: unhandled });
+    expect(reset).toEqual([]);
   });
 
   it('leaves it to the settle when no step follows, which throws the first and drops its cascade', async () => {

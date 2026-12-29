@@ -16,3 +16,4 @@ export const locatorBrand = brand('e2e.locator');
 export const pollScopesBrand: unique symbol = Symbol.for('e2e.pollScopes.v1');
 export const sharedSecretsBrand: unique symbol = Symbol.for('e2e.sharedSecrets.v1');
 export const abandonedRejectionsBrand: unique symbol = Symbol.for('e2e.abandonedRejections.v1');
+export const pendingFailuresBrand: unique symbol = Symbol.for('e2e.pendingFailures.v1');

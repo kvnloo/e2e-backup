@@ -1,4 +1,6 @@
-import { asEngineError } from '../internal/errors.ts';
+import { pendingFailuresBrand } from '../internal/brands.ts';
+import { asEngineError, hasCause } from '../internal/errors.ts';
+import { realmSlot } from '../internal/realm-slot.ts';
 import { EngineError, type EngineCall } from './contract.ts';
 
 export const MAX_UNSETTLED = 16;
@@ -14,10 +16,23 @@ interface RunningStep {
   handed?: Entry;
 }
 
+const pendingFailuresSlot = realmSlot<WeakSet<object>>(pendingFailuresBrand);
+
+function pendingFailures(): WeakSet<object> {
+  return pendingFailuresSlot.getOrCreate(globalThis, () => new WeakSet());
+}
+
+export function isPendingFailure(error: unknown): boolean {
+  return hasCause(error, (link) => pendingFailures().has(link));
+}
+
 function delivered(error: unknown): unknown {
   const engineError = asEngineError(error);
-  if (engineError?.retryable !== true) return error;
-  return new EngineError(engineError.code, engineError.message, { retryable: false, cause: error });
+  const failure = engineError?.retryable === true
+    ? new EngineError(engineError.code, engineError.message, { retryable: false, cause: error })
+    : error;
+  if (typeof failure === 'object' && failure !== null) pendingFailures().add(failure);
+  return failure;
 }
 
 function mayHaveCommitted(cause: unknown): boolean {
